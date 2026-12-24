@@ -70,7 +70,7 @@ function txHead(file, cache) {
  * The ONE cell sum (PLAN-effort 3.4: dyn-effort S4's `norn pick --report` calls it, no second sum). facts: one per run, as usageWeek builds
  * them ({ r (the fold item), family, key (runKey), state, outcome, tokens | null, usd, pct, other_tokens, merged (its project's and its round's id | null), turns,
  * effort_ran, churn (null: not read) }); keyOf(fact) -> a plain object. -> [{ key, runs, running, pieces (runcount.mjs: a hand-off chain inside the cell is one),
- * tokens, usd, pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (cache reads / turns of
+ * tokens, usd (null: none of its runs was measured), pct, other_tokens, turns, turns_med, turns_max (of the runs whose turns are known; null none), ctx_mean (cache reads / turns of
  * those runs), churn (its facts' summed; null: none read), outcomes, merged, per_done ($ of
  * all its runs / its done runs), per_merged, families, effort_differs }] in first-seen order
  */
@@ -82,6 +82,7 @@ export function cellSum(facts, keyOf) {
     if (!c) cells.set(id, c = { key, rs: [], running: 0, tokens: zero(), usd: 0, pct: null, other_tokens: 0, turns: 0, turnCr: 0, ts: [], churn: null,
       outcomes: { done: 0, stopped: 0, handoff: 0, other: 0 }, branches: new Set(), families: new Set(), effort_differs: 0 });
     c.rs.push(f.r);
+    if (f.tokens) c.read = true;
     if (f.family) c.families.add(f.family);
     if (f.state === 'running') c.running++; else c.outcomes[OUTS.includes(f.outcome) ? f.outcome : 'other']++;
     if (f.tokens) { for (const k of Object.keys(c.tokens)) c.tokens[k] += f.tokens[k]; c.usd += f.usd; }
@@ -92,11 +93,12 @@ export function cellSum(facts, keyOf) {
     if (f.merged) c.branches.add(f.merged);
     if (f.effort_ran && f.effort_ran !== f.key.effort) c.effort_differs++;
   }
-  return [...cells.values()].map(({ rs, branches, turnCr, ts, ...c }) => {
+  return [...cells.values()].map(({ rs, branches, turnCr, ts, read, ...c }) => {
     const n = branches.size;
-    return { ...c, turns_med: median(ts), turns_max: ts.length ? Math.max(...ts) : null, runs: rs.length, pieces: runCounts(rs, r => usdOf.get(r)).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
-      per_done: c.outcomes.done ? c.usd / c.outcomes.done : null,
-      per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
+    if (!read) c.tokens = c.usd = null;   // no run of the cell was measured (a CLI that reports no tokens): not known, never 0
+    return { ...c, turns: ts.length ? c.turns : null, turns_med: median(ts), turns_max: ts.length ? Math.max(...ts) : null, runs: rs.length, pieces: runCounts(rs, r => usdOf.get(r)).work.pieces, ctx_mean: c.turns ? turnCr / c.turns : null, outcomes: { ...c.outcomes, merged: n }, merged: n,
+      per_done: read && c.outcomes.done ? c.usd / c.outcomes.done : null,
+      per_merged: read && n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
   });
 }
 // usage-speed S1: an ended run's transcript search, once - a run with none (pruned, never written) stat'ed every folder of the projects dir
@@ -168,7 +170,7 @@ const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 // the window's totals over the lane / stage rows, but for the merges: one merge lands the runs of several stages, so it stands in several rows (209 for
 // 173 in a week of one project); churn_share = the rows' churn / the window's cache reads (S3's footer)
 function totalsOf(out, facts) {
-  const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
+  const sum = k => out.reduce((a, x) => a + (x[k] ?? 0), 0), t = { runs: sum('runs'), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens?.[k] ?? 0; return a; }, zero()),
     pct: out.some(x => x.pct !== null) ? sum('pct') : null, merged: new Set(facts.map(f => f.merged).filter(Boolean)).size, unmeasured: facts.filter(f => f.why).length,
     unpriced: facts.reduce((a, f) => (f.why ? { ...a, [f.why]: (a[f.why] ?? 0) + 1 } : a), {}), churn: out.some(x => x.churn !== null) ? sum('churn') : null };
   return { ...t, churn_share: t.churn !== null && t.tokens.cache_read ? t.churn / t.tokens.cache_read : null };
@@ -315,10 +317,10 @@ const dsh = o => `${o.done}/${o.stopped}/${o.handoff}`;
 function keyLines(u) {
   const L = ['model             effort   runs  pieces  turns  cache-r  cache-w  output  thinking  ctx/turn  done/stop/hand  ~plan     list $   $/done  $/merged (n)'];
   for (const r of u.models) {
-    const t = r.tokens;
-    L.push(`${((r.key.label ?? '-') + (r.kind === 'run' ? '' : ` [${r.kind}]`)).padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns).padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
-      + `${M(t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
-      + `${r.per_merged ? `${usd(r.per_merged.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
+    const t = r.tokens ?? {};
+    L.push(`${((r.key.label ?? '-') + (r.kind === 'run' ? '' : ` [${r.kind}]`)).padEnd(17)} ${(r.key.effort ?? '-').padEnd(7)} ${String(r.runs).padStart(5)}  ${String(r.pieces).padStart(6)}  ${String(r.turns ?? '-').padStart(5)}  ${M(t.cache_read).padStart(7)}  ${M(t.cache_create).padStart(7)}  `
+      + `${M(r.tokens && t.output - t.thinking).padStart(6)}  ${M(t.thinking).padStart(8)}  ${M(r.ctx_mean).padStart(8)}  ${dsh(r.outcomes).padEnd(14)}  ${pc(r.pct).padEnd(8)}  ${usd(r.usd).padStart(7)}  ${usd(r.per_done).padStart(7)}  `
+      + `${r.merged ? `${usd(r.per_merged?.usd)} (${r.merged})` : '-'}${r.effort_differs ? `  (${r.effort_differs} ran at another effort)` : ''}${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`);
   }
   L.push('', `Cross (a lane / agent that ran on 2+ keys, the ${Math.min(10, u.cross.length)} that spent most of ${u.cross.length}; --json: all): $ per turn, turns per piece, hand-offs, stops - a pointer, not a measurement`);
   for (const x of u.cross.slice(0, 10)) L.push(`- ${x.project} ${x.lane} / ${x.agent}: ` + x.cells.map(c => `${keyWords(c.key)} ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.usd_per_turn === null ? '-' : '$' + c.usd_per_turn.toFixed(3)}/turn, `
@@ -329,7 +331,7 @@ function keyLines(u) {
 // usage-context S3: turns as median / max of the row's runs, the cache reads per turn, the hand-off churn (its continuations')
 const tmm = r => (r.turns_med === null ? '-' : `${Math.round(r.turns_med)}/${r.turns_max}`);
 const laneLines = u => ['lane          stage    model       runs  turns med/max  ctx/turn  churn  input  cache-w  cache-r  output  ~plan     done/stop/hand  merged  per merged (cache-r / output)',
-  ...u.rows.map(r => { const t = r.tokens; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${tmm(r).padStart(13)}  ${M(r.ctx_mean).padStart(8)}  ${M(r.churn).padStart(5)}  `
+  ...u.rows.map(r => { const t = r.tokens ?? {}; return `${r.lane.padEnd(13)} ${r.stage.padEnd(8)} ${r.model.padEnd(11)} ${String(r.runs).padStart(4)}  ${tmm(r).padStart(13)}  ${M(r.ctx_mean).padStart(8)}  ${M(r.churn).padStart(5)}  `
     + `${M(t.input).padStart(5)}  ${M(t.cache_create).padStart(7)}  ${M(t.cache_read).padStart(7)}  ${M(t.output).padStart(6)}  ${pc(r.pct).padEnd(8)}  `
     + `${dsh(r.outcomes).padEnd(14)}  ${String(r.merged).padStart(6)}  ${r.per_merged ? `${M(r.per_merged.cache_read)} / ${M(r.per_merged.output)}` : '-'}`
     + `${r.other_tokens ? `  (+${M(r.other_tokens)} other-plan tokens)` : ''}`; })];

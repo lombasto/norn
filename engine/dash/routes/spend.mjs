@@ -126,7 +126,7 @@ export default cx => {
       if (!g) m.set(k, { ...pick(r, ['day', 'lane', 'executor', 'family']), ...pick(r, ROW) }); else for (const f of ROW) g[f] = g[f] === null && r[f] === null ? null : (g[f] ?? 0) + (r[f] ?? 0); }
     return [...m.values()]; }
   const weekOf = w => (w.error ? w : { window: w.window, totals: pick(w.totals, ['runs', 'pct', 'merged']), counts: { text: w.counts.text },
-    rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
+    rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: r.tokens && pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
       outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
     top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])),
     // S1c: the runs' key rows only - the hand / chat sessions (kind hand | chat) are the outside line's split, not a CLI's runs

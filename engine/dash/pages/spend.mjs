@@ -34,17 +34,17 @@ function apiBurn(b) {
      <span class="mute small">guard</span><div class="small mute">none weekly: API billing has no weekly limit${cap === null ? '. Set a daily cap in Settings (API daily cap) to stop spend past it' : ''}</div></div>`;
 }
 // ---------- spend (META-OPS-R1 #7): cost per lane / stage / executor / day from /api/usage (engine/lib/cost.mjs) ----------
-/** Group roll-up rows by keys: Claude token types + % summed, Codex / provider tokens apart; sorted by % then Codex tokens. */
+/** Group roll-up rows by keys: Claude token types + % summed (null: none measured, shown as -), Codex / provider tokens apart; sorted by % then Codex tokens. */
 export function spendGroup(rows, keys) {
   const m = new Map();
   for (const r of rows) {
     const k = keys.map(x => r[x]).join('|');
     let g = m.get(k);
-    if (!g) m.set(k, g = { ...Object.fromEntries(keys.map(x => [x, r[x]])), runs: 0, running: 0, cache_read: 0, cache_create: 0, input: 0, output: 0,
+    if (!g) m.set(k, g = { ...Object.fromEntries(keys.map(x => [x, r[x]])), runs: 0, running: 0, cache_read: null, cache_create: null, input: null, output: null,
       pct: null, codex: 0, agy: 0, provider: 0, executors: [] });
     g.runs += r.runs; g.running += r.running;
     if (!g.executors.includes(r.executor)) g.executors.push(r.executor);
-    if (r.family === 'claude') { for (const t of ['cache_read', 'cache_create', 'input', 'output']) g[t] += r[t] || 0; if (fin(r.pct)) g.pct = (g.pct ?? 0) + r.pct; }
+    if (r.family === 'claude') { for (const t of ['cache_read', 'cache_create', 'input', 'output']) if (fin(r[t])) g[t] = (g[t] ?? 0) + r[t]; if (fin(r.pct)) g.pct = (g.pct ?? 0) + r.pct; }
     else if (r.family === 'codex') g.codex += r.tokens || 0;
     else if (r.family === 'agy') g.agy += r.tokens || 0;
     else if (r.family === 'provider') g.provider += r.tokens || 0;
@@ -118,6 +118,8 @@ function checkinsView(p) {
 // windows, the four token types, Codex and other providers apart, the scale (list-price $ per 1 % of the week) and what was counted
 // usage-context S1d: the account cache keeps 10 days - a window reaching past them prices only their runs and says where they start
 const pricedNote = (p, ctx) => (p.priced ? ` · priced from ${esc(fmtTime(p.priced.from, ctx.now))}; ${plural(p.priced.before, 'run')} before it unpriced` : '');
+// the runs outside the Claude plan and their tokens; a CLI that reports none (tokens null) is said so, never as 0k
+const planLine = (x, whose) => `${plural(x.runs, 'run')}${!x.runs ? '' : fin(x.tokens) ? ` · ${mTok(x.tokens)} tokens${x.unmeasured ? ` · ${x.unmeasured} without a token count` : ''}` : ' · tokens not known'} <span class="small mute">(${whose}: not in the Claude %)</span>`;
 function tokensView(p, ctx, u) {
   const t = p.totals, k = p.calib, sec = p.secondary, A = p.account, hp = p.headline ? p.headline.pct : t.claude.pct, rf = ctx.refresh || {}, out = A ? A.outside : null;
   const acctRows = A ? `<span class="mute small">account, since the weekly reset</span><div class="mono"><b>${ofWeek(A.pct)}</b> <span class="small mute">every Claude session on your account</span> · ${int(A.messages)} messages · ${mTok(A.cache_read)} cache read · <span class="mute">cache age ${fmtS(A.age_s)}: counted ${esc(fmtTime(A.at, ctx.now))}${rf.running ? ', refreshing' : ''}</span></div>
@@ -129,9 +131,9 @@ function tokensView(p, ctx, u) {
   return `${u?.billing?.type === 'api' ? `<section class="card" id="spend-burn"><h2>Last 24 h <span class="mute small">API billing, against the daily cap</span></h2>${apiBurn(u.billing)}</section>` : ''}
    <section class="card" id="spend-summary"><h2>${fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : 'Weekly share not known: set it in Settings > Usage calibration'} <span class="mute small">${A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}${pricedNote(p, ctx)}</span></h2>
      <div class="kv" id="spend-account">${acctRows}</div><div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${mTok(t.claude.cache_read)} cache read · ${mTok(t.claude.cache_create)} cache write · ${mTok(t.claude.input)} input · ${mTok(t.claude.output)} output</div>
-     <span class="mute small">Codex tokens</span><div class="mono">${plural(t.codex.runs, 'run')} · ${mTok(t.codex.tokens)} tokens <span class="small mute">(own plan: not in the Claude %)</span></div>
-     <span class="mute small">Antigravity tokens</span><div class="mono">${plural(t.agy?.runs ?? 0, 'run')} · ${mTok(t.agy?.tokens ?? 0)} tokens <span class="small mute">(own quota: not in the Claude %)</span></div>
-     <span class="mute small">other providers</span><div class="mono">${plural(t.provider.runs, 'run')} · ${mTok(t.provider.tokens)} tokens <span class="small mute">(your own API keys: not in the Claude %)</span></div>
+     <span class="mute small">Codex tokens</span><div class="mono">${planLine(t.codex, 'own plan')}</div>
+     <span class="mute small">Antigravity tokens</span><div class="mono">${planLine(t.agy, 'own quota')}</div>
+     <span class="mute small">other providers</span><div class="mono">${planLine(t.provider, 'their own plans or your API keys')}</div>
      <span class="mute small">not measured</span><div class="small">${plural(t.unmeasured, 'run')}</div>
      <span class="mute small">scale</span><div class="small">${fin(k.usd_per_pct) ? `${$usd(k.usd_per_pct)} at list price = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
        <div class="mute">each token at its model's list price for its type (input, output, cache read, 5-min / 1-h cache write)${fin(t.claude.usd) ? ` · the runs Norn started: ${$usd(t.claude.usd)}` : ''}</div></div>
@@ -141,7 +143,7 @@ function tokensView(p, ctx, u) {
 function stageCard(w) {
   if (!w || w.error) return w?.error ? `<div class="tablecard" id="spend-stage"><h3>Lane and stage</h3><div class="small mute">${esc(w.error)}</div></div>` : '';
   const body = (w.rows || []).map(r => `<tr><td><b>${esc(r.lane)}</b></td><td>${esc(r.stage)}</td><td class="mono">${r.runs}${r.running ? ' ' + chip('running', r.running + ' live') : ''}</td>
-    <td class="mono">${mTok(r.tokens.input)}</td><td class="mono">${mTok(r.tokens.cache_create)}</td><td class="mono">${mTok(r.tokens.cache_read)}</td><td class="mono">${mTok(r.tokens.output)}</td>
+    <td class="mono">${mTok(r.tokens?.input)}</td><td class="mono">${mTok(r.tokens?.cache_create)}</td><td class="mono">${mTok(r.tokens?.cache_read)}</td><td class="mono">${mTok(r.tokens?.output)}</td>
     <td class="mono">${pcA(r.pct)}</td><td class="small">${r.outcomes.done} done · ${r.outcomes.stopped} stopped · ${r.outcomes.handoff} handoff</td><td class="mono">${r.merged}</td>
     <td class="mono small">${r.per_merged ? `${mTok(r.per_merged.cache_read)} cache read · ${mTok(r.per_merged.output)} out${fin(r.per_merged.pct) ? ' · ' + pcA(r.per_merged.pct) : ''}` : dash}</td></tr>`).join('')
     || '<tr><td colspan="11" class="mute">No runs in the window.</td></tr>';
@@ -248,7 +250,7 @@ function keysTable(w) {
   if (!w || w.error || !w.models) return '';
   const cli = m => (KEY_CLIS.includes(m.cli) ? m.cli : 'other'), groups = [...KEY_CLIS, 'other'].map(c => [c, w.models.filter(m => cli(m) === c)]).filter(([, ms]) => ms.length);
   const row = m => `<tr><td><b>${esc(m.key.label ?? '-')}</b></td><td>${m.key.window === '1m' ? '1M' : esc(m.key.window)}</td><td>${esc(m.key.effort ?? '-')}</td><td class="mono">${m.runs}</td>
-    <td class="mono">${fin(m.turns) && m.turns ? int(m.turns) : dash}</td><td class="mono">${fin(m.ctx_mean) ? mTok(m.ctx_mean) : dash}</td><td class="mono">${m.usd ? $usd(m.usd) : dash}</td>
+    <td class="mono">${fin(m.turns) ? int(m.turns) : dash}</td><td class="mono">${fin(m.ctx_mean) ? mTok(m.ctx_mean) : dash}</td><td class="mono">${fin(m.usd) ? $usd(m.usd) : dash}</td>
     <td class="mono">${pcA(m.pct)}</td><td class="mono">${fin(m.per_done) ? $usd(m.per_done) : dash}</td><td class="small">${m.outcomes.done} done · ${m.outcomes.stopped} stopped · ${m.outcomes.handoff} handoff</td></tr>`;
   const body = groups.map(([c, ms]) => `<tr class="spend-keycli"><td colspan="10">${chip(exClass(c), c)}</td></tr>${ms.map(row).join('')}`).join('')
     || '<tr><td colspan="10" class="mute">No runs in the window.</td></tr>';
@@ -293,7 +295,7 @@ const maxPct = rows => Math.max(0.01, ...spendGroup(rows, ['lane']).map(g => g.p
 const VIEW = {
   lane: p => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p.rows || [])),
   stage: p => stageCard(p.week),
-  cli: p => spendTable('spend-executor', 'By agent CLI', 'claude, codex, agy, or fake (the free rehearsal)', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])) + keysTable(p.week),
+  cli: p => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])) + keysTable(p.week),
   day: p => spendTable('spend-day', 'By day', 'the day the run started', spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),

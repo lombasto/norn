@@ -143,10 +143,9 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
 test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows under claude', async () => {
   const f = await fixture();
   try {
-    const run = (effort, cr) => { const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort } });
-      record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-opus-5-5',
-        usage: { cache_read_input_tokens: cr, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 2000 } } }); };
-    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6);
+    const run = (effort, cr) => { const sid = `key-${cr}`, r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'keys', stage: 'S1', model: 'claude-opus-5-5', effort, session_id: sid } });
+      onSession(f, r.id, sid, crOnly(cr)); record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-opus-5-5' } }); };
+    run('high', 2e6); run('xhigh', 6e6); run('xhigh', 1e6); assert.ok((await f.app.accountRefresh()).ok);
     const d = await loadTab('spend', 'kestrel', getter(f)), w = d.parts[0].week;
     const ks = w.models.filter(m => m.key.label === 'Opus 5.5');
     assert.deepEqual(ks.map(m => [m.cli, m.key.window, m.key.effort, m.runs]).sort(), [['claude', 'std', 'high', 1], ['claude', 'std', 'xhigh', 2]]);
@@ -158,7 +157,25 @@ test('Spend: the Agent CLI view shows Opus 5.5 std high and xhigh as two rows un
     assert.ok(at > 0, 'a claude group row: ' + rows.join(' | '));
     assert.equal(opus.length, 2, opus.join(' | '));
     assert.match(opus.find(r => / high /.test(r)), /^Opus 5\.5 std high 1 /);
-    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 2 .*\$[\d.]+ .*2 done/);
+    assert.match(opus.find(r => / xhigh /.test(r)), /^Opus 5\.5 std xhigh 2 .*\$1\.40 .*\$0\.70 2 done/);
+  } finally { await f.done(); }
+});
+
+// "other providers 0 runs · 0k tokens" stood beside five runs of a CLI that reports no tokens, and that CLI's own row read 0k four times
+test('Spend: a CLI that reports no tokens has its runs counted and its tokens said not known, never 0k', async () => {
+  const f = await fixture();
+  try {
+    onSession(f, 'RUN-1', SID, crOnly(2e6)); assert.ok((await f.app.accountRefresh()).ok);
+    for (const stage of ['R1', 'R2']) { const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'cli', executor: 'grok', lane: 'reviews', stage, model: 'gpt-6.3-astra' } });
+      record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }); }
+    const d = await loadTab('spend', 'kestrel', getter(f)), txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), view = sub => renderTab('spend', { ...d, sub }, { project: 'kestrel' });
+    const rows = (sub, id) => { const h = view(sub), t = h.slice(h.indexOf(`id="${id}"`)); return [...t.slice(0, t.indexOf('</table>')).matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(m => txt(m[1])); };
+    assert.equal(rows('cli', 'spend-executor').find(r => r.startsWith('grok')), 'grok 2 grok - - - - - - -');
+    assert.equal(rows('lane', 'spend-lane').find(r => r.startsWith('reviews')), 'reviews 2 grok - - - - - - -');
+    assert.match(rows('stage', 'spend-stage').find(r => r.startsWith('reviews R1')), /^reviews R1 1 - - - - - 1 done/);
+    assert.match(txt(view('tokens')), /other providers 2 runs · tokens not known \(/);
+    const all = d.parts[0].rows.reduce((a, r) => a + r.runs, 0);
+    assert.match(txt(view(null)), new RegExp(`\\b${all} runs · since the weekly reset`), 'the runs tile counts them');
   } finally { await f.done(); }
 });
 

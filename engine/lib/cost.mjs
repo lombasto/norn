@@ -194,7 +194,8 @@ export function runsTotal(runs, o = {}) {
 
 /**
  * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), usdPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
- * rows: one per (day of start, lane, stage, executor, account, harness) with runs / running / tokens by type / weighted / usd / pct (Claude only).
+ * rows: one per (day of start, lane, stage, executor, account, harness) with runs / running / unmeasured / tokens by type / weighted / usd / pct (Claude
+ * only); a sum is null where none of its runs was measured. totals.provider = every CLI and provider but Claude, Codex and Antigravity.
  * %-of-week (usage-priced S1): a row's priced spend (usd: its tokens x their model's list price) / usd_per_pct, the calibration's own measure.
  */
 export function costRollup(items, o = {}) {
@@ -208,9 +209,8 @@ export function costRollup(items, o = {}) {
     const c = Date.parse(r.created);
     if (!(c >= Math.min(since, rollSince))) continue;
     const d = r.data || {}, u = usageOfRun(r, { ...o, stats });
-    if (u.family === 'claude' && u.tokens) {                                    // secondary rows: Claude spend, rolling N days + 24 h
-      if (c >= rollSince) { sec.rolling.runs++; sec.rolling.cache_read += u.tokens.cache_read; sec.rolling.usd += u.tokens.usd; }
-      if (c >= now - DAY) { sec.last24h.runs++; sec.last24h.cache_read += u.tokens.cache_read; sec.last24h.usd += u.tokens.usd; }
+    if (u.family === 'claude') for (const [s, from] of [[sec.rolling, rollSince], [sec.last24h, now - DAY]]) if (c >= from) {   // secondary rows: Claude spend, rolling N days + 24 h
+      s.runs++; if (u.tokens) { s.cache_read += u.tokens.cache_read; s.usd += u.tokens.usd; }
     }
     if (!(c >= since)) continue;
     const harness = runHarness(d, r.end) ?? 'unknown';
@@ -229,11 +229,16 @@ export function costRollup(items, o = {}) {
     }
   }
   const out = [...rows.values()];
-  for (const x of out) if (!claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
+  for (const x of out) {   // no sum where none was read: a CLI that reports no tokens did not use 0
+    if (x.unmeasured === x.runs) x.tokens = null;
+    if (x.tokens === null || !claudeTranscript(x.harness)) for (const k of SUMS) x[k] = null;
+  }
   const claude = out.filter(x => x.family === 'claude'), tot = add(zero(), claude.reduce((a, x) => add(a, x), zero()));
   const pctOf = usd => (perPct ? usd / perPct : null);
-  for (const x of claude) x.pct = pctOf(x.usd);
-  const fam = f => out.filter(x => x.family === f).reduce((a, x) => ({ runs: a.runs + x.runs, tokens: a.tokens + x.tokens }), { runs: 0, tokens: 0 });
+  for (const x of claude) x.pct = x.usd === null ? null : pctOf(x.usd);
+  // the runs outside the Claude plan: Codex's, Antigravity's, every other CLI's and provider's; tokens null = none of them was measured
+  const plan = is => { const xs = out.filter(x => is(x.family)), sum = k => xs.reduce((a, x) => a + x[k], 0), runs = sum('runs'), unmeasured = sum('unmeasured');
+    return { runs, tokens: runs && unmeasured === runs ? null : sum('tokens'), unmeasured }; };
   const per = (s, n) => (n ? { ...Object.fromEntries(SUMS.map(k => [k, s[k] / n])), pct: pctOf(s.usd / n) } : null);
   // account headline (META-OPS-R3): o.account = the provider's account usage since the same reset (readAccountUsage), or none
   const runsPct = pctOf(tot.usd), A = o.account;
@@ -253,7 +258,7 @@ export function costRollup(items, o = {}) {
     calib: { usd_per_pct: perPct },
     rows: out.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.tokens - a.tokens),
     totals: { claude: { runs: claude.reduce((a, x) => a + x.runs, 0), ...tot, tokens: sum4(tot), pct: runsPct },
-      codex: fam('codex'), agy: fam('agy'), provider: fam('provider'), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
+      codex: plan(f => f === 'codex'), agy: plan(f => f === 'agy'), provider: plan(f => !['claude', 'codex', 'agy'].includes(f)), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
     checkins: { ticks: ck.ticks, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck.sum, ck.ticks),
       pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.usd) / winDays : null,
       last24h: { ...ck.last24h, pct: pctOf(ck.last24h.usd) } },

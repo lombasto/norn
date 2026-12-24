@@ -75,7 +75,7 @@ test('saved harness: old providers need adapter evidence; a reused name cannot c
   assert.equal(runHarness(data), null);
   assert.deepEqual(agentsTree(runs).map(n => n.harness).sort(), ['claude', 'codex', 'unknown']);
   const { rows, totals } = costRollup(runs);
-  assert.deepEqual(rows.map(x => [x.family, x.harness, x.tokens]), [['provider', 'codex', 12], ['provider', 'claude', 5], ['provider', 'unknown', 0]]);
+  assert.deepEqual(rows.map(x => [x.family, x.harness, x.tokens]), [['provider', 'codex', 12], ['provider', 'claude', 5], ['provider', 'unknown', null]]);
   assert.equal(totals.unmeasured, 1);
 });
 

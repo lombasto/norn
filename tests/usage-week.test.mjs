@@ -363,6 +363,18 @@ test('norn usage says how many runs have no transcript left (not priced, no gues
   assert.match(formatUsageWeek(u), /1 run with no transcript left \(not priced\)/);
 });
 
+// eight reviews on a CLI that reports no tokens read "0 turns, 0k, $0.00 list price, $0.00 a done run"
+test('a row none of whose runs was measured reads "-" in every token and $ column, never 0', () => {
+  const { st, part, sessions } = fixture(), at = t => ({ now: () => new Date(t), run: null });
+  const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'grok', kind: 'cli', model: 'gpt-6.3-astra', effort: 'high', lane: 'rev', stage: 'R1' } }, at('2026-11-12T10:00:00Z')).id;
+  record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0 } }, at('2026-11-12T11:00:00Z'));
+  const u = usageWeek([{ ...part, items: Object.values(loadState(st).items), dlvs: [...part.dlvs, { id: 'DLV-3', runs: [id], merged_at: '2026-11-12T12:00:00Z' }] }], { now: NOW, sessions });
+  const line = (by, re) => formatUsageWeek(u, { by }).split('\n').find(l => re.test(l)).trim().split(/\s{2,}/);
+  assert.deepEqual(line('lane', /^rev /), ['rev', 'R1', 'astra', '1', '-', '-', '0k', '-', '-', '-', '-', '-', '1/0/0', '1', '-']);
+  assert.deepEqual(line('model', /^gpt-6\.3-astra /), ['gpt-6.3-astra', 'high', '1', '1', '-', '-', '-', '-', '-', '-', '1/0/0', '-', '-', '-', '- (1)']);
+  assert.deepEqual(u.totals.tokens, usageWeek([part], { now: NOW, sessions }).totals.tokens, 'it adds nothing to the totals');
+});
+
 // usage-context S1b (RM-a-102): the counts line's unfinished $ is the runs table's - each run's session in the account cache - never the CLI's
 // end.cost_usd (a third source: the main thread without its subagents)
 test('the unfinished $ of the counts line reads the same source as the runs table', () => {

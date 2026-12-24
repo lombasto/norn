@@ -203,6 +203,19 @@ test('costRollup: a queue entry (waiting, withdrawn or filled) is no run: in no 
   assert.deepEqual([r.totals.claude.runs, r.totals.unmeasured, r.cost.runs], [1, 0, 1]);
 });
 
+// a week with 5 runs of a CLI that reports no tokens said "other providers 0 runs" and gave that CLI a row of 0k
+test('costRollup: a CLI that reports no tokens counts under the other providers; what was not measured is null, never 0', () => {
+  const cli = id => run(id, 2, { kind: 'cli', executor: 'grok', lane: 'helper' }, { outcome: 'done' });
+  const runs = [cli('RUN-1'), cli('RUN-2'), run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'gone' }, { outcome: 'crash' }),
+    run('RUN-4', 2, { kind: 'provider', executor: 'glm', lane: 'gen' }, { usage: u(10, 0, 5, 5) })];
+  const o = { now: NOW, days: 7, usdPerPct: 1, sessions: onAccount(runs) }, r = costRollup(runs, o), row = x => r.rows.find(y => y.executor === x);
+  assert.deepEqual(r.totals.provider, { runs: 3, tokens: 20, unmeasured: 2 });
+  assert.deepEqual(r.totals.codex, { runs: 0, tokens: 0, unmeasured: 0 });
+  assert.deepEqual(costRollup(runs.slice(0, 2), o).totals.provider, { runs: 2, tokens: null, unmeasured: 2 });
+  for (const x of ['grok', 'claude']) assert.deepEqual([row(x).tokens, row(x).cache_read, row(x).output, row(x).usd, row(x).pct], [null, null, null, null, null], x);
+  assert.deepEqual([r.totals.claude.runs, r.secondary.rolling.runs, r.secondary.last24h.runs], [1, 1, 1], 'the crash is one Claude run in every window');
+});
+
 // usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads
 test('costRollup: a Fable-heavy window and an Opus-only window with the same list $ read the same %', () => {
   const opusOnly = [
