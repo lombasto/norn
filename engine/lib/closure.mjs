@@ -214,7 +214,7 @@ const RANK = { dirty: 0, lost: 1, 'far-behind': 2, 'off-main': 3, detached: 3 };
 /**
  * unclosedWork(view (branchesView), { items, behind (deliverables.resolve_behind), now }) -> rows, worst first: uncommitted files with no
  * run, then lost, then far behind, then the rest by age (oldest first). Listed: a branch whose work is not on main, or a worktree with
- * uncommitted files or a detached HEAD, where no run is queued or running on it, no open PR carries it and no drop ruling covers its tip;
+ * uncommitted files or a detached HEAD off main, where no run is queued or running on it, no open PR carries it and no drop ruling covers its tip;
  * plus a branch more than `behind` behind main with unmerged work (a PR or a run does not make that one go; a drop ruling does).
  * A row: { name, kind branch|worktree, path, ahead, behind, dirty, age_ms, lane, run, kinds [dirty | lost | far-behind | off-main | detached],
  * rule unclosed-work | far-behind, acts [merge | pr | adopt | drop], why }.
@@ -232,7 +232,7 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
     if (!carried && off && x.state === 'lost') kinds.push('lost');
     if (far) kinds.push('far-behind');
     if (!carried && off && x.state !== 'lost') kinds.push('off-main');
-    if (!x.live && x.kind === 'worktree' && wt) kinds.push('detached');
+    if (!x.live && x.kind === 'worktree' && wt && !x.merged) kinds.push('detached');
     if (!kinds.length) continue;
     const acts = x.kind !== 'branch' ? [] : [...(off && x.lane ? ['merge'] : []), ...(off && !x.pr ? ['pr'] : []), ...(!x.lane ? ['adopt'] : []), 'drop'];
     const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main` : null,

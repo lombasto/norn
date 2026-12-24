@@ -11,6 +11,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { branchState, branchesView, scanBranches, refreshBranches, readBranches, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch,
   branchSlug, BRANCH_STATES, BranchActError, gitA, dirtyNames, DIRTY_NAMES } from '../engine/lib/branches.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { unclosedWork } from '../engine/lib/closure.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -115,7 +116,7 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   assert.equal(row['norn/new-name'].state, 'awaiting merge', 'tracked by a deliverable');
   assert.deepEqual([row['norn/new-name'].dlv.id, row['norn/new-name'].dlv.via, row['norn/new-name'].dlv.branch], ['DLV-1', 'name', 'feat/new-name'], 'the deliverable tracked on a branch of another name links');
   const det = v.rows.find(r => r.kind === 'worktree');
-  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.equal(det.state, 'stale', 'a merge worktree its ended run left');
+  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); its work is on main: prunable'], 'a merge worktree its ended run left');
   // the order: in progress, awaiting merge, unknown, lost, stale, merged
   const order = v.rows.map(r => BRANCH_STATES.indexOf(r.state));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -210,6 +211,22 @@ test('scan: a size-only file (line ends turned back) is not dirty - dirty 0 and 
   const by = Object.fromEntries((await scanBranches(repo, { gh: null, memo: {} })).worktrees.map(w => [path.basename(w.path), w]));
   assert.equal(by.repo.dirty, 0); assert.ok(!('files' in by.repo), JSON.stringify(by.repo));
   assert.deepEqual([by.wt.dirty, by.wt.files], [1, ['g.txt']], JSON.stringify(by.wt));
+});
+
+// 23 December: three clean worktrees whose commit, or the same files, was on main stood in every digest as "commit or rule it by hand; never delete"
+test('scan + view + unclosedWork: a clean detached worktree at a commit of main, or with the very files of one, holds no work; one with a commit or a file of its own does', async () => {
+  const root = mkTmp('brv-det-'), repo = path.join(root, 'repo'), at = n => path.join(root, n); fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); const first = commit(repo, 'a.txt', 'a', 'a'), second = commit(repo, 'b.txt', 'b', 'b'); commit(repo, 'c.txt', 'c', 'c');
+  const own = tree => g(repo, 'commit-tree', tree + '^{tree}', '-p', first, '-m', 'merge: main into norn/x');   // a commit main never got
+  g(repo, 'checkout', '-q', '-b', 'norn/x', first); const x = commit(repo, 'x.txt', 'x', 'feat: x'); g(repo, 'checkout', '-q', 'main');
+  for (const [n, sha] of [['on-main', first], ['same-files', own(second)], ['own-commit', own(x)], ['own-file', second]]) g(repo, 'worktree', 'add', '-q', '--detach', at(n), sha);
+  fs.writeFileSync(path.join(at('own-file'), 'wip.txt'), 'wip');
+  const v = branchesView({ facts: await scanBranches(repo, { gh: null }), project: 'p', now: NOW });
+  assert.deepEqual(Object.fromEntries(v.rows.filter(r => r.kind === 'worktree').map(r => [r.name, [r.state, r.why]])), {
+    '(detached) on-main': ['stale', 'its work is on main: prunable'], '(detached) same-files': ['stale', 'its work is on main: prunable'],
+    '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
+  assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
+    [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it']]);
 });
 
 // lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree

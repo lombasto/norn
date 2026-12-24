@@ -119,11 +119,12 @@ async function readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) {
 
 /**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,
- * ahead, behind, merged, how, pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
+ * ahead, behind, merged, how, pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, merged (only a detached one's), dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
- * into main gives main's own tree (`git merge-tree`: 'merge commits only, main unchanged'). memo (mutated, persisted by the caller): { merged:
+ * into main gives main's own tree (`git merge-tree`: 'merge commits only, main unchanged'). A detached worktree's commit: an ancestor of main, or one
+ * with the very files main had once (the merge queue's own merge of main into a branch whose pull request landed). memo (mutated, persisted by the caller): { merged:
  * { sha: how } (main only grows: kept while the tip exists), not: { sha: main sha } (asked again when main moves), prs, pr_ts + pr_main
  * (the list is asked again after prTtlMs, and at once when main moved: a merge is what moved it), pr_cut + pr_older (readPrs) }.
  * progress(): called after each cherry answer, so a long first scan keeps what it learned when it is stopped.
@@ -183,7 +184,10 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   const tips = new Set(refs.flatMap(r => [r.local?.sha, r.remote?.sha]).filter(Boolean));   // a long-lived memo stays small
   for (const k of ['merged', 'not']) for (const s of Object.keys(memo[k])) if (!tips.has(s)) delete memo[k][s];
   const primary = fwd(top?.trim() || repo), worktrees = worktreeList(wraw).filter(w => !w.bare);
+  let trees;   // the tree of each commit on main's own line, asked once and only for a detached commit off main
+  const wasMain = async s => (await (trees ??= G(['log', '--first-parent', '--format=%T', mainRef]).then(o => new Set(lines(o))))).has((await G(['rev-parse', `${s}^{tree}`]))?.trim());
   await pool(worktrees, async w => {
+    if (!w.branch && w.head && mainRef) w.merged = (await G(['merge-base', '--is-ancestor', w.head, mainRef])) !== null || await wasMain(w.head);
     w.missing = w.prunable || !(await fs.promises.access(w.path).then(() => true, () => false));
     const st = w.missing ? null : await G(['status', '--porcelain'], w.path);
     // stat-dirty S2: a size-only ` M` (line ends turned back after the commit) is no uncommitted file: not counted, not named
@@ -192,7 +196,7 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     if (w.dirty) w.files = dirtyNames(d);
   });
   return { at: new Date(now).toISOString(), repo: fwd(repo), main, remote, main_sha: mainSha, refs,
-    worktrees: worktrees.map(w => ({ path: w.path, branch: w.branch, head: w.head, dirty: w.dirty, ...(w.files ? { files: w.files } : {}), missing: w.missing, primary: pathKey(w.path) === pathKey(primary) })),
+    worktrees: worktrees.map(w => ({ path: w.path, branch: w.branch, head: w.head, ...(w.merged ? { merged: true } : {}), dirty: w.dirty, ...(w.files ? { files: w.files } : {}), missing: w.missing, primary: pathKey(w.path) === pathKey(primary) })),
     prs: github ? memo.prs ?? null : null, github, ms: Date.now() - t0, calls };
 }
 
@@ -461,11 +465,13 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
   for (const w of facts.worktrees.filter(x => !x.branch)) {
     const r = newest([...(runsOfWt.get(keyOf(w.path)) || [])]);
-    const lost = r && (r.state === 'lost' || (r.state === 'running' && !live.has(r.id))) ? `its run ${r.id} is lost` : null;
+    const merged = !!w.merged && w.dirty === 0 && !w.primary;   // it holds no work, whatever its run came to
+    const lost = !merged && r && (r.state === 'lost' || (r.state === 'running' && !live.has(r.id))) ? `its run ${r.id} is lost` : null;
     const s = branchState({ merged: false, live: liveWords([r]), lane: null, lost, detached: true, last: null }, { now, staleDays });
-    const leftover = !s.state.match(/in progress|lost/) && (r || /\/mq\//.test(w.path)) ? { state: 'stale', why: r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : 'a merge worktree no run names' } : null;
+    const left = [r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : /\/mq\//.test(w.path) ? 'a merge worktree no run names' : null, merged ? 'its work is on main: prunable' : null].filter(Boolean).join('; ');
+    const leftover = !s.state.match(/in progress|lost/) && left ? { state: 'stale', why: left } : null;
     rows.push({ name: `(detached) ${path.basename(w.path)}`, kind: 'worktree', where: 'local', diverged: false, tip: w.head, ahead: null, behind: null, last: null, author: null, subject: null,
-      merged: false, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,
+      merged, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,
       run: runBrief(r), dlv: null, pr: null, live: liveOf([r])?.id ?? null, dropped: null, ...(leftover || s) });
   }
   for (const x of rows) x.acts = actsOf(x, facts);
