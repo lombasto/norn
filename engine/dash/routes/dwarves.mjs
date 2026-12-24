@@ -87,9 +87,10 @@ export default cx => {
     if (want && !st.dwarves[want]) throw fail(404, `no dwarf ${want} in the crew`);
     const since = Date.now() - WEEK, all = Object.values(st.dwarves).sort((a, b) => a.order - b.order);
     const mineOf = id => byDwarf.get(id) ?? [];
-    const card = d => { const mine = mineOf(d.id);
+    // no_cost7: the week's runs the $ leaves out (one nudged or handed off without a figure, any run of an agent CLI that records none); when that is all of them the $ is not known
+    const card = d => { const mine = mineOf(d.id), week = mine.filter(r => Date.parse(r.at) >= since), none = week.filter(r => r.usd === null).length;
       return { id: d.id, name: d.name, state: d.state, look: d.look?.config ?? null, pins: d.pins, hired: d.hired, ...(d.retired ? { retired: d.retired, why: d.why } : {}),
-        busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: sum(mine.filter(r => Date.parse(r.at) >= since), r => r.usd ?? 0) }; };
+        busy: busy[d.id] ?? null, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, usd7: none && none === week.length ? null : sum(week, r => r.usd ?? 0), no_cost7: none }; };
     // the dwarf rows by name (runstats groups by the name a run shows); a run before the crew joins the crew's runs but is no row
     const ids = new Map(all.map(d => [d.name, d.id]));
     const dwarfRows = dwarves.filter(g => ids.has(g.group)).map(g => ({ ...g, id: ids.get(g.group) }));
@@ -101,7 +102,7 @@ export default cx => {
       const best = own ? Object.entries(own.stats).filter(([, x]) => x.shown).sort(([, a], [, b]) => b.runs - a.runs)[0] : null;
       return { ...card(d), prev_look: !!d.prev_look, of: d.of ? { id: d.of, name: st.dwarves[d.of]?.name ?? d.of } : null, memory: memoryView(d, mine), lanes, layers: LOOK_LAYERS, config: r0 ? { role: r0.role, model: r0.model, effort: r0.effort } : null,
         owner_config: d.config, config_back: !!d.prev_config, config_roles: DWARF_ROLES, config_efforts: EFFORT_ORDER,
-        numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, usd7: card(d).usd7, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
+        numbers: { runs: mine.length, landed: mine.filter(r => r.landed).length, best: best ? { label: STATS.find(s => s.key === best[0]).label, index: Math.round(best[1].index), n: best[1].runs } : null },
         career: { places: [...places].map(([k, n]) => { const [project, lane] = k.split('\u0000'); return { project, lane, n }; }).sort((a, b) => b.n - a.n),
           rows: mine.slice(0, limit).map(r => ({ id: r.id, project: r.project, lane: r.lane, stage: r.stage, outcome: r.outcome, usd: r.usd, landed: r.landed, at: r.at })), n: mine.length },
         box: own }; })() : null;

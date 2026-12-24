@@ -38,7 +38,7 @@ const answer = (o = {}) => ({ at: '2026-12-06T10:00:00Z',
   dossier: null, ...o });
 const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: { run: 'RUN-212', project: 'norn', lane: 'capacity-ux' }, pins: ['norn/capacity-ux'] }),
   config: { role: 'implementer', model: 'claude-opus-5-5', effort: 'high' }, prev_look: true, lanes: ['norn/capacity-ux', 'norn/dwarves'], layers: { hair: ['black', 'ginger'], headwear: ['none', 'crown'] },
-  numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
+  numbers: { runs: 12, landed: 5, best: { label: 'TOK+', index: 131, n: 12 } },
   career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
     rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
   box: grow('Brakdun Stonebeard', { id: 'brakdun' }), of: null, memory: memory(),
@@ -73,6 +73,15 @@ test('Crew: three views (Crew, Box scores, Retired) on subviewPage; a card per a
   assert.match(cards[0], /<b>12<\/b> G/); assert.match(cards[0], /<b>\.447<\/b> AVG/); assert.match(cards[0], /<b>\$8\.50<\/b> 7 days/);
   assert.match(cards[1], /<b>\.000<\/b> AVG/);
   assert.match(dwarves({ ...answer({ crew: [] }), sub: 'crew' }), /no dwarf hired yet/);
+});
+
+// a card's dollars said nothing of the three runs they leave out: a sum of "?? 0" had counted those as free
+test('$ 7 days names the runs that recorded no cost: on a card, in the page\'s number, in the dossier\'s; with none recorded it is not known', () => {
+  const crew = [card('brakdun', 'Brakdun Stonebeard', { no_cost7: 1 }), card('oddal', 'Oddal Ironfist', { usd7: null, no_cost7: 2 }), card('kolur', 'Kolur Ashdelve', { usd7: 0, no_cost7: 0 })];
+  const html = dwarves({ ...answer({ crew }), sub: 'crew' }), week = html.match(/<article class="dwcard[^]*?<\/article>/g).map(c => c.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').split('AVG ')[1].trim());
+  assert.deepEqual(week, ['$8.50 7 days · without 1 run that recorded no cost', '- 7 days · without 2 runs that recorded no cost', '$0.00 7 days']);
+  assert.match(html, /\$8\.50<\/b><span class="small mute">\$ 7 days · without 3 runs that recorded no cost</);
+  assert.match(dwarves({ ...answer({ dossier: dossier({ no_cost7: 1 }) }), sub: 'career' }), /\$8\.50<\/b><span class="small mute">\$ 7 days · without 1 run that recorded no cost</);
 });
 
 test('Box scores: one row per dwarf and one per config, a + number with its range, grey rows under the gate, "not recorded", the plain words', () => {
@@ -234,6 +243,11 @@ test('GET /api/dwarves: the crew (working / free, G), the box scores from runsta
     assert.deepEqual(d.career.rows.map(x => [x.id, x.outcome]), [['RUN-1', 'stopped']]); assert.equal(d.numbers.runs, 1);
     assert.ok(d.lanes.includes('kestrel/gen'), 'the lanes a pin can name');
     assert.equal((await f.get('/api/dwarves?project=kestrel&dwarf=nobody')).status, 404);
+    assert.deepEqual(['harvald-marblekeg', 'vondrak-torchgrip'].map(k => [by[k].usd7, by[k].no_cost7]), [[null, 1], [0, 0]], 'its one ended run recorded no cost: not known, never $0; no ended run: nothing spent');
+    const run = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', dwarf: 'harvald-marblekeg' } }).id;
+    record(f.pa.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', cost_usd: 2 } });
+    const paid = (await f.get('/api/dwarves?project=kestrel')).data.crew.find(c => c.id === 'harvald-marblekeg');
+    assert.deepEqual([paid.usd7, paid.no_cost7], [2, 1]);
     const html = renderTab('dwarves', { ...(await f.get('/api/dwarves?project=kestrel')).data, sub: 'crew' }, { project: 'kestrel' });
     assert.match(html, /^<div id="panel-dwarves">/);
   } finally { await f.done(); }
