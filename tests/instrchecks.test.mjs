@@ -207,6 +207,7 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.ok(groups.size < v.findings.length, 'the toy has a check with several lines in one file');
   assert.match(html, /<details class="insgroup[^"]*"><summary>[\s\S]*?C\d+[\s\S]*?<\/summary>/);
   assert.ok(v.findings.every(f => f.surface), 'each finding carries its check title');
+  assert.ok(html.includes(`Checks 1-${Math.max(...Object.keys(CHECKS).map(Number), 20)} (free, no model call). Read-only: a finding names the fix, nothing is edited.`), 'the card names every check that runs, 20 (never read) too');
   // each file row names its open findings (a chip)
   const r1 = v.rows.find(r => r.findings > 0);
   assert.match(html, new RegExp(`id="ins-row-${r1.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${r1.findings} finding`));

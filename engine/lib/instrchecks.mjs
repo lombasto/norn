@@ -1,5 +1,5 @@
 // META-PRACTICE-P1: the free static checks over the instruction files (REPORT meta-practice sec. 3.2, checks 1-19 + 21-23; check 20
-// is P5; 24-28 are the home checks of doc-findings-view PLAN-HOMES s.5 row 3, each title led by the plan's name). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
+// is readev.mjs'; 24-28 are the home checks of doc-findings-view PLAN-HOMES s.5 row 3, each title led by the plan's name). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
 // key instr-c<check>, severity high | medium | low | count, surface = the check's title, why = the finding, fix.action = the one-line
 // fix, row = the Instructions row id, other (check 6: the repo file the memory line restates - the second side of the conflict); its
 // id is stable across scans (the subject = the finding with its numbers masked), so "N fixed since ..." compares ids.
