@@ -91,6 +91,22 @@ test('Files: a tree by home - every run, in a folder (each folder once, its file
   assert.deepEqual([[], [{ i: 0, tab: 'Guide', path: 'C:/p/docs/GUIDE.md', exists: true }]].map(lead), ['the instruction files the scan finds · 7 files', "the instruction files the scan finds, and the project's own docs · 8 files"]);
 });
 
+// the list said "3 findings" of CLAUDE.md and the reader beside it 9: the list left the rule ledger's findings out and did not say so
+test('Files: a file has one number of findings - the list counts the ones its reader shows, the checks\' and the rule ledger\'s with a place in it, each once', async () => {
+  const f = await fixture({ dash: { insTtlMs: 864e5 } });
+  try {
+    const at = n => `${f.pa.root.replace(/\\/g, '/')}/${n}`, on = (id, ...names) => ({ id, severity: 'low', why: id, places: names.map(n => ({ file: at(n), line: 1 })), fix: { action: 'x' } });
+    fs.writeFileSync(at('CLAUDE.md'), '- Never push to main.\n');
+    const v = { rows: [{ id: 'r1', name: 'CLAUDE.md', path: at('CLAUDE.md'), load: 'session', kind: 'repo', exists: true, tokens: 9, findings: 2 }], findings: [on('C-1', 'CLAUDE.md'), on('C-2', 'CLAUDE.md', 'PLAN.md')],
+      rules: { rules: [], cards: [], advisories: [on('L-1', 'CLAUDE.md'), on('C-2', 'CLAUDE.md'), on('L-2', 'PLAN.md')] } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: new Date().toISOString(), hash: 'h' }));
+    const list = (await f.get('/api/docs?project=kestrel')).data;
+    const said = async key => { const { doc } = (await f.get(`/api/docs?project=kestrel&part=file&file=${key}`)).data, html = renderTab('docs', { ...list, sub: 'files', file: key, doc }, {});
+      return [html.match(new RegExp(`id="docf-${key}"[^]*?</button>`))[0], html.match(/id="docs-mode"[^]*?<\/div>/)[0]].map(s => s.replace(/<[^>]+>/g, ' ').match(/(\d+) findings?/)?.[1]); };
+    assert.deepEqual([await said('r1'), await said('doc-0')], [['3', '3'], ['2', '2']], '[the list, the reader] of a scan file and of a project doc');
+  } finally { await f.done(); }
+});
+
 test('Rules: every rule once (retired left out), capped at 300 with the full count; its home chip opens the reader at the line; delivery in words', () => {
   const v = scan(320), P = rulesPart(v);
   assert.equal(P.n, 320); assert.equal(P.rules.length, RULES_CAP);

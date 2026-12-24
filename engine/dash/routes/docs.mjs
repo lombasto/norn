@@ -5,7 +5,6 @@
 // proposal on the Rules part. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import path from 'node:path';
 import { existsS, readText, readJsonS, readdirA, statS, prime } from '../../lib/fsnap.mjs';
-import { placeFiles } from '../../lib/advisory.mjs';
 import { HOOK_RULES, hookRules } from '../../lib/scope.mjs';
 import { slopLogs, breakChecks } from '../../lib/slop/host.mjs';
 import { logRows } from '../../lib/slop/store.mjs';
@@ -15,7 +14,7 @@ import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
-import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
+import { docsList as docsListOf, findingsPerFile, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -29,15 +28,14 @@ export default cx => {
     const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
     const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
     return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
-      findings: (v.findings || []).filter(onFile(fwdLow(r.path))) };
+      findings: findingsOn(v, r.path) };
   }
   // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
   // once, never scanned in the request; pending before the first scan lands), grouped and capped (docparts.mjs). ?part=file&file=<key>:
-  // one file - a scan row (its paragraphs with ages + its findings and rule advisories) or a project doc (its paragraphs, findings by
-  // path). A project doc the scan also lists opens as that scan file.
+  // one file - a scan row (its paragraphs with ages) or a project doc (its paragraphs), with the findings that have a place in it, the
+  // same ones the list counts. A project doc the scan also lists opens as that scan file.
   const fwdLow = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
-  // doc-findings-view S2: a file shows every finding that has a place in it (a rule copy's file lists the finding too)
-  const onFile = at => x => placeFiles(x).includes(at);
+  const findingsOn = (v, file) => findingsPerFile(v).get(fwdLow(file)) ?? [];
   // RM-34: two more Docs keys (purpose.mjs writes them): brief:<file> = a file of the project's briefs_dir, doc:<path> = a file under the
   // project root (a roadmap item's doc: link). Anything that leaves those folders is no key (null: the plain lookup then 404s).
   function docKeyPath(p, key) {
@@ -120,20 +118,15 @@ export default cx => {
   async function docFile(p, c, key) {
     if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...await docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
-    if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
-      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
+    if (kp) { const text = readText(kp); if (text === null) throw fail(404, 'No such file');
+      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: findingsOn(c.v, kp) }; }
     const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
     if (m && !d?.exists) throw fail(404, 'No such doc');
     const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
-    if (row) {
-      const f = insFile(p, row.id), seen = new Set(f.findings.map(x => x.id));
-      const adv = (c.v.rules?.advisories || []).filter(a => onFile(fwdLow(row.path))(a) && !seen.has(a.id));
-      return { ...f, key: row.id, findings: [...f.findings, ...adv] };
-    }
+    if (row) return { ...insFile(p, row.id), key: row.id };
     if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
-    const text = read(d.path, null) ?? '', at = fwdLow(d.path);
-    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
-      findings: (c.v?.findings || []).filter(onFile(at)) };
+    const text = read(d.path, null) ?? '';
+    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: findingsOn(c.v, d.path) };
   }
   return {
     routes: {

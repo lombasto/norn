@@ -20,10 +20,18 @@ export function groupOf(r) {
   if (r.kind === 'skill' || r.kind === 'skill-source') return 'skills';
   return DOC_GROUPS.some(([k]) => k === r.load) ? r.load : 'on-demand';
 }
+/** every file's findings -> Map(path, lower case -> [finding]): the checks' and the rule ledger's, each once, on every file it has a place in (a rule copy's
+ *  file lists the finding too). The reader shows a file's, the list counts them: one set, so the two say one number */
+export function findingsPerFile(v) {
+  const m = new Map(), seen = new Set();
+  for (const f of [...(v?.findings || []), ...(v?.rules?.advisories || [])].filter(f => !seen.has(f.id) && seen.add(f.id)))
+    for (const at of new Set((f.places || []).filter(p => p.file).map(p => fwd(p.file)))) { if (!m.has(at)) m.set(at, []); m.get(at).push(f); }
+  return m;
+}
 // H3: a list row - its age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its
 // index line's "when", a memory topic how many index lines link it
 const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
-const fileRow = (r, { now, rules, linked }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists, age_days: ageOf(r, now), rules,
+const fileRow = (r, { now, rules, linked, findings }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings, exists: !!r.exists, age_days: ageOf(r, now), rules,
   ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
 // the note beside a name: what its group's heading leaves open - the CLIs of a file a run gets by itself, the one kind of check-in that reads a prompt
 const byCli = r => ['session', 'on-read'].includes(groupOf(r)) || ((r.harness || []).length === 1 && r.harness[0] !== 'claude');
@@ -36,12 +44,11 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
  */
 export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now() } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
-  const perPath = new Map();
-  for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
+  const perFile = findingsPerFile(v), found = r => perFile.get(fwd(r.path))?.length ?? 0;
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
-  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked }));
-  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: perPath.get(fwd(d.path)) || 0, exists: !!d.exists, age_days: null, rules: 0 });
+  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked, findings: found(r) }));
+  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: found(d), exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
   all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
   const groups = DOC_GROUPS.filter(([k]) => all.get(k).length).map(([id, label]) => ({ id, label, ...capList(all.get(id), limit) }));
