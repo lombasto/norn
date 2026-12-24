@@ -46,8 +46,8 @@ test('walkOutputs + groupOutputs: every file with size, time and the run whose w
   }
   const old = new Date('2026-11-01T10:30:00Z');
   fs.utimesSync(path.join(dir, 'shots/a.png'), old, old);
-  const files = await walkOutputs(dir);
-  assert.equal(files.length, 6);
+  const { files, cut } = await walkOutputs(dir);
+  assert.equal(files.length, 6); assert.equal(cut, null, 'every file is listed');
   assert.equal(files.find(f => f.rel === 'data/raw.csv').size, 3);
   const runs = [{ id: 'RUN-1', created: '2026-11-01T10:00:00Z', history: [{ ev: 'end', ts: '2026-11-01T11:00:00Z' }] }, { id: 'RUN-2', created: new Date(Date.now() - 60e3).toISOString(), history: [] }];
   const g = groupOutputs(files, runs);
@@ -57,7 +57,19 @@ test('walkOutputs + groupOutputs: every file with size, time and the run whose w
   assert.equal(g[2].files[0].run, 'RUN-1', 'written in RUN-1\'s window');
   assert.equal(g[0].files[0].run, 'RUN-2', 'written now: the running RUN-2');
   assert.equal(writerOf('2026-10-01T00:00:00Z', runs), null, 'before any run');
-  assert.deepEqual(await walkOutputs(path.join(dir, 'missing')), []);
+  assert.deepEqual(await walkOutputs(path.join(dir, 'missing')), { files: [], cut: null });
+});
+
+// a list of 400 files read as the whole of a folder that holds 3,980, and 54 of the 170 at its top, the notes among them, were not in it (23 December)
+test('walkOutputs: a folder\'s own files before those of its sub-folders, and a list that leaves files out says so', async () => {
+  const fake = tree => { const at = d => d.split(/[\\/]/).slice(2).reduce((x, k) => x[k], tree);
+    return { readdir: async d => Object.entries(at(d)).map(([name, v]) => ({ name, isDirectory: () => v !== 1, isFile: () => v === 1 })), stat: async () => ({ size: 1, mtimeMs: 0 }) }; };
+  const n = k => Object.fromEntries(Array.from({ length: k }, (_, i) => [`f${i}.csv`, 1])), walk = async tree => { const { files, cut } = await walkOutputs('/n', { fsp: fake(tree) }); return [files.length, files.slice(0, 2).map(f => f.rel), cut]; };
+  const says = 'Not every file is listed: the list stops at 400 files and 2 folders down.', top = { 'NOTES.md': 1, 'PLAN.md': 1 };
+  assert.deepEqual(await walk({ data: n(399), ...top }), [400, ['NOTES.md', 'PLAN.md'], says]);
+  assert.deepEqual(await walk({ data: n(398), ...top }), [400, ['NOTES.md', 'PLAN.md'], null], 'exactly 400');
+  assert.deepEqual(await walk({ a: { b: { c: { 'deep.txt': 1 }, 'b.txt': 1 } }, 'NOTES.md': 1 }), [2, ['NOTES.md', 'a/b/b.txt'], says]);
+  assert.deepEqual(await walk({ a: { b: { c: {} } }, 'NOTES.md': 1 }), [1, ['NOTES.md'], null], 'an empty folder holds no file');
 });
 
 test('notesDirOf: the newest run\'s NOTES folder, else <state>/notes/<lane>', () => {
@@ -257,6 +269,7 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   assert.doesNotMatch(h, /Q-3|PR #12/);
   assert.match(h, /S1<\/b> outputs - on the roadmap as RM-40, horizon next/); assert.match(h, /picked by dashboard/);
   assert.match(h, /data-act="lane-file" data-path="\/s\/notes\/audit\/AUDIT.md">AUDIT.md<\/button> <span class="mute">2.0 KB · [^·]+ · RUN-1/);
+  assert.match(laneDetail({ ...d, outputs_cut: 'Not every file is listed.' }), /<h4>Outputs [^\n]*?<\/h4><p class="small mute">Not every file is listed\.<\/p><h4>Report/);
   assert.match(fileViewer({ name: 'a.png', path: 'C:/s/a.png', image: true }, { project: 'p' }), /<img class="fileview-img" alt="a.png" src="\/api\/file\?project=p&amp;path=C%3A%2Fs%2Fa.png">/);
   assert.match(fileViewer({ name: 'A.md', path: '/s/A.md', text: '# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nx\n```\n' }), /<h1[^>]*>T<\/h1>[\s\S]*<table>[\s\S]*<code/);
   const src = fileViewer({ name: 'run.sh', path: '/s/run.sh', text: 'echo <a>\nexit', code: 'sh' });

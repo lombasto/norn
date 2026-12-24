@@ -29,22 +29,23 @@ export function groupOf(rel) {
   return IMG.test(r) ? 'images' : top && BRIEF.test(base) ? 'briefs' : top && /\.(?:md|markdown)$/i.test(base) ? 'report' : 'data';
 }
 const MAX_FILES = 400, MAX_DEPTH = 3;
-/** every file under dir (depth 3, at most 400): [{ rel, path, size, mtime }]; a missing folder = [] */
+/** the files under dir, a folder's own before those of its sub-folders (the notes are at the top): { files [{ rel, path, size, mtime }], cut = the sentence that says
+ *  the folder holds more than these, null = these are all }; a missing folder = no files */
 export async function walkOutputs(dir, { fsp = fs.promises } = {}) {
-  const out = [];
+  const files = []; let full = false, deep = false;
+  const list = async d => { try { return await fsp.readdir(d, { withFileTypes: true }); } catch { return []; } };
   async function walk(d, rel, depth) {
-    let es; try { es = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
-    for (const e of es.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (out.length >= MAX_FILES) return;
+    for (const e of (await list(d)).sort((a, b) => a.isDirectory() - b.isDirectory() || a.name.localeCompare(b.name))) {
       const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (depth < MAX_DEPTH) await walk(p, r, depth + 1); continue; }
+      if (e.isDirectory()) { if (depth < MAX_DEPTH) await walk(p, r, depth + 1); else deep ||= (await list(p)).length > 0; if (full) return; continue; }
       if (!e.isFile()) continue;
+      if (files.length >= MAX_FILES) { full = true; return; }
       const s = await fsp.stat(p).catch(() => null);
-      if (s) out.push({ rel: r, path: fwd(p), size: s.size, mtime: new Date(s.mtimeMs).toISOString() });
+      if (s) files.push({ rel: r, path: fwd(p), size: s.size, mtime: new Date(s.mtimeMs).toISOString() });
     }
   }
   await walk(dir, '', 1);
-  return out;
+  return { files, cut: full || deep ? `Not every file is listed: the list stops at ${MAX_FILES} files and ${MAX_DEPTH - 1} folders down.` : null };
 }
 const startOf = r => Date.parse(r.created ?? '');
 /** the run that wrote a file at mtime: the newest of the lane's runs whose window [start, end + 2 min] holds it; null = none. A queue entry (queued, filled into a

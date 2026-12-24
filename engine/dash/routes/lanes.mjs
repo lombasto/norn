@@ -238,7 +238,7 @@ export default cx => {
   }
   /**
    * GET /api/lane?project=&lane=: a lane's details - its Findings (the newest 'Summary for the owner' of its notes files, verbatim, with
-   * the file, its time and the run that wrote it), its Outputs (every file under its notes folder, grouped, with the same; a file opens in the Docs reader
+   * the file, its time and the run that wrote it), its Outputs (the files under its notes folder, grouped, with the same; outputs_cut: the sentence that says there are more; a file opens in the Docs reader
    * by its path - pathDoc / GET /api/file, the one path guard), the plan's decision and where each stage is now, the owner questions
    * on the lane with their answers, every PR it produced, its state (`st`: lanestate.mjs laneState, `line`: its one line, as on its
    * row), of its subject run, once ended, the summary line it left itself (null = none) and the background work its CLI cut off, and the open row's
@@ -251,9 +251,9 @@ export default cx => {
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
     const world = worldOf(p), s = lanesState(world, { all: true }).find(x => x.lane === lane), { home } = foreign(p, st(p), laneId(lane, p.state)), dir = home ? null : notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const [sv] = await Promise.all([home ? null : cx.use('spend').savedOf(p), primeProposals(items), primeBriefs(p, [lane])]);
-    const R = loadRoadmap(p.state), files = home ? [] : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
+    const R = loadRoadmap(p.state), { files, cut } = home ? { files: [], cut: null } : await walkOutputs(dir), dl = deliverablesOf(p).rows || [], pu = purposeOf(p, drvOf(p), lane, dl, purposeIn(p)), prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
     const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, work: workOn(world) }),
+    return { project: p.name, lane, ...(home ? { home } : {}), dir: dir?.split(path.sep).join('/') ?? null, findings: await findingsOf(files, runs, readTextA), outputs: groupOutputs(files, runs), outputs_cut: cut, plan: lanePlan(prop, { items, R, work: workOn(world) }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane), st: s, line: stateLine(s), status_line: (o && r.end?.summary) || null, cutoff: r?.end?.cutoff ?? null, written: written.map(f => f.rel), driver: pu.driver, output: home ? null : pu.output, saved: wordable(sv) ? { line: laneLine(sv, lane), at: sv.at } : null,
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }

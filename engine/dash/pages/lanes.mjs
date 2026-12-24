@@ -321,7 +321,7 @@ const PR_CLS = { open: 'needs', approved: 'running', merged: 'ok', closed: 'idle
  * lane-outputs: a lane's details (GET /api/lane), inside its open row under the story (ui-pass S4: never above the board; the rulings are
  * the story's Decided line, the PRs its Landed line, what happens next the row's now line) - Findings (the lane's newest 'Summary for the
  * owner', verbatim, under the file, its time and the run that wrote it, below the subject run's own last summary line and the background work its CLI cut off) on top, the follow-up (the plan's decision, who picked each stage and when, where each stage is now), and the Outputs:
- * each file its runs wrote to the notes folder, grouped, with size, time and the run that wrote it; a tap opens it in place (fileViewer).
+ * the files its runs wrote to the notes folder (outputs_cut: said when it holds more), grouped, with size, time and the run that wrote it; a tap opens it in place (fileViewer).
  * `file` = the open file.
  */
 export function laneDetail(d, ctx = {}, file = null) {
@@ -334,7 +334,7 @@ export function laneDetail(d, ctx = {}, file = null) {
   const said = `${d.status_line ? `<div class="lane-status small mute" title="the run's own last summary line">${proseLine(d.status_line, px)}</div>` : ''}${d.cutoff?.length ? `<div class="lane-cut small">${chip('warn', 'background work cut off: ' + d.cutoff.join(', '))}</div>` : ''}`;
   return `<section class="lane-det" id="lane-det"><div class="lane-det-sec" id="lane-findings"><h4>Findings</h4>${said}${find}</div>
     ${plan ? `<div class="lane-det-sec" id="lane-follow"><h4>Follow-up</h4>${plan}</div>` : ''}
-    ${d.home ? '' : `<div class="lane-det-sec" id="lane-outputs"><h4>Outputs <span class="small mute inspath">${esc(d.dir)}</span></h4>${nr}${outs}</div>`}${fileViewer(file, ctx)}</section>`;
+    ${d.home ? '' : `<div class="lane-det-sec" id="lane-outputs"><h4>Outputs <span class="small mute inspath">${esc(d.dir)}</span></h4>${nr}${d.outputs_cut ? `<p class="small mute">${esc(d.outputs_cut)}</p>` : ''}${outs}</div>`}${fileViewer(file, ctx)}</section>`;
 }
 // lanes-size S1: an answer's row names its dwarves (its subject run's and each bead's) and its roadmap items by id, the answer once each
 // (dwarves, rm_titles: routes/lanes.mjs answerOf); the row is drawn with them in place
