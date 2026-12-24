@@ -252,6 +252,7 @@ test('H6: install from the proposal card - the rule file and the row\'s link in 
     fs.writeFileSync(regF, JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-no-stash', source: 'CLAUDE.md', text: row.text, class: 'mechanical' }] }));
     const a = guarantorAnswer('```json\n' + JSON.stringify(rule) + '\n```', { row });
     assert.equal(a.state, 'card', a.why); keepProposal(f.pa.state, a);
+    fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), 'Run tests through the runner only.\n\nThis file was split in two.\n');
     const snap = d => fs.readdirSync(d, { recursive: true }).filter(x => !x.split(path.sep).includes('.git')).sort().map(x => [x, fs.statSync(path.join(d, x)).mtimeMs]);
     const before = snap(f.pa.root), decs = () => Object.values(loadState(f.pa.state).items).filter(i => i.kind === 'decision' && ['guarantors', 'register'].includes(i.data?.lane));
     const g = (await f.get('/api/docs?project=kestrel&part=guarantors')).data;
@@ -266,12 +267,16 @@ test('H6: install from the proposal card - the rule file and the row\'s link in 
     assert.ok(r.data.written.every(x => x.startsWith(f.pa.project_dir.split(path.sep).join('/'))), r.data.written.join(', '));
     assert.deepEqual(snap(f.pa.root), before, 'nothing in the repo');
     assert.deepEqual((await f.get('/api/docs?project=kestrel&part=guarantors')).data.proposals, [], 'the card ended');
-    // the register draft: ONE card on Rules, Apply adds its rows to the project's register
-    keepRegisterDraft(f.pa.state, { rows: [{ id: 'D-tests-runner', source: 'CLAUDE.md', side: 'repo', text: 'Run tests through the runner only.', class: 'unchecked', how: 'nothing checks the words' }], prose: {}, dropped: [], sides: {} });
-    assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft.rows, 1);
+    // the register draft: ONE card on Rules, Apply adds its rows to the project's register. It waits while its file goes on: a sentence that is gone is neither offered nor added
+    const drafted = (id, text) => ({ id, source: 'CLAUDE.md', side: 'repo', text, class: 'unchecked', how: 'nothing checks the words' });
+    keepRegisterDraft(f.pa.state, { rows: [drafted('D-old-suite', 'Never start the old suite by hand.'), drafted('D-tests-runner', 'Run tests through the runner only.')], prose: { 'CLAUDE.md': ['The old suite took an hour.', 'This file was split in two.'] }, dropped: [], sides: { 'CLAUDE.md': 'repo' } });
+    const card = (await f.get('/api/docs?project=kestrel&part=rules')).data.draft;
+    assert.deepEqual([card.rows, card.prose, card.of, card.sample.map(x => x.id)], [1, 1, { rows: 2, prose: 2 }, ['D-tests-runner']]);
     const ap = await f.post('/api/guarantor', { project: 'kestrel', id: 'register', from: 'drafted', to: 'apply', why: 'the rows read right' });
     assert.equal(ap.status, 200, JSON.stringify(ap.data)); assert.equal(ap.data.added, 1);
-    assert.deepEqual(JSON.parse(fs.readFileSync(regF, 'utf8')).rows.map(w => w.id), ['D-no-stash', 'D-tests-runner'], 'rows only added');
+    const reg = JSON.parse(fs.readFileSync(regF, 'utf8'));
+    assert.deepEqual([reg.rows.map(w => w.id), reg.prose], [['D-no-stash', 'D-tests-runner'], { 'CLAUDE.md': ['This file was split in two.'] }], 'rows only added');
+    assert.deepEqual(decs().at(-1).data.rows, ['D-tests-runner'], 'the decision names the rows that were added');
     assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft, null, 'the card ended');
     assert.deepEqual(snap(f.pa.root), before, 'still nothing in the repo');
   } finally { await f.done(); }

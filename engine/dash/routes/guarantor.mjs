@@ -7,7 +7,7 @@ import path from 'node:path';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { readJsonS } from '../../lib/fsnap.mjs';
 import { guarantorSwitch } from '../../lib/rules.mjs';
-import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../../lib/fixer.mjs';
+import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, draftNow, applyRegisterDraft } from '../../lib/fixer.mjs';
 import { beforeTexts, noteWritten } from '../../lib/slop/rulestore.mjs';
 
 export default cx => {
@@ -55,14 +55,16 @@ export default cx => {
     rescan(p);
     return { ok: true, id, decision: d.id, state: to, written };
   }
-  // H6: the register draft's ONE card, Apply: its rows and prose added to <project folder>/rules/slop/register.json (applyRegisterDraft:
-  // rows only added, loaded before it stands), the decision first; Discard drops the draft. Nothing in the project's repo. It rides on the
-  // switch route (id register, from drafted): the register is the guarantors' index, and the page's switch act sends it with the owner's why
+  // H6: the register draft's ONE card, Apply: its rows and prose that still stand in their file (draftNow) added to <project
+  // folder>/rules/slop/register.json (applyRegisterDraft: rows only added, loaded before it stands), the decision first; Discard drops the
+  // draft. Nothing in the project's repo. It rides on the switch route (id register, from drafted): the register is the guarantors' index, and
+  // the page's switch act sends it with the owner's why
   async function registerApply(p, to, why) {
-    const d = readJsonS(registerDraftFile(p.state));
-    if (!d?.rows) throw fail(404, 'no register draft: reload the Rules view');
+    const kept = readJsonS(registerDraftFile(p.state));
+    if (!kept?.rows) throw fail(404, 'no register draft: reload the Rules view');
     if (!['apply', 'discard'].includes(to)) throw fail(400, 'a register draft goes to apply or discard');
     if (!why) throw fail(400, 'why is required: the decision on the register draft keeps your reason');
+    const d = to === 'apply' ? draftNow(p, kept) : kept;
     if (to === 'apply') try { applyRegisterDraft(p.project_dir, d, { dry: true }); } catch (e) { throw fail(409, e.message); }
     const dec = await cx.rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'register', question: `register draft of ${d.at}`, choice: to, why: why.slice(0, 600), rows: d.rows.map(w => w.id).slice(0, 200) } });
     let out = null; if (to === 'apply') try { out = applyRegisterDraft(p.project_dir, d); } catch (e) { throw fail(400, e.message); }

@@ -637,10 +637,21 @@ export function openDrafts(state, project) {
 }
 export const draftAnswered = d => `${Object.keys(d.answers || {}).length} of ${d.draft.batches.length} answered`;
 export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n', { dir: true }); return f; }
-/** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
-export function registerDraftCard(state) {
-  const d = readJsonS(registerDraftFile(state));
-  return d?.rows ? { at: d.at, rows: d.rows.length, prose: Object.values(d.prose || {}).flat().length, dropped: d.dropped || [], sample: d.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) } : null;
+/** where a register source lives: the project folder, or the repo */
+export const sideRoot = (project, side) => (side === 'project' ? project.project_dir : project.root);
+/** the files a kept draft quotes -> Map(source -> path) */
+export const draftFiles = (project, d) => new Map([...Object.keys(d?.prose || {}).map(s => [s, d.sides?.[s]]), ...(d?.rows || []).map(w => [w.source, w.side])].map(([s, side]) => [s, path.join(sideRoot(project, side), s)]));
+/** a kept draft less the rows and prose quotes whose sentence its file no longer has (a quote is one whole sentence, as sentences() cut it): the draft waits for the owner
+ *  while the file goes on, and 18 days after one was made 38 of its 106 rows and 298 of its 359 prose quotes stood nowhere */
+export function draftNow(project, d) {
+  const has = new Map([...draftFiles(project, d)].map(([s, f]) => [s, new Set(sentences(readText(f)).map(x => x.text))]));
+  return { ...d, rows: d.rows.filter(w => has.get(w.source).has(w.text)), prose: Object.fromEntries(Object.entries(d.prose || {}).map(([s, qs]) => [s, qs.filter(q => has.get(s).has(q))]).filter(([, qs]) => qs.length)) };
+}
+/** the register draft's ONE card: { at, rows, prose (the ones that still stand in their file: what Apply adds), of { rows, prose } (what it was made with), dropped, sample (the first rows) } | null */
+export function registerDraftCard(project) {
+  const d = readJsonS(registerDraftFile(project.state)); if (!d?.rows) return null;
+  const now = draftNow(project, d), count = x => ({ rows: x.rows.length, prose: Object.values(x.prose || {}).flat().length });
+  return { at: d.at, ...count(now), of: count(d), dropped: d.dropped || [], sample: now.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) };
 }
 /** Apply: the draft's rows and prose ADDED to <project folder>/rules/slop/register.json (sources grow by the files the rows name; an existing
  *  row is never rewritten; an id already there refuses the whole Apply), checked by loadRegister before it stands; dry: the clash check alone (-> null) -> { added, prose, file } */

@@ -580,7 +580,7 @@ function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude 
     record(state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { outcome: 'done', exit: 0 } });
     return r.id;
   };
-  return { root, state, repo, pdir, pf, o, e, run, files, queued, end };
+  return { root, state, repo, pdir, pf, project: { state, root: repo, project_dir: pdir }, o, e, run, files, queued, end };
 }
 
 test('H6b: norn register draft starts ONE read-only register run on the fixer\'s queue path - a generated brief per batch, a job file, lane fixall stage register; a second start waits', () => {
@@ -612,13 +612,13 @@ test('H6b: a register run\'s end is `norn fix keep RUN-n` (the tick spawns it on
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered\\nQUEUED RUN-\\d+ register draft of kestrel: run 2 of 2, 1 sentence\\(s\\) of CLAUDE\\.md`));
-  assert.equal(registerDraftCard(w.state), null, 'no card before the last batch');
+  assert.equal(registerDraftCard(w.project), null, 'no card before the last batch');
   assert.equal(tick(Date.now() + 6 * 60000).length, 0, 'a checked run is not kept again');
   const r2 = w.end(w.files(/^register-.*-2\.brief\.md$/)[0], '- S-3: prose\n');
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), /register draft checked: 2 row\(s\), 1 prose, 0 dropped: ONE card on Docs > Rules/);
-  const c = registerDraftCard(w.state);
+  const c = registerDraftCard(w.project);
   assert.deepEqual([c.rows, c.prose], [2, 1]);
   assert.deepEqual(c.sample.map(x => [x.id, x.class, x.guarantor]), [['D-tests-runner', 'mechanical', { kind: 'hook', ids: ['H-tests-direct'] }], [c.sample[1].id, 'unchecked', null]], 'a hard stop answered prose stays a rule');
   w.o.length = 0;
@@ -651,7 +651,7 @@ test('H6f: norn register draft --drop marks the open draft dropped - its keep ch
   w.o.length = 0;
   assert.equal(w.run(['fix', 'keep', r1]), 0, w.e.join('\n'));
   assert.match(w.o.join('\n'), new RegExp(`${r1}: register draft run 1 of 2 answered; the draft was dropped: no next batch, no card`));
-  assert.deepEqual([w.queued().length, w.files(/^register-.*-2\.brief\.md$/).length, registerDraftCard(w.state)], [0, 0, null]);
+  assert.deepEqual([w.queued().length, w.files(/^register-.*-2\.brief\.md$/).length, registerDraftCard(w.project)], [0, 0, null]);
   // the last batch of a draft dropped after its run ended: no card either
   assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
   const f2 = drafts().find(f => f !== f1), b = s => w.files(new RegExp(`^${path.basename(f2, '.draft.json')}-${s}\\.brief\\.md$`))[0];
@@ -659,7 +659,7 @@ test('H6f: norn register draft --drop marks the open draft dropped - its keep ch
   const r2 = w.end(b(2), '- S-3: prose\n');
   assert.equal(w.run(['register', 'draft', '--drop']), 0, w.e.join('\n'));
   assert.equal(w.run(['fix', 'keep', r2]), 0, w.e.join('\n'));
-  assert.equal(registerDraftCard(w.state), null, 'a dropped draft keeps no card');
+  assert.equal(registerDraftCard(w.project), null, 'a dropped draft keeps no card');
   assert.equal(w.run(['register', 'draft', '--queue']), 0, w.e.join('\n'));
 });
 

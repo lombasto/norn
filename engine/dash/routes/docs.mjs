@@ -10,7 +10,7 @@ import { HOOK_RULES, hookRules } from '../../lib/scope.mjs';
 import { slopLogs, breakChecks } from '../../lib/slop/host.mjs';
 import { logRows } from '../../lib/slop/store.mjs';
 import { firedOf } from '../../lib/slop/homes.mjs';
-import { registerDraftCard, registerDraftFile, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
+import { registerDraftCard, registerDraftFile, draftFiles, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
 import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
@@ -63,7 +63,7 @@ export default cx => {
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: cx.use('context').insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
     // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
-    if (name === 'rules') { const proposals = await proposalsAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state), proposals }; }   // H6c: + each row's proposal
+    if (name === 'rules') { const proposals = await proposalsAt(p), draft = await draftAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft, proposals }; }   // H6c: + each row's proposal
     if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: await docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
@@ -73,8 +73,13 @@ export default cx => {
   const proposeRuns = p => runsOf(st(p)).filter(r => r.data?.lane === FIX_LANE && r.data.stage === PROPOSE_STAGE && r.data.brief);
   async function proposalsAt(p) {
     const runs = proposeRuns(p), dir = proposalsDir(p.state), kept = (await readdirA(dir)).filter(e => e.name.endsWith('.json')).map(e => path.join(dir, e.name));
-    await prime({ files: [registerDraftFile(p.state), ...kept, ...runs.map(r => jobFile(r.data.brief))] });
+    await prime({ files: [...kept, ...runs.map(r => jobFile(r.data.brief))] });
     return proposeStates(runs.map(r => ({ id: r.id, state: r.state, end: !!r.end, at: r.created, job: readJsonS(jobFile(r.data.brief)) })), kept.map(readJsonS));
+  }
+  // the register draft's card: the kept draft, then the files it quotes (its card counts what still stands in them), primed too
+  async function draftAt(p) {
+    const f = registerDraftFile(p.state); await prime({ files: [f] }); await prime({ files: [...draftFiles(p, readJsonS(f)).values()] });
+    return registerDraftCard(p);
   }
   // H6c (PLAN-HOMES s.4 "How a guarantor is proposed"): "Propose a guarantor" on a register row with no guarantor = `norn register propose
   // <row> --queue`: the CLI writes the brief and its job file and starts or queues ONE read-only run (detached: its end is the tick's

@@ -1,7 +1,7 @@
 // The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of the instruction files the scan finds and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
 import { renderMarkdown, renderUnits } from '../docs.mjs';
-import { esc, fin, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
+import { esc, fin, int, plural, chip, fmtTime, fmtDate, goAttrs, filterChips } from '../cells.mjs';
 import { subMore, subviewPage } from '../subviews.mjs';
 import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules, whoLoads, gotIt } from '../docparts.mjs';
 import { LIVE } from '../../lib/runchain.mjs';
@@ -104,9 +104,12 @@ const proposalCard = c => `<div class="card dprop" id="dprop-${esc(c.id)}"><h3>P
 function draftCard(r) {
   if (!r) return '';
   const tr = w => `<li class="small"><span class="mono">${esc(w.id)}</span> · ${esc(w.class)}${w.guarantor ? ` · ${esc(w.guarantor.kind)} ${esc(w.guarantor.ids.join(', '))}` : ''} · ${esc(w.source)}: "${esc(w.text)}"</li>`;
-  return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
+  // the draft is a photo of its file: what the file no longer says is not in its counts, and Apply leaves it out (fixer.mjs draftNow)
+  const now = (n, of, w) => `${int(n)} of its ${int(of)} ${w}`, any = r.rows + r.prose > 0, changed = r.rows < r.of.rows || r.prose < r.of.prose;
+  return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${fmtDate(r.at)} · ${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
   <ul>${r.sample.map(tr).join('')}</ul>${r.dropped.length ? `<p class="small mute">dropped: ${esc(r.dropped.slice(0, 5).map(x => `${x.id} (${x.why})`).join('; '))}</p>` : ''}
-  <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${actBtn('register', 'drafted', 'apply')} ${actBtn('register', 'drafted', 'discard')}</div></div>`;
+  ${changed ? `<p class="small">Its file has changed since: ${now(r.rows, r.of.rows, 'rows')} and ${now(r.prose, r.of.prose, 'prose sentences')} still stand there. ${any ? 'Apply adds only those.' : 'Nothing is left to apply.'}</p>` : ''}
+  <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${any ? `${actBtn('register', 'drafted', 'apply')} ` : ''}${actBtn('register', 'drafted', 'discard')}</div></div>`;
 }
 function docsGuarantors(d, now) {
   const G = d.guarantors;

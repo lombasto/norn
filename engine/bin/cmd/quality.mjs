@@ -9,7 +9,7 @@ import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } fro
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
-  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered } from '../../lib/fixer.mjs';
+  floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered, sideRoot } from '../../lib/fixer.mjs';
 import { breakChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
 import { guarantorKind } from '../../lib/slop/homes.mjs';
@@ -253,7 +253,6 @@ const knownIds = (pdir, tracked) => ({ hook: [...Object.keys(HOOK_RULES), ...hoo
   test: tracked.filter(f => /(^|\/)tests?\/|[._]test\.|(^|\/)test_/.test(f) && /\.(?:m?js|cjs|ts|py|rs|go)$/.test(f)), ci: [] });
 // the last scan's rule ledger (<state>/instructions/rules.json, a cache): an R- rule is one no register row covers, its found enforcement a found link
 const ledgerRules = state => Object.entries(readJsonS(path.join(state, 'instructions', 'rules.json'))?.rules || {}).map(([id, r]) => ({ id, ...r, unregistered: id.startsWith('R-') }));
-const sideRoot = (project, side) => (side === 'project' ? project.project_dir : project.root);
 function refuseHeld(state, stage, who) {
   const hold = duplicateOf({ state, lane: FIX_LANE, stage, kind: 'audit' });
   if (hold) throw new RunRefused(`${who}: ${stage} run ${hold.id} is ${hold.state} (one at a time): start it again after that run`, 3);
