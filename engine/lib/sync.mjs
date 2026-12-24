@@ -357,8 +357,9 @@ function homesOfCfg(cfg, m, ft, o) {
 }
 
 // ---------- HOME-MAIL S3 (REPORT 3.3): one status row per home, the alerts, the tick's own fetch ----------
-// A home's heartbeat is the polled_at of its receipt (seen.json, rounded down to 5 min) as this home last fetched it; this home's own is
-// its last fetch. A home on an older version publishes no receipt: its poll reads "unknown" and breaks no rule. Limits from policy.
+// A home's heartbeat is the polled_at of its receipt (seen.json, rounded down to 5 min) as this home last fetched it, judged at that
+// fetch (what it did since is not known here); this home's own is its last fetch. A home on an older version publishes no receipt: its
+// poll reads "unknown" and breaks no rule. Limits from policy.
 /** { unacked_min, urgent_min, heartbeat_min, fetch_min } from a project policy (defaults: 30, 10, 30, 2) */
 export const alertLimits = pol => { const P = withDefaults({ policy: pol || {} }).policy;
   return { unacked_min: P.mail.unacked_alert_min, urgent_min: P.mail.urgent_alert_min, heartbeat_min: P.sync.heartbeat_min, fetch_min: P.sync.tick_fetch_min }; };
@@ -385,7 +386,7 @@ export function homesStatus(state, o = {}) {
   const destOf = r => primaryOf({ kind: 'mail', data: { to: r.to } }, bare), mine = r => homeOfId(r.id, bare) === home.id;
   const ownPoll = o.polledAt ?? readJsonS(path.join(state, 'seen.json'))?.polled_at ?? null;
   out.homes.push({ home: home.id, own: true, last_push: o.ownPushedAt ?? null, last_poll: ownPoll, heartbeat_min: minsSince(ownPoll, now) });
-  const late = (age, lim) => age !== null && age > lim;
+  const late = (age, lim) => age !== null && age > lim, asOf = Math.min(now, Date.parse(ownPoll ?? '') || now);   // asOf: when the other homes' copies were taken
   if (late(minsSince(ownPoll, now), L.heartbeat_min)) out.broken.push({ rule: 'heartbeat', home: home.id, age_min: minsSince(ownPoll, now), what: `home ${home.id}: heartbeat ${minsSince(ownPoll, now)} min old`, why: `home ${home.id}: heartbeat ${minsSince(ownPoll, now)} min old (this home last fetched ${ownPoll}; limit ${L.heartbeat_min}): is its dashboard or norn sync watch running?` });
   for (const h of others) {
     const seen = readJsonS(path.join(state, 'homes', h, 'seen.json')), poll = seen?.polled_at ?? null, age = minsSince(poll, now), isGone = gone.includes(h);
@@ -393,7 +394,7 @@ export function homesStatus(state, o = {}) {
     out.homes.push({ home: h, own: false, last_push: o.pushedAt?.[h] ?? null, last_poll: poll, heartbeat_min: age, holds: seen?.held?.[home.id] ?? null, ours,
       unread_there: oldest(there), waiting_here: oldest(here), gone: isGone });
     if (isGone) continue;
-    if (late(age, L.heartbeat_min)) out.broken.push({ rule: 'heartbeat', home: h, age_min: age, what: `home ${h}: heartbeat ${age} min old`, why: `home ${h}: heartbeat ${age} min old (last polled ${poll}; limit ${L.heartbeat_min}): it fetches nothing, so it reads no mail` });
+    if (late(minsSince(poll, asOf), L.heartbeat_min)) out.broken.push({ rule: 'heartbeat', home: h, age_min: age, what: `home ${h}: heartbeat ${age} min old`, why: `home ${h}: heartbeat ${age} min old (last polled ${poll}; limit ${L.heartbeat_min}): it fetches nothing, so it reads no mail` });
     for (const r of there) {
       const lim = r.urgent ? L.urgent_min : L.unacked_min;
       if (r.age_min > lim) out.broken.push({ rule: 'mail', home: h, id: r.id, age_min: r.age_min, what: `${r.id} to ${qualifyTo(r.to, bare)} unacked ${r.age_min} min`, why: `${r.id} to ${qualifyTo(r.to, bare)}${r.urgent ? ' URGENT' : ''} unacked ${r.age_min} min (limit ${lim}): ${mailWhy(r, h)}` });

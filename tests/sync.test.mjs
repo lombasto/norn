@@ -425,3 +425,17 @@ test('syncAlerts: a home that polls with its tick only is never silent between t
   fs.rmSync(path.join(a.st, 'homes', 'b', 'seen.json'));
   assert.deepEqual(syncAlerts(a.st, { now: T + 9e6, polledAt: new Date(T + 9e6).toISOString() }), []);
 });
+
+// all this home knows of b is the copy its last fetch took: aged up to now, a home that polls as planned read as "it fetches nothing"
+test('the heartbeat of another home is judged at this home\'s last fetch: two healthy homes between two ticks break no rule, and with no fetch for 50 min only this home is told', async () => {
+  const { homesStatus, syncAlerts } = await import('../engine/lib/sync.mjs'), a = { st: mkTmp('sync-beat-') }, at = min => new Date(T0 + min * 60000).toISOString();
+  w(path.join(a.st, 'home.json'), JSON.stringify({ id: 'a', bare_home: 'a' }));
+  const told = min => homesStatus(a.st, { now: T0 + min * 60000, polledAt: at(0) }).broken.map(b => b.why);
+  seenAt(a, 'b', T0 - 20 * 60000);   // a tick every 15 min on b, its stamp rounded down to 5
+  assert.deepEqual(told(14), [], 'the stamp is 34 min old, and no fetch since could have brought a newer one');
+  assert.deepEqual(syncAlerts(a.st, { now: T0 + 50 * 60000, polledAt: at(0) }).map(n => n.title), ['home a: heartbeat 50 min old']);
+  w(path.join(a.st, 'seen.json'), JSON.stringify({ polled_at: at(0), held: {} }));
+  assert.deepEqual(homesStatus(a.st, { now: T0 + 14 * 60000 }).broken, [], 'the digest names no fetch: this home\'s own receipt says when it was');
+  seenAt(a, 'b', T0 - 31 * 60000);
+  assert.deepEqual(told(5), ['home b: heartbeat 36 min old (last polled 2026-11-20T09:29:00Z; limit 30): it fetches nothing, so it reads no mail'], 'silent at the fetch: told, with its age now');
+});
