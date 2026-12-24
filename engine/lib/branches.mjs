@@ -123,7 +123,7 @@ async function readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) {
 
 /**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,
- * ahead, behind, merged, how, trunk (true: its tip is a commit of main's own line), pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, merged (only a detached one's), dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
+ * ahead, behind, merged, how, trunk (true: its tip is a commit of main's own line), unrelated (true: it shares no commit with main), pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, merged (only a detached one's), dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
@@ -183,9 +183,11 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
   }).finally(() => trial?.done());
   // a tip on main's own line brought main nothing: no commit was made on the branch, or it moved on to main after its work had landed (branchesView tells the two apart)
   const trunk = new Set(rows.some(r => r.ab[(r.local || r.remote).sha]?.ahead === 0) ? lines(await G(['log', '--first-parent', '--format=%H', mainRef])) : []);
+  // one that is behind by every commit main has shares none with it
+  const all = mainRef && [...how.values()].some(h => !h) ? Number(await G(['rev-list', '--count', mainRef])) : null;
   const refs = rows.map(r => {
     const tip = r.local || r.remote, ab = r.ab[tip.sha] || {}, hs = [r.local, r.remote].filter(Boolean).map(x => how.get(x.sha) ?? null);
-    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null, ...(trunk.has(tip.sha) ? { trunk: true } : {}), ...prOf(r.name) };
+    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null, ...(trunk.has(tip.sha) ? { trunk: true } : {}), ...(all && ab.behind === all ? { unrelated: true } : {}), ...prOf(r.name) };
   });
   const tips = new Set(refs.flatMap(r => [r.local?.sha, r.remote?.sha]).filter(Boolean));   // a long-lived memo stays small
   for (const k of ['merged', 'not']) for (const s of Object.keys(memo[k])) if (!tips.has(s)) delete memo[k][s];
@@ -479,7 +481,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const f = { merged: r.merged, empty, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, dropped, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last };
     const s = branchState(f, { now, staleDays });
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
-      tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
+      tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how, ...(r.unrelated ? { unrelated: true } : {}),
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
       dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? null, url: pr.url ?? null } : null, pr_unread: !pr && !!r.pr_unread,
       live: liveOf(lrs)?.id ?? null, dropped, ...s };
@@ -515,8 +517,9 @@ function actsOf(x, facts) {
   const busy = x.state === 'in progress', acts = [];
   if (x.kind === 'branch' && x.merged && !x.worktree && !busy && x.pr?.state !== 'open') acts.push('delete');
   if (x.worktree && !x.worktree.primary && !x.worktree.missing && x.worktree.dirty === 0 && !busy) acts.push('rmwt');
-  if (x.kind === 'branch' && !x.merged && !x.dropped && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
-  if (x.kind === 'branch' && !x.merged && !x.dropped && !x.lane && !x.dlv) acts.push('adopt');
+  const joins = x.kind === 'branch' && !x.merged && !x.dropped && !x.unrelated;   // GitHub opens no pull request for a branch that shares no commit with main, and no lane can land it
+  if (joins && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
+  if (joins && !x.lane && !x.dlv) acts.push('adopt');
   return acts;
 }
 /** the GitHub page that opens a PR for a branch (the owner creates it there; Norn sends nothing) */

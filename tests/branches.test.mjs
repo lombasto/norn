@@ -289,6 +289,19 @@ test('scan + view: a branch that never had a commit of its own does not say its 
     'norn/by-hand': ['stale', 'its work is on main, lane by-hand archived: prunable'], 'norn/unread': ['stale', 'its work is on main, lane unread archived: prunable'] });
 });
 
+// 24 December: ten days long the digest said "+3 / -6921 off main, more than 100 behind ... open its PR" of a notes branch that shares no commit with main: GitHub opens no pull request for one
+test('scan + view + unclosedWork: a branch that shares no commit with main is offered no pull request, no merge and no lane, only the ruling that drops it', async () => {
+  const root = mkTmp('brv-'), repo = path.join(root, 'repo'); fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  commit(repo, 'a.txt', 'a\n', 'init'); g(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+  g(repo, 'checkout', '-q', '-b', 'hand/fork'); commit(repo, 'b.txt', 'b\n', 'wip'); g(repo, 'checkout', '-q', '--orphan', 'hand/notes'); commit(repo, 'n.txt', 'n\n', 'notes'); g(repo, 'checkout', '-q', '-f', 'main'); commit(repo, 'c.txt', 'c\n', 'main moves');
+  for (const b of ['hand/fork', 'hand/notes']) g(repo, 'update-ref', `refs/remotes/origin/${b}`, b);
+  const v = branchesView({ facts: await scanBranches(repo, { gh: async () => '[]', now: NOW }), project: 'p', now: NOW });
+  assert.deepEqual(Object.fromEntries(v.rows.map(r => [r.name, r.acts])), { 'hand/fork': ['pr', 'adopt'], 'hand/notes': [] });
+  assert.deepEqual(Object.fromEntries(unclosedWork(v, { behind: 0, now: NOW }).map(r => [r.name, [r.kinds, r.acts, r.why]])), {
+    'hand/fork': [['far-behind', 'off-main'], ['pr', 'adopt', 'drop'], '+1 / -1 off main, more than 0 behind; nothing carries it'],
+    'hand/notes': [['off-main'], ['drop'], 'shares no commit with main, so no pull request can carry it'] });
+});
+
 // 22 December: 16 branches whose work was ruled dropped read "not part of a lane" or "its work is not on main", with Open PR and Adopt into a lane
 test('view: a branch ruled dropped at its tip says so and offers neither a pull request nor a lane; a ruling at an older tip counts no more', () => {
   const sha = 'a'.repeat(40), ref = name => ({ name, local: null, remote: { sha, last: NOW - DAY, author: 'ann', subject: 'feat: x' }, merged: false, how: null, ahead: 3, behind: 9 });
