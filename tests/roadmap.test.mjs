@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, loadState, readEvents, recordsFile, fold, RecordError } from '../engine/lib/records.mjs';
-import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, renderItem, renderTree, renderRoadmapView,
+import { loadRoadmap, foldRoadmap, childrenOf, derive, worldOf, detect, unplacedOf, goneLinks, buildTree, treeOf, renderItem, renderTree, renderRoadmapView,
   ROADMAP_HEADER, writeRoadmapView, checkLinks, RoadmapError, linkForm, world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { roadmap as roadmapPage } from '../engine/dash/pages/roadmap.mjs';
@@ -256,6 +256,17 @@ test('the Roadmap says "building" of an item with a run live or queued; one that
   const was = runRec('RUN-1', 'a', { stage: 'S1' }), n = node(['lane:a'], { stages: ['S1 x', 'S2 y'] }), at = (...items) => derive(n, W({ items }));
   assert.deepEqual(chips(at(was, runRec('RUN-2', 'a', { state: 'running', start: 0.1 })), at(was, runRec('RUN-2', 'a', { state: 'queued', start: 0.1 })), at(was)),
     [['running', 'building'], ['running', 'building'], ['idle', 'started, nothing running']]);
+});
+
+// 23 December: an item whose three items had shipped read "no spec, no run, no branch". What is under an item does not end it: the owner had ruled that a second one like it stays an idea,
+// weeks after the one wish filed under it had shipped
+test('an item with no work of its own says so when all that is under it is over, and stays an idea or planned', () => {
+  const kid = (id, o) => node([], { id, parent: 'RM-2', history: [], ...o }), done = id => kid(id, { links: ['sha:abc1234'] }), gone = id => kid(id, { state: 'dropped', dropped: { why: 'no', by: 'owner' } });
+  const why = (kids, o = {}) => { const xs = [node([], { id: 'RM-1', kind: 'theme', parent: null, history: [] }), node([], { id: 'RM-2', history: [], ...o }), ...kids];
+    const p = treeOf({ items: byId(xs), kids: { '': ['RM-1'], 'RM-1': ['RM-2'], 'RM-2': kids.map(k => k.id) } }, W({ shas: { abc1234: true } })).themes[0].children[0]; return [p.status, p.why]; };
+  assert.deepEqual(why([done('RM-3'), done('RM-4')]), ['idea', 'no spec, no run, no branch; under it: 2 shipped']);
+  assert.deepEqual(why([done('RM-3'), gone('RM-4')], { horizon: 'next' }), ['planned', 'horizon next, no run yet; under it: 1 shipped, 1 dropped']);
+  assert.deepEqual(why([done('RM-3'), kid('RM-4')]), ['idea', 'no spec, no run, no branch'], 'one is open: the tree shows it below');
 });
 
 test('derive spans (S2 time line): one stretch per started run, oldest first, start -> end (live: open), the run word; first = the oldest start', () => {

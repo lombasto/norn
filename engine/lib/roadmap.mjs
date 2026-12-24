@@ -270,9 +270,9 @@ export function reach(node, W) {
  * Row 10 covers every started run set that is not all DONE: the SPEC names the newest-ended-without-DONE case; a stage still planned
  * or an older stall is the same "started, not finished" (D4 idle flags the stall); so is every linked branch on main with a declared
  * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Row 3 is what holds an item: a question of yours
- * holds it whatever else is done, a parked lane only the work that is left (after rows 4 and 5). Pure.
+ * holds it whatever else is done, a parked lane only the work that is left (after rows 4 and 5). kids: its derived items (treeOf). Pure.
  */
-export function derive(node, W) {
+export function derive(node, W, kids = []) {
   const { L, runs, branches, settled, open, merges } = reach(node, W), now = W.now;
   const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => r.state === 'queued'), started = runs.filter(r => r.state !== 'queued');
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
@@ -337,6 +337,8 @@ export function derive(node, W) {
     row = 13; status = 'planned'; why = L.doc.length ? `spec: ${L.doc[0]}` : `${node.horizon ? `horizon ${node.horizon}` : 'stages planned'}, ${started.length ? 'what ran was dropped' : 'no run yet'}`;
   }
   else { row = 14; status = 'idea'; why = started.length ? 'what ran was dropped' : 'no spec, no run, no branch'; }
+  // what is filed under an item need not be the whole of it, so it ends no item: of two such parents on 23 December one was finished, the other the owner had just kept as an idea
+  if (row > 12 && kids.length && kids.every(k => k.phase === 'past')) why += `; under it: ${['shipped', 'dropped'].map(s => [kids.filter(k => k.status === s).length, s]).filter(x => x[0]).map(x => x.join(' ')).join(', ')}`;
   const evidence = !!(row === 1 || live.length || queued.length || B.length || started.length || shaOk.length || qOpen.length || parked.length);
   const lastEvidence = Math.max(last || 0, ...B.map(b => b.ts || 0)) || null;
   const spans = started.map(spanOf).sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
@@ -528,9 +530,9 @@ const sigOf = stateDir => SIG_KINDS.map(k => { try { const s = fs.statSync(recor
 export function treeOf(R, W, { project = null, title = null } = {}) {
   const all = Object.values(R.items);
   const mk = id => {
-    const n = R.items[id], d = derive(n, W);
+    const n = R.items[id], children = childrenOf(R, id).map(mk), d = derive(n, W, children);
     const { history, ...node } = n;   // rev = the last event seq: a dashboard edit sends it back (409 once it moved on; S3)
-    return { ...node, rev: history.at(-1)?.seq ?? null, ...d, flags: detect(n, d, W), children: childrenOf(R, id).map(mk) };
+    return { ...node, rev: history.at(-1)?.seq ?? null, ...d, flags: detect(n, d, W), children };
   };
   const themes = childrenOf(R, null).map(mk);
   const flat = ns => ns.flatMap(n => [...(n.kind === 'item' ? [n] : []), ...flat(n.children)]);
