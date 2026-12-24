@@ -493,7 +493,7 @@ export function replyParts(r, now, staleMs) {
   if (phase === 'seen') return { stall: false, mark: '▶', html: `${head} · it is answering · ${clock(secs)}` };
   if (phase === 'stalled') return { stall: true, mark: '‖', html: `${head}. ${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
   if (phase === 'overdue') return { stall: true, mark: '‖', html: `${head}. No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
-  if (phase === 'waiting') return { stall: false, mark: '▶', html: `${head}. Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };
+  if (phase === 'waiting') return { stall: false, mark: '▶', html: `${head}. Waiting for a check-in to start · ${due} · ${clock(secs)}` };
   const doing = `${esc(r.doing ?? 'what it is doing: not known yet')} · ${clock(secs)}`;
   if (fresh && s.who === 'checkin' && s.run === r.run) return { stall: false, mark: '▶', html: `${head} · it is answering · ${doing}` };   // the check-in that took it
   const early = Date.parse(r.since) < Date.parse(r.asked);   // it started before the message: it may have read the thread already
