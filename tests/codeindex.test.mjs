@@ -15,6 +15,7 @@ import { rustReady } from './helpers/rust.mjs';
 import { codeCmd, codeAt, tickCode, tickRust } from '../engine/lib/codecli.mjs';
 import { binOf } from '../engine/lib/rustbin.mjs';
 
+process.env.TZ = 'UTC';   // the index names this PC's days (clock.mjs localDay): pin the zone these expectations are written in
 test.after(cleanTmp);
 test.before(rustReady);   // fan_in is the code graph's: norn-code built
 const DAY = 86400e3, NOW = Date.parse('2026-11-20T12:00:00Z');
@@ -56,6 +57,16 @@ test('K1 K2 codeIndex: lines, born, churn, growth weeks and fan-in exact; import
   assert.deepEqual(f['engine/a.mjs'].last.map(c => [c.day, c.subject, c.added, c.deleted]), [['2026-11-10', 'three: grow a', 2, 0], ['2026-07-01', 'one', 3, 0]]);
   // Borda over fan_in (null = 0) and churn_90d, scaled to 0-100: b leads both, README trails both, a / c / d tie
   assert.deepEqual(Object.fromEntries(ix.files.map(x => [x.file, x.importance])), { 'README.md': 19, 'engine/a.mjs': 44, 'engine/b.mjs': 100, 'engine/c.mjs': 44, 'engine/d.mjs': 44 });
+});
+
+test('the days of the index are this PC\'s: a commit of 01:00Z is of the evening before in UTC-6, and at 19:00 the last week ends today', () => {
+  const { repo, g } = world();
+  fs.appendFileSync(path.join(repo, 'engine/d.mjs'), '// more\n'); g(['add', '-A']); g(['commit', '-q', '-m', 'four'], '2026-11-11T01:00:00Z');
+  process.env.TZ = 'America/Chicago';
+  try {
+    const ix = codeIndex(repo, { now: Date.parse('2026-11-21T01:00:00Z') });
+    assert.deepEqual([byFile(ix)['engine/d.mjs'].last[0].day, ix.weeks.at(-1), ix.weeks.at(-2)], ['2026-11-10', '2026-11-20', '2026-11-13']);
+  } finally { process.env.TZ = 'UTC'; }
 });
 
 test('kill check: every week\'s rebuilt size equals the line count of `git show <rev>:<file>` at that week\'s first-parent rev', () => {

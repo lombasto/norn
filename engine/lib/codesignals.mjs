@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
+import { localDay } from './clock.mjs';
 import { borda, codeIndex } from './codeindex.mjs';
 import { graphAt } from './codegraph.mjs';
 
@@ -104,7 +105,7 @@ function signalsAt(C, tip, ix, now) {
   const L = SIGNAL_LIMITS, since = now - L.window_days * DAY, short = now - L.fix_short_days * DAY, lands = landingsOf(C, tip, since, now), K = new Set(ix.files.map(x => x.file));
   const { own, typed, ok } = typedOf(lands);
   const { n, pair, batches } = coChange(lands, K), fixes = new Map();
-  for (const l of lands) for (const [f, c] of fixesOn(l, K)) { const xs = fixes.get(f) ?? []; fixes.set(f, xs); xs.unshift({ sha: l.sha.slice(0, 12), day: new Date(l.t).toISOString().slice(0, 10), t: l.t, subject: c.s, type: c.type }); }
+  for (const l of lands) for (const [f, c] of fixesOn(l, K)) { const xs = fixes.get(f) ?? []; fixes.set(f, xs); xs.unshift({ sha: l.sha.slice(0, 12), day: localDay(l.t), t: l.t, subject: c.s, type: c.type }); }
   const N = ix.files.length, fx = x => fixes.get(x.file) ?? [];
   const pf = borda(ix.files.map(x => x.fan_in ?? 0)), pc = borda(ix.files.map(x => x.churn_90d)), px = borda(ix.files.map(x => fx(x).length));
   const files = Object.fromEntries(ix.files.map((x, i) => [x.file, { landings: n.get(x.file) ?? 0, partners: partnersOf(pair, n, x.file),
@@ -112,7 +113,7 @@ function signalsAt(C, tip, ix, now) {
     fix_first: ok ? (N > 1 ? Math.round(100 * (pf[i] + pc[i] + px[i]) / (3 * (N - 1))) : 100) : null, importance: x.importance, churn_90d: x.churn_90d, fan_in: x.fan_in }]));
   const fix = ok ? { status: 'measured', typed, commits: own.length }
     : { status: 'n/a', typed, commits: own.length, reason: typedWhy(typed, own.length, `${L.window_days} days`) };
-  return { at: new Date(now).toISOString(), sha: ix.sha, basis: 'measured', window: { days: L.window_days, from: new Date(since).toISOString().slice(0, 10), to: new Date(now).toISOString().slice(0, 10) }, limits: L, landings: lands.length, batches_skipped: batches, fixes: fix, files };
+  return { at: new Date(now).toISOString(), sha: ix.sha, basis: 'measured', window: { days: L.window_days, from: localDay(since), to: localDay(now) }, limits: L, landings: lands.length, batches_skipped: batches, fixes: fix, files };
 }
 
 // ---- the rank check ----
@@ -120,12 +121,12 @@ const RANKS = { fix_first: { label: 'fix-first', order: (a, b) => b.fix_first - 
 /** C, head: the commits and HEAD; now; pastGraph(rev) -> { status: 'measured', basis, as_of, days, sha (the landing ranked), files (then), fixed (of them, fixed since),
  *  fix_first | importance: { status: 'measured', top: [{ file, rank, fixed }], hit } | { status: 'n/a', reason } } | { status: 'n/a', reason, ... } */
 function rankCheck(dir, C, head, now, pastGraph) {
-  const L = SIGNAL_LIMITS, then = now - L.check_days * DAY, span = `the last ${L.check_days} days`, base = { basis: 'measured', as_of: new Date(then).toISOString().slice(0, 10), days: L.check_days };
+  const L = SIGNAL_LIMITS, then = now - L.check_days * DAY, span = `the last ${L.check_days} days`, base = { basis: 'measured', as_of: localDay(then), days: L.check_days };
   const na = (reason, o = {}) => ({ status: 'n/a', reason, ...base, ...o });
   let born = Infinity; for (const c of C.values()) born = Math.min(born, c.t);
-  if (now - born < L.check_min_history_days * DAY) return na(`the history starts ${new Date(born).toISOString().slice(0, 10)}: under ${L.check_min_history_days} days`);
+  if (now - born < L.check_min_history_days * DAY) return na(`the history starts ${localDay(born)}: under ${L.check_min_history_days} days`);
   let tip = head; while (C.get(tip)?.t > then) tip = C.get(tip).p[0];   // main's tip on the check day: its newest landing at or before it
-  if (!C.has(tip)) return na(`no landing on or before ${new Date(then).toISOString().slice(0, 10)}`);
+  if (!C.has(tip)) return na(`no landing on or before ${base.as_of}`);
   const since = landingsOf(C, head, then, now), ty = typedOf(since), o = { sha: tip.slice(0, 12) };
   if (!ty.ok) return na(typedWhy(ty.typed, ty.own.length, span), o);
   const graph = pastGraph(tip), ix = codeIndex(dir, { graph, now: then, rev: tip }), old = signalsAt(C, tip, ix, then), K = new Set(ix.files.map(x => x.file)), fixed = new Set();

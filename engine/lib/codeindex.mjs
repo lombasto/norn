@@ -10,6 +10,7 @@
 // Rust file the tokens of the lines inside its #[cfg(test)] items, and all of a file a `#[cfg(test)] mod x;` names (slop/lang/rs.mjs testRegions);
 // else 0. tokens_v at the top is the counter's version (TOKENS_V): the tick runs history again when it is not the counter's.
 import { execFileSync } from 'node:child_process';
+import { localDay } from './clock.mjs';
 import { fans, excluded } from './codegraph.mjs';
 import { tokensOf, windowsOf, TOKENS_V } from './tokens.mjs';
 import { classOf } from './slop/classes.mjs';
@@ -57,11 +58,11 @@ function testPart(file, buf, has) {
   const text = buf.toString('utf8'), all = text.split('\n'), { lines, mods } = testRegions(file, text, { has });
   return { n: tokensOf([...lines].filter(l => l <= all.length).sort((a, b) => a - b).map(l => all[l - 1] + '\n').join('')), mods };
 }
-/** the first-parent history, newest first -> [{ sha, t (ms), day (UTC), subject, stat: [[file, added, deleted]] }] (binary rows dropped) */
+/** the first-parent history, newest first -> [{ sha, t (ms), day (this PC's), subject, stat: [[file, added, deleted]] }] (binary rows dropped) */
 function history(dir, rev) {
   return git(dir, ['log', '--first-parent', '--no-renames', '--relative', '--numstat', '--format=%x01%H%x02%ct%x02%s', rev]).toString('utf8').split('\x01').filter(Boolean).map(c => {
     const [head, ...rows] = c.split('\n'), [sha, ct, subject] = head.split('\x02');
-    return { sha, t: Number(ct) * 1000, day: new Date(Number(ct) * 1000).toISOString().slice(0, 10), subject, stat: rows.map(r => r.split('\t')).filter(r => r.length === 3 && r[0] !== '-').map(([a, d, f]) => [f, Number(a), Number(d)]) };
+    return { sha, t: Number(ct) * 1000, day: localDay(Number(ct) * 1000), subject, stat: rows.map(r => r.split('\t')).filter(r => r.length === 3 && r[0] !== '-').map(([a, d, f]) => [f, Number(a), Number(d)]) };
   });
 }
 /** Borda points per value: the values below it + half the others equal to it (ties share the mean rank); codesignals.mjs ranks with it too */
@@ -99,6 +100,6 @@ export function codeIndex(dir, { graph = { ok: false, why: 'no code graph asked 
   const fm = graph.ok ? fans(graph) : null, fan = new Map([...F.keys()].map(f => [f, fm ? (fm.has(gp(f)) ? { n: fm.get(gp(f)).in } : { why: 'not a graph language' }) : { why: graph.why }]));
   const files = [...F.values()].sort((a, b) => (a.file < b.file ? -1 : 1)), n = files.length;
   const pf = borda(files.map(x => fan.get(x.file).n ?? 0)), pc = borda(files.map(x => x.churn_90d));
-  return { tokens_v: TOKENS_V, at: new Date(now).toISOString(), sha, weeks: ends.map(t => new Date(t).toISOString().slice(0, 10)), added_30d: added30, files: files.map((x, i) => ({ ...x, rel_churn: x.lines ? Math.round(1000 * x.churn_90d / x.lines) / 1000 : null,
+  return { tokens_v: TOKENS_V, at: new Date(now).toISOString(), sha, weeks: ends.map(localDay), added_30d: added30, files: files.map((x, i) => ({ ...x, rel_churn: x.lines ? Math.round(1000 * x.churn_90d / x.lines) / 1000 : null,
     growth: grow.get(x.file), fan_in: fan.get(x.file).n ?? null, ...(fan.get(x.file).why ? { fan_in_why: fan.get(x.file).why } : {}), importance: n > 1 ? Math.round(100 * (pf[i] + pc[i]) / (2 * (n - 1))) : 100 })) };
 }

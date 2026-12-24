@@ -84,7 +84,7 @@ FileSignals:
 |---|---|---|
 | `landings` | int | the file's non-batch landings in the window |
 | `partners` | array | `{ file, shared, share, landings }`: `shared` = non-batch landings changing both; `share` = `shared / this file's landings` (2 decimals); `landings` = the partner's own non-batch landings. Kept when `shared >= min_shared` and `share >= min_share`; sorted by `shared`, then `share`, then path; at most `max_partners`. `[]` = none over the thresholds |
-| `fixes` | object \| null | `{ n_90d, n_365d, last }`: fix landings in the last `fix_short_days` and `window_days` days; `last` = up to `last_fixes` of them, newest first, each `{ sha (the landing, 12 hex), day (UTC), subject (the fix commit's), type }`. `null` = n/a (see the top-level `fixes.reason`) |
+| `fixes` | object \| null | `{ n_90d, n_365d, last }`: fix landings in the last `fix_short_days` and `window_days` days; `last` = up to `last_fixes` of them, newest first, each `{ sha (the landing, 12 hex), day (this PC's), subject (the fix commit's), type }`. `null` = n/a (see the top-level `fixes.reason`) |
 | `fix_first` | int 0-100 \| null | the fix-first rank (below); `null` = n/a |
 | `importance` | int 0-100 | index.json's importance, copied: the Borda rank of fan-in and churn |
 | `churn_90d` | int | index.json's: lines added + deleted over 90 days |
