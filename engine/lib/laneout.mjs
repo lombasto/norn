@@ -74,15 +74,21 @@ const headsOf = lines => lines.map((l, i) => { const m = HEAD.exec(l); return m 
 const sectionEnd = (lines, heads, h) => heads.find(x => x.i > h.i && x.level <= h.level)?.i ?? lines.length;
 // 'Summary for the owner', 'For the owner, in ten lines', 'Summary for the owner (10 lines)' - never 'Open for the owner'
 const SUMMARY = /^(?:summary\s+)?for\s+the\s+owner\b|^summary\s+for\s+the\s+owner\b/i;
-/** the Findings card: the LAST 'Summary for the owner' / 'For the owner' section of a NOTES text (the newest run's), verbatim; null = none */
+/** the LAST 'Summary for the owner' / 'For the owner' section of a NOTES text (the newest run's), verbatim; null = none */
 export function ownerSummary(text) {
   const lines = String(text ?? '').split(/\r?\n/), heads = headsOf(lines), h = heads.filter(x => SUMMARY.test(x.text)).at(-1);
   if (!h) return null;
   const body = lines.slice(h.i + 1, sectionEnd(lines, heads, h)).join('\n').replace(/^\s*\n|\s+$/g, '');
   return body ? { heading: h.text, line: h.i + 1, text: body } : null;
 }
-/** the run's own last summary line: the summary section's last non-empty line, else null */
-export const summaryLine = text => ownerSummary(text)?.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).at(-1)?.replace(/^(?:[-*+]|\d+[.)])\s+/, '') ?? null;
+/** the Findings of a lane whose folder holds `files` (walkOutputs): that section of the newest of its notes files with one, the file, its time and the run that
+ *  wrote it; null = none. A stage writes a file of its own (NOTES-S4d.md): NOTES.md alone said "none" for 7 of 11 waiting lanes (23 December). read(path) -> text | null */
+export async function findingsOf(files, runs, read) {
+  for (const f of files.filter(x => /^NOTES[\w.-]*\.md$/i.test(x.rel)).sort((a, b) => b.mtime.localeCompare(a.mtime))) {
+    const s = ownerSummary(await read(f.path)); if (s) return { ...s, file: f.rel, at: f.mtime, run: writerOf(f.mtime, runs) };
+  }
+  return null;
+}
 
 // an owner ask, as a heading or as a lead-in line before a list
 export const ASK_RE = /open\s+for\s+the\s+owner|decisions?\s+for\s+(?:you|the\s+owner)|\byour\s+rulings?\b|owner\s+rulings?|rulings?\s+for\s+the\s+owner|owner\s+to\s+decide|questions?\s+for\s+the\s+owner|owner[\s-]+only\s+questions?/i;

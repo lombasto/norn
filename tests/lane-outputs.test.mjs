@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, lanePrs, stageWhere, notesDirOf, laneRuns, laneAsks } from '../engine/lib/laneout.mjs';
+import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, findingsOf, ownerAsks, cutoffOf, lanePrs, stageWhere, notesDirOf, laneRuns, laneAsks } from '../engine/lib/laneout.mjs';
 import { laneIndex } from '../engine/lib/laneindex.mjs';
 import { postRunAsks, sweepAsks, applyRulings, askedAlready } from '../engine/lib/runasks.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -88,7 +88,16 @@ test('ownerSummary: the LAST "Summary for the owner" / "For the owner" section, 
   assert.equal(ownerSummary('# x\n## For the owner, in ten lines\n- one\n## Next\n').text, '- one');
   assert.equal(ownerSummary('# x\n## Summary for the owner\nold\n## RUN 2\n### Summary for the owner (10 lines)\nnew\n').text, 'new', 'the newest run\'s');
   assert.equal(ownerSummary('# x\n## Open for the owner\n- a\n'), null);
-  assert.equal(summaryLine(NOTES), '|---|---|', 'its last non-empty line');
+});
+
+// seven of eleven waiting lanes read "No 'Summary for the owner' in the lane's NOTES.md" beside a stage's NOTES-S4d.md that held one; an eighth showed NOTES.md's, five days old,
+// under a line that called it the newest run's own (23 December)
+test('findingsOf: the summary of the newest notes file of the lane that holds one, with the file, its time and the run that wrote it', async () => {
+  const at = h => `2026-12-16T${h}:30:00.000Z`, sum = t => `# x\n## For the owner\n${t}\n`, texts = { 'NOTES.md': sum('old'), 'NOTES-S2.md': sum('newer'), 'NOTES-S3.md': '# nothing for the owner\n', 'PLAN.md': sum('a plan'), 'data/NOTES.md': sum('data') };
+  const files = [['NOTES.md', '10'], ['NOTES-S2.md', '12'], ['NOTES-S3.md', '14'], ['PLAN.md', '15'], ['data/NOTES.md', '16']].map(([rel, h]) => ({ rel, path: `/n/${rel}`, size: 1, mtime: at(h) })), read = async p => texts[p.slice(3)] ?? null;
+  const run = (id, h) => ({ id, state: 'exited', created: `2026-12-16T${h}:00:00Z`, history: [{ ev: 'end', ts: `2026-12-16T${h}:50:00Z` }] }), f = await findingsOf(files, [run('RUN-7', '10'), run('RUN-8', '12'), run('RUN-9', '14')], read);
+  assert.deepEqual([f.text, f.file, f.at, f.run], ['newer', 'NOTES-S2.md', at('12'), 'RUN-8']);
+  assert.equal(await findingsOf(files.slice(2), [], read), null, 'no notes file of the lane holds one');
 });
 
 // ---------- the asks: one fixture per heading form ----------
@@ -215,7 +224,6 @@ test('a "not queued" list asks which brief to queue (only the briefs no run took
   const [q] = qs(state);
   assert.deepEqual(q.data.options.map(o => o.text), ['Queue brief-fast.md (ranked first)', 'Queue none of them now']);
   assert.deepEqual(laneAsks(loadState(state).items, 'audit').map(a => [a.id, a.open, a.ask]), [[q.id, true, true]]);
-  assert.equal(summaryLine(fs.readFileSync(path.join(dir, 'NOTES.md'), 'utf8')), 'Ranked briefs, not queued: `brief-fast.md`, `brief-S1.md`, `brief-gone.md`.');
 });
 
 test('applyRulings: an answered ask that names a stage brief is written into the brief once', () => {
@@ -232,7 +240,7 @@ test('applyRulings: an answered ask that names a stage brief is written into the
 
 // ---------- the dashboard's parts ----------
 test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; fileViewer per kind', () => {
-  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: ownerSummary(NOTES), status_line: 'last line', cutoff: ['Measure'],
+  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: { ...ownerSummary(NOTES), file: 'NOTES-S1.md', at: '2026-11-19T09:00:00Z', run: 'RUN-1' }, status_line: 'last line', cutoff: ['Measure'],
     plan: { run: 'RUN-1', title: 'Decide: audit plan', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
     asks: [{ id: 'Q-3', title: 'audit: S1', open: false, state: 'answered', answer: { choice: 'default', text: 'details', by: 'owner', at: '2026-11-19T11:00:00Z' } }],
     prs: [{ number: 12, url: 'https://github.com/o/r/pull/12', state: 'merged', merged_at: '2026-11-19T12:00:00Z', dlv: 'DLV-1', branch: 'norn/audit' }],
@@ -242,6 +250,8 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   assert.match(h, /<strong>Lanes<\/strong>/);
   // lane-state S2a: the subject run's own last summary line and the work its CLI cut off sit under the Findings heading
   assert.match(h, /<h4>Findings<\/h4><div class="lane-status small mute" title="the run's own last summary line"><span class="prose pinline">last line<\/span><\/div><div class="lane-cut small"><span class="chip warn">background work cut off: Measure<\/span><\/div>/);
+  assert.match(h, /<\/span><\/div><p class="small mute">NOTES-S1\.md · [^·<]+ · RUN-1<\/p><div class="lane-find">/, 'whose findings they are, and of when');
+  assert.match(laneDetail({ ...d, findings: null }), /<p class="small mute">No 'Summary for the owner' in the lane's notes\.<\/p>/);
   // ui-pass S4: the details sit in the open row under its story: what happens next is the row's own line, the rulings its Decided line,
   // the PRs its Landed line (tests/lanes-page.test.mjs S4) - none said a second time here
   assert.doesNotMatch(h, /Q-3|PR #12/);

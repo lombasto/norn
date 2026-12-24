@@ -417,7 +417,7 @@ test('readable-text S4: the row line, the rulings and the status line inline; Fi
   assert.match(decided, /<span class="mute">→ <span class="prose pinline">\(a\) yes, after <a class="rid r-run" href="#" data-rid="RUN-b-9" data-project="p">RUN-b-9<\/a> <span class="chip done">DONE<\/span>/);
   assert.match(h.match(/<div class="ls-open">[^]*?<\/div>/)?.[0] ?? '', /<a class="rid r-q" href="#" data-rid="Q-b-8" data-project="p">Q-b-8<\/a> open question/, 'the open question: an idChip');
   const findings = '## Summary\n\n- **D-06 fixed.** `Pause` refused home-prefixed run ids (RUN-b-12) with a 400; see engine/dash/routes/runs.mjs:263.';
-  const d = laneDetail({ findings: { text: findings }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
+  const d = laneDetail({ findings: { text: findings, file: 'NOTES.md', at: '2026-12-02T10:00:00Z', run: 'RUN-b-12' }, outputs: [], dir: 'notes/a', status_line: 'RM-b-9 contract: K16 31->0, tests green; pushed bc77b18' }, { project: 'p', prose: { p: { repo: 'o/r' } } });
   const find = d.match(/<div class="lane-find">([^]*?)<\/div><\/div>\s*<div class="lane-det-sec" id="lane-outputs">/)?.[1] ?? '';
   assert.match(find, /^<div class="prose"><p class="ph"><b>Summary<\/b><\/p>/, 'Findings: the renderer, a heading as a bold line');
   assert.match(find, /<li><strong>D-06 fixed\.<\/strong> <code>Pause<\/code> refused home-prefixed run ids <span class="pnb">\(<a class="rid r-run" href="#" data-rid="RUN-b-12" data-project="p">RUN-b-12<\/a><\/span>\)/);

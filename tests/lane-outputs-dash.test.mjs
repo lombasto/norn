@@ -37,7 +37,8 @@ test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the file
     assert.ok(data.outputs.flatMap(g => g.files).every(x => x.run === run && x.size > 0 && x.mtime), 'each file: its run, size and time');
     assert.deepEqual([data.st.state, data.st.run, data.line], ['failed', run, `${run} failed: ended without a result (no-result) - the controller moves it next`]);
     assert.equal(data.written.length, 5, 'every file the run wrote');
-    assert.deepEqual(data.cutoff, ['Measure test time']); assert.match(data.status_line, /col a/);
+    assert.deepEqual(data.cutoff, ['Measure test time']); assert.equal(data.status_line, null, 'the run left no summary line of its own: no line of the notes stands in for it');
+    assert.deepEqual([data.findings.file, data.findings.run], ['NOTES.md', run]);
     assert.equal(data.runs[0].outcome, 'no-result');
     assert.equal((await f.get('/api/lane?project=kestrel&lane=nope')).status, 404);
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, row = lanes.find(l => l.name === 'audit');

@@ -319,14 +319,14 @@ export function fileViewer(f, ctx = {}) {
 const PR_CLS = { open: 'needs', approved: 'running', merged: 'ok', closed: 'idle' };
 /**
  * lane-outputs: a lane's details (GET /api/lane), inside its open row under the story (ui-pass S4: never above the board; the rulings are
- * the story's Decided line, the PRs its Landed line, what happens next the row's now line) - Findings (the run's 'Summary for the
- * owner', verbatim, under the subject run's own last summary line and the background work its CLI cut off) on top, the follow-up (the plan's decision, who picked each stage and when, where each stage is now), and the Outputs:
+ * the story's Decided line, the PRs its Landed line, what happens next the row's now line) - Findings (the lane's newest 'Summary for the
+ * owner', verbatim, under the file, its time and the run that wrote it, below the subject run's own last summary line and the background work its CLI cut off) on top, the follow-up (the plan's decision, who picked each stage and when, where each stage is now), and the Outputs:
  * each file its runs wrote to the notes folder, grouped, with size, time and the run that wrote it; a tap opens it in place (fileViewer).
  * `file` = the open file.
  */
 export function laneDetail(d, ctx = {}, file = null) {
   const t = iso => (iso ? esc(fmtTime(iso, ctx.now)) : '?'), px = pageProse(ctx, d.project ?? ctx.project);
-  const find = d.home ? `<p class="small mute">The lane's notes and outputs are at home ${esc(d.home)}, not on this PC.</p>` : d.findings ? `<div class="lane-find">${renderProse(d.findings.text, px)}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's NOTES.md.</p>`;
+  const find = d.home ? `<p class="small mute">The lane's notes and outputs are at home ${esc(d.home)}, not on this PC.</p>` : d.findings ? `<p class="small mute">${esc(d.findings.file)} · ${t(d.findings.at)} · ${esc(d.findings.run ?? 'no run')}</p><div class="lane-find">${renderProse(d.findings.text, px)}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's notes.</p>`;
   const plan = !d.plan ? '' : `<h4>${esc(d.plan.title)} <span class="small mute">(${esc(d.plan.run)}${d.plan.open ? `, ${plural(d.plan.open, 'stage')} to pick` : ''})</span></h4><ul class="small lane-stages">${d.plan.stages.map(s => `<li><b>${esc(s.key)}</b> ${esc(s.title || '')} - ${esc(s.where)}${s.by ? ` <span class="mute">(picked by ${esc(s.by)}, ${t(s.at)})</span>` : ''}</li>`).join('')}</ul>`;
   const open = file?.path;
   const outs = !d.outputs?.length ? `<p class="small mute">Nothing in ${esc(d.dir)}.</p>` : d.outputs.map(g => `<h4>${esc(g.label)} <span class="small mute">${int(g.files.length)}</span></h4><ul class="small lane-files">${g.files.map(f => `<li${f.path === open ? ' class="on"' : ''}><button class="lnk" data-act="lane-file" data-path="${esc(f.path)}">${esc(f.rel)}</button> <span class="mute">${kb(f.size)} · ${t(f.mtime)} · ${esc(f.run ?? 'no run')}</span></li>`).join('')}</ul>`).join('');
