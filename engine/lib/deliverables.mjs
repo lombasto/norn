@@ -307,6 +307,9 @@ const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
 // the first run of r's resume chain (resume_of: a hand-off and its resume are one piece of work); byId: run id -> run
 const chainRoot = (byId, r) => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
 const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+/** the decision in force that counts the tip done for one of these runs (it names the run in data.on_runs, or the run's review cites it) | undefined */
+export const ruledDone = (work, tip, decisions) => decisions.find(d => d.kind === 'decision' && d.state === 'in-force'
+  && work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id)) && rulesDoneAt(d, tip));
 export function landableRun(runs, decisions = []) {
   const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
   const root = r => chainRoot(byId, r);
@@ -320,8 +323,7 @@ export function landableRun(runs, decisions = []) {
   const closer = ended.find(r => idNum(r.id) > idNum(last.id) && doneRun(r) && r.data?.base === tip);
   if (closer) return { run: closer, tip };
   const work = []; for (let x = last, i = 0; x && i < 50; x = byId[x.data?.resume_of], i++) work.push(x);   // last and the hand-offs it resumes
-  const onWork = d => work.some(x => (d.data?.on_runs || []).includes(x.id) || (x.review?.refs || []).includes(d.id));
-  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && onWork(d) && rulesDoneAt(d, tip));
+  const ruling = ruledDone(work, tip, decisions);
   if (ruling) return { run: last, tip, ruling: ruling.id };
   return { why: `its commits at ${tip.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later DONE run started at that tip, no ruling counts it done` };
 }

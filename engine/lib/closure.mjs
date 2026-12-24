@@ -109,13 +109,20 @@ function became(x, ix) {
   return x ?? null;
 }
 const isWorker = r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin';
+// the run that took r's place: the one that resumed it, or the one its stopper named (stopintent.mjs), often a run of another lane or stage -> { kind, x } | null
+function heirOf(r, ix) {
+  const nx = r.resume?.next && became(ix.byId.get(r.resume.next), ix); if (nx) return { kind: 'resumed', x: nx };
+  const by = endEv(r)?.data?.intent, rep = by?.kind === 'superseded' ? became(ix.byId.get(by.run), ix) : null;
+  return rep ? { kind: 'replaced', x: rep } : null;
+}
+// the later work run of its lane that its review names: the one that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it)
+const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWorker(x)).map(x => became(x, ix)).find(Boolean) ?? null;
+/** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
+export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
 function followedOf(r, ix) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
-  const nx = r.resume?.next && became(ix.byId.get(r.resume.next), ix);
-  if (nx) return goesOn('resumed', 'resumed', nx);
-  // whoever stopped it named what replaces it (stopintent.mjs), often a run of another lane or stage
-  const by = endEv(r)?.data?.intent, rep = by?.kind === 'superseded' ? became(ix.byId.get(by.run), ix) : null;
-  if (rep) return goesOn('replaced', 'replaced', rep);
+  const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;
+  if (heir) return goesOn(heir.kind, heir.kind, heir.x);
   const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).filter(x => ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean) : null;
   if (later) return goesOn('later', 'followed', later);
   const h = lastEv(r, ['review']), ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
@@ -123,8 +130,7 @@ function followedOf(r, ix) {
   if (r.landed) return { kind: 'landed', id: null, outcome: null, words: `ruled landed: ${r.landed.why ?? ''}`.trim() };
   if (r.drop) return { kind: 'drop', id: null, outcome: null, words: `dropped: ${r.drop.why ?? ''}`.trim() };
   if (by) return { kind: 'meant', id: by.ruling ?? null, outcome: null, words: intentWords(by) };   // it waits, or it is over: its stopper said which
-  // its review names the run that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it): "nothing followed" stood there
-  const named = (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > n && isWorker(x)).map(x => became(x, ix)).find(Boolean);
+  const named = namedOf(r, ix);
   if (named) return goesOn('later', 'followed', named);
   return { kind: 'nothing', id: null, outcome: null, words: 'nothing followed' };
 }

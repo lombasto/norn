@@ -12,11 +12,13 @@ const OPEN = s => !['shipped', 'dropped'].includes(s), firstWord = k => String(k
 const laneWhy = ls => { const live = ls.find(l => l.state && l.group !== 'archived'), arch = ls.find(l => l.group === 'archived');
   return !ls.length ? 'no lane yet' : live ? `lane ${live.lane} is ${live.state}` : arch ? `lane ${arch.lane} is archived` : `lane ${ls[0].lane} has no record`; };
 
-/** a derived item -> { key, left }: its first planned stage (declared, no run carried it) by its first word, as roadmap.mjs derive
- *  matches a run to a stage (not the declared line), and how many planned stages are left; key null when none is declared left */
+/** the declared stages of a derived item that are still open (no run carried them), in the declared order: the first one is the item's next, here, in its why
+ *  (roadmap.mjs derive) and for `norn road next` */
+export const openStages = item => (item?.stages || []).filter(x => x.state === 'planned');
+/** a derived item -> { key, left }: its next stage by its first word, as roadmap.mjs derive matches a run to a stage (not the declared line), and how many are open; key null when none is */
 export function nextStage(item) {
-  const planned = (item?.stages || []).filter(x => x.state === 'planned'), k = planned[0]?.key;
-  return { key: k ? firstWord(k) : null, left: planned.length };
+  const open = openStages(item), k = open[0]?.key;
+  return { key: k ? firstWord(k) : null, left: open.length };
 }
 /** the lanes an item's lane: links name, as this home (here) names them */
 export const linkedLanes = (item, here = null) => (item.links || []).filter(x => String(x).startsWith('lane:')).map(x => laneNameIn(`L:${String(x).slice(5)}`, here));
@@ -27,7 +29,7 @@ export const linkedLanes = (item, here = null) => (item.links || []).filter(x =>
  *  whose stages ran on several lanes leaves them to none of those (RM-b-87: the newest run's lane - stage-model, before it merge-only-branch -
  *  is no owner of S1). An item that names no stage leaves itself (null) to a linked lane with no run */
 export function stageLanes(item, here = null) {
-  const out = new Map(), stages = item.stages || [], name = x => laneNameIn(`L:${x}`, here), planned = stages.filter(x => x.state === 'planned');
+  const out = new Map(), stages = item.stages || [], name = x => laneNameIn(`L:${x}`, here), planned = openStages(item);
   if (!OPEN(item.status)) return out;
   const words = xs => [...new Set(xs.map(x => firstWord(x.key)))], by = Map.groupBy(planned.filter(x => x.lane), x => name(x.lane));
   if (by.size) return new Map([...by].map(([l, xs]) => [l, words(xs)]));
