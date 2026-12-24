@@ -9,6 +9,7 @@ import { fromUsage, transcriptUsage, usageOfRun, primeUsage, costRollup, runsTot
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-cost-');
+process.env.TZ = 'UTC';   // a run's day is this PC's (clock.mjs localDay): pin the zone these expectations are written in
 const u = (cr, cc, inp, out, split) => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: out,
   ...(split ? { cache_creation: { ephemeral_5m_input_tokens: split[0], ephemeral_1h_input_tokens: split[1] } } : {}) });
 const line = (id, req, usage, ts = '2026-11-08T10:00:00.000Z', model = 'claude-opus-5-5') => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: req,
@@ -204,6 +205,15 @@ test('costRollup: a queue entry (waiting, withdrawn or filled) is no run: in no 
 });
 
 // a week with 5 runs of a CLI that reports no tokens said "other providers 0 runs" and gave that CLI a row of 0k
+// At 20:00 on 23 December "By day" had a row 2026-12-24, and 21 December stood with 158 runs for its 110: the days were UTC's
+test('costRollup: a run stands under the day it started on this PC, not the UTC day', () => {
+  process.env.TZ = 'America/Chicago';   // UTC-6
+  try {
+    const d = { kind: 'worker', executor: 'claude', lane: 'gen' }, r = costRollup([run('RUN-1', 8, d), run('RUN-2', 5, d)], { now: NOW, days: 7 });   // 04:00Z and 07:00Z on 8 November
+    assert.deepEqual(r.rows.map(x => [x.day, x.runs]).sort(), [['2026-11-07', 1], ['2026-11-08', 1]]);
+  } finally { process.env.TZ = 'UTC'; }
+});
+
 test('costRollup: a CLI that reports no tokens counts under the other providers; what was not measured is null, never 0', () => {
   const cli = id => run(id, 2, { kind: 'cli', executor: 'grok', lane: 'helper' }, { outcome: 'done' });
   const runs = [cli('RUN-1'), cli('RUN-2'), run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'gone' }, { outcome: 'crash' }),

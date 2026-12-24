@@ -16,6 +16,7 @@ import { SAVINGS_METHOD } from '../engine/lib/savings.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { fileURLToPath } from 'node:url';
 
+process.env.TZ = 'UTC';   // the page prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 const HERE_CSS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash', 'css');
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
@@ -84,6 +85,17 @@ test('Spend page: one screen (tiles, top 5, the check-ins line), the drawer view
     const all = renderTab('spend', await loadTab('spend', 'all', get), { project: 'all' });
     assert.ok(all.includes('id="spend-p-kestrel"') && all.includes('id="spend-p-other"'));
   } finally { await f.done(); }
+});
+
+// a project's figures as /api/usage answers them, at a fixed time: a view's words alone, no dashboard
+const AT = Date.parse('2026-12-23T20:00:00Z'), tok = (o = {}) => ({ runs: 0, tokens: 0, cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, ...o });
+const fixed = (o = {}) => ({ project: 'x', window: 'rolling', days: 7, since: '2026-12-16T20:00:00Z', next_reset: null, rows: [], totals: { claude: tok({ runs: 2, cache_read: 3e6, usd: 0.6 }), codex: tok(), agy: tok(), provider: tok(), unmeasured: 0 },
+  checkins: { ticks: 0 }, calib: { usd_per_pct: null }, cost: { runs: 2, ms: 1, bytesRead: 0 }, secondary: { rolling: { days: 7, pct: null, runs: 2, cache_read: 3e6 }, last24h: { pct: null, runs: 1, cache_read: 1e6 } },
+  headline: { source: 'runs', provider: null, pct: null }, account: null, week: null, ...o });
+const words = (sub, part, usage = null) => renderTab('spend', { parts: [part], sub }, { project: 'x', now: AT, strip: usage && { usage } }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('Spend: By day says from when its first day counts: the window starts in the middle of it', () => {
+  assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);
 });
 
 test('spendGroup: Claude types and % summed per key, Codex / provider tokens apart, executors listed', () => {

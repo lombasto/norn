@@ -300,7 +300,7 @@ const VIEW = {
   lane: p => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p.rows || [])),
   stage: p => stageCard(p.week),
   cli: p => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])) + keysTable(p.week),
-  day: p => spendTable('spend-day', 'By day', 'the day the run started', spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
+  day: (p, ctx) => spendTable('spend-day', 'By day', `the day the run started · from ${fmtTime(p.since, ctx.now)} on`, spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),
   saved: (p, ctx) => savedView(p.savings, ctx),

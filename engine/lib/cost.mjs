@@ -16,6 +16,7 @@ import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
 import { endMs, runEndMs } from './runchain.mjs';
 import { hasRun } from './runcount.mjs';
+import { localDay } from './clock.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) ranks by. No %-of-week
@@ -197,7 +198,7 @@ export function runsTotal(runs, o = {}) {
 
 /**
  * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), usdPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
- * rows: one per (day of start, lane, stage, executor, account, harness) with runs / running / unmeasured / tokens by type / weighted / usd / pct (Claude
+ * rows: one per (day of start on this PC, lane, stage, executor, account, harness) with runs / running / unmeasured / tokens by type / weighted / usd / pct (Claude
  * only); a sum is null where none of its runs was measured. totals.provider = every CLI and provider but Claude, Codex and Antigravity.
  * %-of-week (usage-priced S1): a row's priced spend (usd: its tokens x their model's list price) / usd_per_pct, the calibration's own measure.
  */
@@ -217,9 +218,9 @@ export function costRollup(items, o = {}) {
     }
     if (!(c >= since)) continue;
     const harness = runHarness(d, r.end) ?? 'unknown';
-    const key = [r.created.slice(0, 10), d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-', u.family, harness].join('|');
+    const day = localDay(c), key = [day, d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-', u.family, harness].join('|');
     let x = rows.get(key);
-    if (!x) rows.set(key, x = { project: o.project ?? null, day: r.created.slice(0, 10), lane: d.lane ?? '-', stage: d.stage ?? '-',
+    if (!x) rows.set(key, x = { project: o.project ?? null, day, lane: d.lane ?? '-', stage: d.stage ?? '-',
       executor: d.executor || d.kind || '-', family: u.family, harness, runs: 0, running: 0, unmeasured: 0, tokens: 0, ...zero(), pct: null });
     x.runs++; if (r.state === 'running') x.running++;
     if (u.total === null) { x.unmeasured++; continue; }
