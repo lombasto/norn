@@ -37,6 +37,10 @@ test('the tests and the test files at the top are the same number in all three v
   assert.deepEqual(tiles({ ...views[1], index: null }), ['4 test cases (git)', '3 test files (git)']);
 });
 
+test('Over time names the commit it counted last and its day, never "now": the counting is once a day', () => {
+  assert.match(tests(base({ sub: 'suite', list: LIST })), /id="tests-time"><summary><b>Over time<\/b> <span class="mute small">test cases and lines per day \(git, first parent\) · 4 cases, 0\.50:1 at b, 2026-11-22<\/span>/);
+});
+
 test('T5 the test detail: its runs newest first, its file\'s sole-guard sources, its alert; Source opens the viewer at its line', () => {
   const c = { ...row(A), runner: 'node:test', median: 11, max: 31, fails: 1, runs: [{ at: '2026-11-23T14:02:00Z', run: 'RUN-a-17', ms: 12, ok: true }, { at: '2026-11-22T09:00:00Z', run: 'RUN-a-3', ms: 31, ok: false }],
     reaches: ['engine/lib/modes.mjs', 'engine/lib/exec.mjs'], sole: ['engine/lib/modes.mjs'], alerts: [{ id: 'Q-7', title: `${A} failed 3 times under load` }] };

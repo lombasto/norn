@@ -44,7 +44,7 @@ function testsTime(d) {
   const body = g.length ? `<div class="tgrid">${timeChart([{ key: 'tests', label: 'test cases', points: g.map(x => ({ x: x.day, y: x.tests })) }], { days, fmt: int, unit: 'tests', id: 'tests-count', title: 'test cases per day' })}
     ${timeChart([{ key: 'test', label: 'test lines', points: g.map(x => ({ x: x.day, y: x.test_lines })) }, { key: 'code', label: 'code lines', points: g.map(x => ({ x: x.day, y: x.code_lines })) }], { days, fmt: int, unit: 'lines', id: 'tests-lines', title: 'test lines and code lines per day' })}</div>`
     : '<p class="small mute">no history yet</p>';
-  return `<details class="tablecard tfold" id="tests-time"><summary><b>Over time</b> <span class="mute small">test cases and lines per day (git, first parent)${gl ? ` · ${int(gl.tests)} cases, ${ratio(gl)} now` : ''}</span></summary>${body}</details>`;
+  return `<details class="tablecard tfold" id="tests-time"><summary><b>Over time</b> <span class="mute small">test cases and lines per day (git, first parent)${gl ? ` · ${int(gl.tests)} cases, ${ratio(gl)} at ${esc(gl.sha)}, ${esc(gl.day)}` : ''}</span></summary>${body}</details>`;
 }
 // pytest's junit has one time per case, setup and teardown included (junit_duration_report = total): no split is shown, none is made up
 const CI_TIME = 'time on the CI runner in its newest run: pytest\'s junit gives one time per case, setup and teardown included; another machine, so never in one median with this machine\'s';
