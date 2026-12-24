@@ -29,7 +29,7 @@ test('rows: one per ended worker run with its facts; a check-in, a MERGE, a help
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0], { id: 'RUN-b-1', project: 'p', lane: 'L', stage: 'S1', dwarf: 'Brokk Ironhand', dwarf_id: 'D-1', at: at(10), role: 'implementer', agent_role: null, config: 'opus/high', model: 'opus', effort: 'high',
     class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, own_diff: { files: 2, added: 30, removed: 5 },
-    slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
+    slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: null, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
   assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'a start with no agent_role: the role is derived (ctxRole)');
 });
@@ -114,9 +114,17 @@ test('refusals and questions: a run that has one on record counts with it, also 
   assert.equal(groupStats(rows, 'dwarf').groups[0].q, 2);
 });
 
-test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line) reads null, never 0, and a stat leaves it out', () => {
+// only the landing check writes a red: 1,041 runs of two projects whose landing runs none counted as checked and clean, and every RED+ read "100 (0-100)" (24 December)
+test('reds: a project with none on record measured none, so RED+ reads not recorded; from its first red on a run without one counts as 0', () => {
+  n = 0;
+  const red = { ev: 'red', ts: at(40), data: { dlv: 'DLV-b-1', gate: 'g', sha: 'abc' } }, ten = model => Array.from({ length: 10 }, () => run({ landed: true, data: { model } })), crew = [...ten('fable'), ...ten('opus')];
+  assert.deepEqual(groupStats(runRows({ runs: crew }), 'config').groups.map(g => statWords(g.stats.red)), ['not recorded', 'not recorded']);
+  assert.deepEqual(runRows({ runs: [run({ start: 1, history: [red] }), run({ start: 2 }), run({ start: 41 }), run({ start: 41, project: 'q' })] }).map(r => r.reds), [1, null, 0, null]);
+});
+
+test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line / red) reads null, never 0, and a stat leaves it out', () => {
   const old = run({ id: 'RUN-b-1', start: 1, data: { brief_stats: undefined }, end: { usage: undefined } });
-  const neu = run({ id: 'RUN-b-2', start: 100, end: { own_diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
+  const neu = run({ id: 'RUN-b-2', start: 100, history: [{ ev: 'red', ts: at(140), data: {} }], end: { own_diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
   const rows = runRows({ runs: [old, neu], refusals: [{ project: 'p', run: 'RUN-b-2', at: at(50) }], questions: [{ project: 'p', created: at(50), data: { ask: { run: 'RUN-b-2' } } }] });
   const o = rows.find(r => r.id === 'RUN-b-1');
   for (const f of ['brief_stats', 'reds', 'refusals', 'questions', 'own_diff', 'slop', 'tokens']) assert.equal(o[f], null, f);
