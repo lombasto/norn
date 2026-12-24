@@ -63,11 +63,12 @@ export const guardHead = g => ({ project: g.project, pending: g.pending, scanned
 // (lib/slop/measure.mjs CAPS; this file is served to the page, which cannot load lib/).
 const STRUCT_LINES = [['over_any', 'over a cap'], ['complexity', 'complexity over 20'], ['lines', 'lines over 80'], ['depth', 'depth over 4'], ['params', 'params over 6']];
 export const STRUCT_DAYS = 90;
-/** series.json's days -> { days, series: [{ key, label, points }], last: { day, ...structure } } over the last STRUCT_DAYS days that measured a function | { none: true } (a daily
- *  ran and the project has no JavaScript function) | null (no point yet) */
+/** series.json's days -> { days, series: [{ key, label, points }], last: { day, ...structure } } over the last STRUCT_DAYS days that measured a function | { none: true, day,
+ *  tests_per_code } (a daily ran and the project has no JavaScript function: only the last day's ratio of its lines) | null (no point yet) */
 export function structureOf(days = {}) {
-  const pts = Object.entries(days).filter(([, p]) => p?.structure?.functions).sort(([a], [b]) => (a < b ? -1 : 1)).slice(-STRUCT_DAYS).map(([day, p]) => ({ day, ...p.structure }));
-  if (!pts.length) return Object.values(days).some(p => p?.structure !== undefined) ? { none: true } : null;
+  const ran = Object.entries(days).filter(([, p]) => p?.structure !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)), pts = ran.filter(([, p]) => p.structure?.functions).slice(-STRUCT_DAYS).map(([day, p]) => ({ day, ...p.structure }));
+  if (!ran.length) return null;
+  if (!pts.length) { const [day, p] = ran.at(-1), t = p.loc?.totals; return { none: true, day, tests_per_code: t?.code ? (t.tests || 0) / t.code : null }; }
   const y = (p, k) => (k === 'over_any' ? p.over_any : p.over?.[k] ?? 0);
   return { days: pts.map(p => p.day), series: STRUCT_LINES.map(([k, label]) => ({ key: 'st-' + k, label, points: pts.map(p => ({ x: p.day, y: y(p, k) })) })), last: pts.at(-1) };
 }
