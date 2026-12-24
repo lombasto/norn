@@ -122,6 +122,18 @@ test('the closed-findings store: a refusal leaving the view (its lane moved on) 
   assert.equal(stepHist(h, [r('S-a')], { types: ['code'], now: t0 + 2 * 86400000 }).h.closed.length, 1, 'the next step closes nothing');
 });
 
+// the first look after the ended branches left the Slop page: 90 code findings "closed" in 7 days, 88 of them of branches that had landed or were archived up to four weeks before
+test('the closed-findings store: a finding that left with its branch is not a closed finding; one that was fixed is, and only a branch finding that is gone asks which left', () => {
+  const at = '2026-03-01T00:00:00Z', now = Date.parse(at) + 86400000, r = (id, type = 'code') => ({ id, type, first_seen: at }), all = ['S-fixed', 'S-left', 'S-stays'].map(id => r(id));
+  let asked = 0;
+  const left = () => { asked++; return new Set(['S-left', 'S-stays']); }, step = (h, rows) => stepHist(h, rows, { types: ['code', 'tests'], now, left }).h;
+  const h0 = step(null, [...all, r('T-1', 'tests')]), h1 = step(h0, all);
+  assert.deepEqual([asked, h1.closed.map(([id]) => id)], [0, ['T-1']], 'no branch finding is gone: nothing asked');
+  const h2 = step(h1, [r('S-stays')]);
+  assert.deepEqual([asked, Object.keys(h2.open), h2.closed.map(([id]) => id)], [1, ['S-stays'], ['T-1', 'S-fixed']]);
+  assert.deepEqual(histTypes(h2, now).types.code, { closed: 1, opened7: 2, closed7: 1, net7: 1 }, 'Per type: 1 closed · 7 days: +2 / -1');
+});
+
 test('the closed-findings store counts a lint hint and a tightening candidate like any finding: two new ones in a week are growth; a hint an edit above moved is neither closed nor opened', () => {
   const at = d => new Date(Date.parse('2026-03-20T00:00:00Z') + d * 86400000).toISOString(), now = d => Date.parse(at(d));
   const hint = (id, line, first_seen) => ({ id, type: 'instructions', surface: 'hint: missing-path', why: 'docs/a.md does not exist', places: [{ file: 'C:/r/CLAUDE.md', line }], first_seen });

@@ -6,6 +6,7 @@
 // and where, not by its id: that one holds its line, so an edit above it would close it and open another. A scope refusal
 // (R- id) stays out: it is never fixed, it leaves the view when its lane moves on or lands (guardview.mjs openRefusals) - closed it
 // would read as fixed. A store that still holds R- ids drops them on its next step, never as closed; its old closed R- lines count nothing.
+// Nor is a branch's finding (S- id) closed when its branch is over (landed, dropped, its lane archived): it left with the branch, unfixed.
 // Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,8 +23,9 @@ const keysOf = rows => { const n = new Map(); return rows.map(r => {
   n.set(k, (n.get(k) ?? 0) + 1);
   return 'H-' + createHash('sha1').update(`${k}|${n.get(k)}`).digest('hex').slice(0, 10); }); };
 
-/** the pure step: h (null = no store yet) + the view's rows + the types it covers -> { h, dirty } (dirty = write it back) */
-export function stepHist(h0, rows, { types, now = Date.now() }) {
+/** the pure step: h (null = no store yet) + the view's rows + the types it covers -> { h, dirty } (dirty = write it back). left() -> the ids that
+ * left with a branch (slop/host.mjs leftWithBranch), asked only when a branch's finding is gone */
+export function stepHist(h0, rows, { types, now = Date.now(), left = () => new Set() }) {
   const iso = new Date(now).toISOString(), cover = new Set(types), here = new Set(), keys = keysOf(rows);
   const h = { since: h0?.since ?? iso, open: { ...(h0?.open || {}) }, closed: [...(h0?.closed || [])] };
   let dirty = !h0;
@@ -34,7 +36,8 @@ export function stepHist(h0, rows, { types, now = Date.now() }) {
     if (!h.open[id]) { h.open[id] = [r.type, r.first_seen ?? iso]; dirty = true; }
   }
   for (const id of Object.keys(h.open)) if (!tracked({ id })) { delete h.open[id]; dirty = true; }
-  for (const [id, [type, first]] of Object.entries(h.open)) if (cover.has(type) && !here.has(id)) { delete h.open[id]; h.closed.push([id, type, first, iso]); dirty = true; }
+  const gone = Object.entries(h.open).filter(([id, [type]]) => cover.has(type) && !here.has(id)), over = gone.some(([id]) => id.startsWith('S-')) ? left() : new Set();
+  for (const [id, [type, first]] of gone) { delete h.open[id]; if (!over.has(id)) h.closed.push([id, type, first, iso]); dirty = true; }
   if (h.closed.length > KEEP) h.closed = h.closed.slice(-KEEP);
   return { h, dirty };
 }
@@ -52,13 +55,13 @@ export function histTypes(h, now = Date.now()) {
 // a missing store starts one; a corrupt one throws: read as none it would be written over, the closed history lost
 const valid = (h, f) => { if (h && typeof h === 'object' && h.open && typeof h.open === 'object' && Array.isArray(h.closed)) return h; throw new Error(`${f}: not a closed-findings store (open + closed)`); };
 /** read the store, step it with the view (step = false: read only), write it back when it changed -> histTypes (null: no store yet) */
-export async function slopHist(state, rows, { types, now = Date.now(), step = true } = {}) {
+export async function slopHist(state, rows, { types, now = Date.now(), step = true, left } = {}) {
   if (!state) return null;
   const f = histFile(state);
   const t = await fs.promises.readFile(f, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; });
   const h0 = t === null ? null : valid(JSON.parse(t), f);
   if (!step) return histTypes(h0, now);
-  const { h, dirty } = stepHist(h0, rows, { types, now });
+  const { h, dirty } = stepHist(h0, rows, { types, now, left });
   if (dirty) {
     try { await atomicWriteAsync(f, JSON.stringify(h), { dir: true }); } catch { /* read-only state: this answer counts from memory, nothing is kept */ }
   }

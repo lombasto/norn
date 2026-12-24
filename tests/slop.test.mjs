@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck, explainOf, EXPLAIN, RULES_DIR, installHookRule } from '../engine/lib/slop/check.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
-import { hostWrite, openHolds, slopHolds, slopChecks, slopSeries } from '../engine/lib/slop/host.mjs';
+import { hostWrite, openHolds, slopHolds, slopChecks, slopSeries, leftWithBranch } from '../engine/lib/slop/host.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
@@ -212,6 +212,10 @@ test('a hold ends with its branch: its lane archived, or its work on main since 
   const md = fs.readFileSync(dailyReport({ repo, state, now, tool: NO_TOOL }).file, 'utf8');
   assert.match(md, /^## Held by slop: 3; .*\n\n- feat\/open: 1 open BLOCK \(R2\)\n- feat\/again: 1 open BLOCK \(R2\)\n- feat\/next: 1 open BLOCK \(R2\)$/m);
   assert.deepEqual(Object.keys(slopHolds(state)), ['feat/open', 'feat/again', 'feat/next'], 'the ended holds left the file');
+  const check = (h, ...fps) => { const blocks = fps.map(fp => ({ rule: 'R2', level: 'BLOCK', file: 'engine/a.mjs', line: 3, msg: 'm', fp })); hostWrite(state, { type: 'check', branch: 'feat/open', lane: 'open', base: 'b', head: 'h', hash: 'r1', at: at(h).toISOString(), blocks, findings: blocks }); };
+  assert.deepEqual([...leftWithBranch(state)].sort(), ['by-branch', 'dropped', 'gone', 'landed', 'on-main'].map(n => `fp-feat/${n}`), 'what left with a branch is still told by the stored checks');
+  check(13, 'fp-feat/gone'); check(14);
+  assert.equal(leftWithBranch(state).has('fp-feat/gone'), false, 'the same finding on a later branch was fixed there');
 });
 
 test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ONCE with the list; its merge is refused until waived or fixed', async () => {

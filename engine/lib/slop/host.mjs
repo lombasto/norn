@@ -84,12 +84,24 @@ export function openHolds(state, { facts = null, now = Date.now() } = {}) {
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
 const lastChecks = checks => { const last = new Map(); for (const c of checks) if (c.branch) last.set(c.branch, c); return last; };
+const blocksOf = c => c.findings.filter(f => f.level === 'BLOCK').map(f => f.fp);
+/** the branches that are over, by their last stored check -> Map(branch -> { how: branchEnd's word, fps: the BLOCK findings it ended with }) */
+function endedChecks(checks, facts) {
+  const end = branchEnd(facts), out = new Map();
+  for (const [branch, c] of lastChecks(checks)) { const how = end(branch, c); if (how) out.set(branch, { how, fps: new Set(blocksOf(c)) }); }
+  return out;
+}
+/** the BLOCK findings that left with their branch -> Set(fp): the branch that had one last ended with it, so nobody fixed it (slophist.mjs). From the stored checks: the
+ *  daily may have dropped the hold before a page looks */
+export function leftWithBranch(state, { checks = slopChecks(state), facts = branchFacts(state) } = {}) {
+  const ended = endedChecks(checks, facts), had = new Map(checks.flatMap(c => blocksOf(c).map(fp => [fp, c.branch])));
+  return new Set([...had].filter(([fp, branch]) => ended.get(branch)?.fps.has(fp)).map(([fp]) => fp));
+}
 /** slopChecks for whoever counts how often a rule was broken (Docs > Rules, a proposal's brief, the daily's "Breaches in 7 d"): without the BLOCK findings that came to main as
  *  they were. Nobody had to fix those: a waiver let them in, or the check was wrong (87 of a rule's 98 "breaks" were one branch's "is not a norn command", of commands that exist) */
-export function breakChecks(state) {
-  const checks = slopChecks(state), end = branchEnd(branchFacts(state)), letIn = new Map();
-  for (const [branch, c] of lastChecks(checks)) if (end(branch, c) === 'main') letIn.set(branch, new Set(c.findings.filter(f => f.level === 'BLOCK').map(f => f.fp)));
-  return checks.map(c => (letIn.get(c.branch)?.size ? { ...c, findings: c.findings.filter(f => !letIn.get(c.branch).has(f.fp)) } : c));
+export function breakChecks(state, { checks = slopChecks(state), facts = branchFacts(state) } = {}) {
+  const ended = endedChecks(checks, facts), letIn = c => { const e = ended.get(c.branch); return e?.how === 'main' ? e.fps : null; };
+  return checks.map(c => (letIn(c)?.size ? { ...c, findings: c.findings.filter(f => !letIn(c).has(f.fp)) } : c));
 }
 
 // The same diff and selected rules, plus the routed voice when required. Unknown bases never prove a check.
