@@ -112,7 +112,7 @@ const LANE_EXPORTS = {
   'intents.mjs': ['laneItems'], 'landing.mjs': ['laneHolds'], 'laneindex.mjs': ['laneIndex'],
   'lanenew.mjs': ['laneBranch', 'laneBranchPrefix', 'lanePaths', 'laneSteps'], 'laneout.mjs': ['laneAsks', 'lanePlan', 'lanePrs', 'laneRuns'], 'lanes.mjs': ['laneRows'],
   'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['lanePolicy', 'lanesProbe', 'lanesToActOn'],
-  'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
+  'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'progress.mjs': ['laneStages'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
   'records.mjs': ['laneAddrIn', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
   'savings.mjs': ['laneLine'], 'scratch.mjs': ['lanesHome', 'lanesTemp'],
 };
