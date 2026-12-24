@@ -117,7 +117,9 @@ test('Spend under API billing: no share of a weekly limit is shown, asked for or
       models: [{ key: { label: 'Opus 5.5', window: 'std', effort: 'medium' }, cli: 'claude', runs: 2, turns: 30, ctx_mean: 1e5, usd: 0.6, pct, per_done: 0.3, outcomes }] } });
   const api = { billing: { type: 'api', usd: 3, cap: 20, runs: 2, ended_usd: 3, live_usd: 0 } }, SHARE = /of (the |your )?week\b|weekly (share|Claude)|claude\.ai usage page|Claude %/i;
   for (const sub of [null, 'lane', 'stage', 'cli', 'day', 'checkins', 'tokens']) { assert.match(words(sub, part), SHARE, `${sub}: a plan's page shows it`); assert.doesNotMatch(words(sub, part, api), SHARE, `${sub}`); }
-  assert.match(words(null, part, api), /RUN-7 build S1 done \$0\.60 · 3\.0M cache read .*Check-ins details 2 in 24 h · 2\.0 a day · 60 s each/);
+  // dollars stood here for a run that the total beside the card counts among those "that recorded no cost": these are its tokens at list price
+  assert.match(words(null, part, api), /Top 5 spenders last 7 days · \$ at list price RUN-7 build S1 done \$0\.60 · 3\.0M cache read .*Check-ins details 2 in 24 h · 2\.0 a day · 60 s each/);
+  assert.match(words(null, part), /Top 5 spenders last 7 days RUN-7 build S1 done ~0\.30 % /, 'a plan shows its share of the week, no $');
   assert.match(words('checkins', part, api), /last 24 h 2 check-ins · 3\.0M cache read · 10k cache write check-ins per day 2\.0 \(14 in 7\.0 days\) · 60 s each on average per check-in, on average 3\.0M cache read · 10k cache write · 10 input · 5k output/);
   assert.match(words('tokens', part, api), /none weekly: API billing has no weekly limit Tokens the runs Norn started, the last 7 days rolling 7 days 2 runs · 3\.0M cache read last 24 h 1 run · 1\.0M cache read Claude tokens 2 runs /);
   assert.match(words('lane', part, api), /By lane .* input output Codex tokens Antigravity \/ other tokens build 2 claude 3\.0M 10k 0k 5k - -/);
