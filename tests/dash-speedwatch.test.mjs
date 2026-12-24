@@ -313,7 +313,7 @@ test('the Context flags are ONE Inbox information row per project (the worst in 
     assert.ok(!before.items.some(i => i.type === 'context'), 'no view kept: no row');
     const flags = { worker: [{ kind: 'never', key: 'worker', never_tokens: 25200, words: 'worker workers load 25.2k tokens per run that 126 runs never called (59 % of turn 1), about $29 a week at API list prices' }],
       checkin: [{ kind: 'dropped', key: 'checkin', what: 'tool', name: 'WebFetch', words: 'checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)' },
-        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the project (1.2k tokens)' }] };
+        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the one they run in (1.2k tokens)' }] };
     fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured: { roles: [], parts: {}, items: {}, flags } } }));
     assert.equal((await f.get('/api/instructions?project=kestrel')).status, 200);
     const ib = (await f.get('/api/inbox?project=kestrel')).data, rows = ib.items.filter(i => i.type === 'context');

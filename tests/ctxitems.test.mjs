@@ -386,6 +386,7 @@ test('flags: "asked for, not there" - a main-chain call for a name the run did n
   assert.ok(!f.some(x => x.kind === 'dropped' && x.name === 'fork'), 'no dropped flag for fork');
   assert.ok(!f.some(x => x.kind === 'dropped' && (x.name === 'general-purpose' || x.name === 'wren-notes')), 'no dropped flag for a list the run did not measure');
   assert.equal(f[0].words, 'worker runs called tool WebFetch that was not loaded (3 runs, 6 calls)');
+  assert.equal(f[2].words, 'worker sessions load C:/w/repo/CLAUDE.md from a folder above the one they run in (2.0k tokens)', 'a worktree can lie in another checkout: that is not above the project');
   assert.ok(!JSON.stringify(f).includes('uuu'), 'names and sizes only');
   // norn doctor: one line per flagged role, its worst flag first
   assert.deepEqual(flagLines({ worker: [f[2], f[0], f[1]], merge: [] }), [`${f[0].words} (+2 more flags)`]);

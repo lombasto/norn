@@ -406,7 +406,7 @@ const kt = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 const pct = v => `${Math.round(v * 100)} %`;
 /**
  * one role's roleItems answer -> its open flags, the worst first: [{ kind, key, words, ... }]. kinds (PLAN 5): 'dropped' (4: a call for a
- * name the run did not load, red, with Undo), 'above' (3: an instruction file from a folder above the project's own), 'never' (2: the
+ * name the run did not load, red, with Undo), 'above' (3: an instruction file from a folder above the one the run works in), 'never' (2: the
  * never-called tokens at the marks of ADVISE over >= ADVISE.runs runs; fresh = the fresh runs of the current launch_sig, when known).
  */
 export function flagsOf(key, it, { fresh = null } = {}) {
@@ -415,7 +415,7 @@ export function flagsOf(key, it, { fresh = null } = {}) {
   for (const a of it.asked || []) out.push({ kind: 'dropped', key, what: a.what, name: a.name, runs: a.runs, calls: a.calls,
     words: `${key} runs called ${a.what} ${a.name} that was not loaded (${a.runs} run${a.runs === 1 ? '' : 's'}, ${a.calls} call${a.calls === 1 ? '' : 's'})` });
   for (const x of it.items || []) if (x.kind === 'instruction file' && String(x.source).startsWith('folder above:'))
-    out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the project (${kt(x.tokens)} tokens)` });
+    out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the one they run in (${kt(x.tokens)} tokens)` });
   const c = (it.use.cells || []).find(x => x.profile === it.use.now), n = Math.min(c?.runs ?? 0, fresh ?? Infinity);
   if (c && n >= ADVISE.runs && (c.never_tokens >= ADVISE.tokens || c.share >= ADVISE.share))
     out.push({ kind: 'never', key, profile: c.profile, runs: n, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
