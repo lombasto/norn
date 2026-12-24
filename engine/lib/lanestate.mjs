@@ -40,7 +40,7 @@ import { ofPlan, planHold } from './proposals.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
-import { answerOf, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { answerOf, mergeRounds, landedRuns, carries, wontLand, verdictOf, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { loadMqWhy } from './mqwhy.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, LIVE, endMs, runEnd, stopOf } from './runchain.mjs';
@@ -185,29 +185,33 @@ function keptOf(d, n = null) {
 }
 // what the merge queue found in the way of deliverable d (mqwhy.mjs, the words of its Deliverables row) -> { words, who } | null. "awaits its merge - Norn merges it by itself" stood for
 // 656 min over a conflict no run was queued for (2 December). A look from before the deliverable's last event, or before a run of the lane was queued or ended, saw another moment; and a hold is
-// said from the lane's record, which knows when it ends: while it lasts nothing else is in the way, and its holder moves the merge. A branch not pushed yet is not held up: the tick that
-// found it so pushes it a moment later, and what keeps it from that has words of its own (whereOf's path). Work that lands after other work: whoever clears the way of that moves both.
-// A list of slop findings has 1,100 characters: the line holds its head
+// said from the lane's record, which knows when it ends: while it lasts no other work is in the way. A landing that failed is (the holder's accept lets Norn try it), and the holder moves
+// that. A branch not pushed yet is not held up: the tick that found it so pushes it a moment later, and what keeps it from that has words of its own (whereOf's path). Work that lands after
+// other work: whoever clears the way of that moves both, and once all of that has landed nothing is in the way. A list of slop findings has 1,100 characters: the line holds its head
 const skipOf = (d, s) => {
-  const e = s.mq?.[d.data?.branch];
-  if (!e || ['held', 'unpushed'].includes(e.kind) || holdOf(s.record, s.now) || ts(e.at) < Math.max(ts(d.updated), ...workOf(s.runs).map(r => ts(endOf(r))))) return null;
-  const words = `its merge is held up: ${short(e.why, 300)}`, on = e.kind === 'after' ? idsIn(e.why).find(id => s.waits[id]?.kept) : null;
-  return on ? { words: `${words}; ${on}: ${s.waits[on].kept.words}`, who: s.waits[on].kept.who } : { words, who: ['busy', 'after'].includes(e.kind) ? 'Norn' : 'the controller' };
+  const e = s.mq?.[d.data?.branch], hold = holdOf(s.record, s.now), ahead = ['busy', 'after'].includes(e?.kind), ids = e?.kind === 'after' ? idsIn(e.why).filter(id => s.waits[id]) : [];
+  if (!e || ['held', 'unpushed'].includes(e.kind) || (hold && ahead) || ts(e.at) < Math.max(ts(d.updated), ...workOf(s.runs).map(r => ts(endOf(r)))) || (ids.length && ids.every(id => s.waits[id].over))) return null;
+  const words = `its merge is held up: ${short(e.why, 300)}`, on = ids.find(id => s.waits[id].kept);
+  return on ? { words: `${words}; ${on}: ${s.waits[on].kept.words}`, who: s.waits[on].kept.who } : { words, who: ahead ? 'Norn' : hold ? holdWho(hold) : 'the controller' };
 };
 const WAIT_IDS = new RegExp(`\\b(?:${['RUN', 'DLV', 'Q'].map(NID).join('|')})\\b`, 'g'), idsIn = t => t.match(WAIT_IDS) ?? [];
 // the run that finished a deliverable's work, the last of its rounds
 const madeBy = d => d?.history.findLast(h => ['create', 'done'].includes(h.ev) && h.data?.run)?.data.run;
-// what keeps finished work from main that Norn does not clear by itself (w: whereOf's answer for it, runs: its lane's) -> { words, who } | null: parked, refused, left by the merge queue, its PR
-// closed, red or yours to approve. A run queued there to bring it in clears all but the first two
-const keptBy = (w, runs) => (['pr', 'dlv'].includes(w.where) && ![undefined, 'Norn', 'unknown'].includes(w.mover) && (w.parked !== undefined || !runs.some(x => LIVE.includes(x.state) && carries(x.data?.stage))) ? { words: w.what, who: w.mover } : null);
+// what keeps finished work from main that Norn does not clear by itself (w: whereOf's answer for it, runs: its lane's, hold: on its lane) -> { words, who, until (the hold's end) } | null:
+// parked, refused, left by the merge queue, its PR closed, red or yours to approve, or its lane held with no word from the holder to land it. A run there that brings it in clears all but the first two
+const keptBy = (w, runs, hold) => {
+  if (!['pr', 'dlv'].includes(w.where) || (w.parked === undefined && runs.some(x => LIVE.includes(x.state) && carries(x.data?.stage)))) return null;
+  const until = hold ? { until: ts(hold.until) } : {}, theirs = hold && w.where === 'dlv' && !w.mover && !w.accepted;
+  return theirs ? { words: `its lane is held by ${holdWho(hold)} until ${hhmm(hold.until)}`, who: holdWho(hold), ...until } : [undefined, 'Norn', 'unknown'].includes(w.mover) ? null : { words: w.what, who: w.mover, ...until };
+};
 // what the lane's queued runs wait for, by each id their walk rows name, and its finished work, by each one it lands after (mqwhy.mjs) -> { id: { run: the run it is now (after.mjs follow: a queue
-// entry starts under a new id, a hand-off goes on in another), kept: who clears the way of its work to main (keptBy, or whoever holds its lane, until), as its own lane's line has it, q: the question } }
+// entry starts under a new id, a hand-off goes on in another), kept: who clears the way of its work to main (keptBy), as its own lane's line has it, over: its work is on main or dropped, q: the question } }
 function waitsOf(world, ix, runs, dlvs) {
   const out = {}, terms = runs.filter(r => r.state === 'queued').flatMap(r => world.queue?.rows?.[r.id]?.terms ?? []), after = dlvs.map(d => world.mq?.[d.data?.branch]).filter(e => e?.kind === 'after').map(e => e.why);
   for (const id of [...terms, ...after].flatMap(idsIn)) if (!out[id]) {
     const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, by = run ?? world.items[madeBy(world.dlvs?.[id])], lane = by?.data?.lane;
-    const at = by?.end?.outcome === 'done' ? laneSnap(world, lane, ix, false) : null, w = at && whereOf(by, at), h = w?.where === 'dlv' && !w.mover ? holdOf(at.record, world.now) : null;
-    out[id] = { run, q: i?.kind === 'question' ? i : null, kept: h ? { words: `its lane is held by ${holdWho(h)} until ${hhmm(h.until)}`, who: holdWho(h), until: ts(h.until) } : w && keptBy(w, ix.runs.get(lane) ?? []) };
+    const at = by?.end?.outcome === 'done' ? laneSnap(world, lane, ix, false) : null, w = at && whereOf(by, at);
+    out[id] = { run, q: i?.kind === 'question' ? i : null, kept: w && keptBy(w, at.runs, holdOf(at.record, world.now)), over: SETTLED.includes(w?.where) };
   }
   return out;
 }
@@ -300,9 +304,13 @@ function whereOf(r, s, self = false) {
     // no PR since r's done, yet the deliverable's row names an open one: opened before it (the next stage ended while the lane's PR waited, or a run
     // opened it before its own done), it takes r along. "awaits its merge" stood there for 179 of 1,004 done runs, 20 to 29 min each (22 December)
     const riding = !m && a.pr.n == null && row?.number != null ? d.history.findLast(h => h.ev === 'pr' && h.data?.number === row.number)?.data : null, { n, url } = riding ? { n: riding.number, url: riding.url ?? null } : a.pr;
+    // a merge no event names yet (roundPr), or one the scan saw first and names for the last run of the pull request only: it took along what had ended by then (a squash has no time: what
+    // ended before that run). "S1 is not closed: PR #7 merges when its checks pass - the controller moves it next" stood beside "S2 landed as PR #7"
+    const tookAt = x => { const t = s.git.runs[x.id]; return t?.on_main === 'yes' && t.took?.pr === n ? t.took.at ?? endOf(x) : null; };
+    const late = a.late ?? (!m && n != null && ['yes', 'none'].includes(g?.on_main) ? s.runs.map(tookAt).filter(t => t && ts(t) >= ts(end)).map(at => ({ at }))[0] : null);
     const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
-    if ((m || a.late) && !rv && self && g?.on_main === 'none') return dlv('none', `made no commit; its lane landed ${n != null ? `as PR #${n}` : 'on main'}`, a.late?.at ?? m.ts, { tone: 'green' });   // stopped, not reviewed yet: the Runs page's words
-    if (a.late) return { ...dlv('landed', `landed as PR #${n}`, a.late.at, { by: 'dlv', tone: 'green', ...track('merged') }), src: 'github' };
+    if ((m || late) && !rv && self && g?.on_main === 'none') return dlv('none', `made no commit; its lane landed ${n != null ? `as PR #${n}` : 'on main'}`, late?.at ?? m.ts, { tone: 'green' });   // stopped, not reviewed yet: the Runs page's words
+    if (late) return { ...dlv('landed', `landed as PR #${n}`, late.at, { by: 'dlv', tone: 'green', ...track('merged') }), src: 'github' };
     if (rv) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     const by = m && n == null ? tookBy(m, g, r).words : '';
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', round: { d, seq: m.seq }, ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${by && `; ${by}`}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
@@ -319,7 +327,7 @@ function whereOf(r, s, self = false) {
     if (held) return dlv('dlv', `its merge is held up: ${held.why}${held.again ? '; Norn tries again at its next tick' : ''}`, end, { tone: 'amber', mover: held.again ? 'Norn' : 'the controller', ...track('done') });
     const skip = n == null ? skipOf(d, s) : null;
     if (skip) return dlv('dlv', skip.words, end, { tone: skip.who === 'Norn' ? 'blue' : 'amber', mover: skip.who, skip: true, ...track('done') });
-    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
+    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', accepted: verdictOf(d)?.ev === 'accept', ...track('done') });   // accepted: Norn lands it under a hold too
     // what the open PR waits for and who moves it (dlvmerge.mjs prWaits). The fact's time is when GitHub gave the answer (the tick's ask), never when a reader
     // rebuilt its rows: an answer read 5 min after the PR merged is as old as it is (C3 3.1, PR #501)
     const p = prWaits(row, s.auto_merge);
@@ -737,13 +745,14 @@ function ended(c) {
   if (o === 'auth') return authClassOf(r, s.auth) === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   // its way to main, moved by whom its own answer names (you; the controller; Norn; unknown: a PR GitHub has not answered for may wait for you or merge by itself, C3 3). A lane
-  // held (norn lane claim) for a check says so: its holder moves a merge nobody else holds (MAIL-b-388); an open PR merges under the hold
+  // held (norn lane claim) for a check says so: its holder moves a merge nobody else holds (MAIL-b-388); an open PR, and work the holder accepted, merge under the hold
   if (done && ['pr', 'dlv'].includes(w.where)) {
     const hold = holdOf(l, now), words = hold ? `held by ${holdWho(hold)} until ${hhmm(hold.until)}${hold.why ? ` (${hold.why})` : ''}` : null;
     if (hold) { c.until.push(ts(hold.until)); c.F('hold', null, hold.ts, 'records', `the lane is ${words}`); }
     if (w.ask) return c.out('waits-you', `Waits for you: ${w.ask} PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at);
     if (!hold && !w.auto && (w.mover ?? 'Norn') === 'Norn' && stopsTick(s.pause)) return heldByPause(c, `then Norn merges ${wr.id}${tag(wr)}`, at);   // a PR with auto-merge on is merged by GitHub
-    return c.out('landing', `${head}: ${w.what}${hold ? ` - ${w.mover ? 'the lane is ' : ''}${words}` : ''}`, w.mover ?? (hold ? holdWho(hold) : 'Norn'), w.where === 'dlv' && w.mover ? w.at : hold && !w.mover ? hold.ts : at);
+    const theirs = hold && !w.mover && !w.accepted;
+    return c.out('landing', `${head}: ${w.what}${hold ? ` - ${theirs ? '' : 'the lane is '}${words}` : ''}`, w.mover ?? (theirs ? holdWho(hold) : 'Norn'), w.where === 'dlv' && w.mover ? w.at : theirs ? hold.ts : at);
   }
   if (w.where === 'reverted') return c.out('off-main', `${head}: ${w.what}`, 'the controller', at, 'land');
   if (w.where === 'off') c.acts.push('open-pr');

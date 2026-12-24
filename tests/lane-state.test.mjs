@@ -105,6 +105,8 @@ const carried = (b, stage, how) => { b.lane('x'); const d = b.dlv('x', b.run('x'
 const stopThenMerge = (b, head) => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -40 }), { h: -39.4 }); b.pr(d, 4, -39); b.merged(d, 4, -38);
   const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'culprit not named', h: -5, data: { base: 'c1' }, head }); b.pr(d, 5, -3.6, b.run('x', 'done', { stage: 'MERGE', h: -4, end: -3.5 })); b.prRow(d, { checks: 'pending' }); return r2; };
 // 64: lane y's S1 done with a deliverable, and lane x's S2 queued behind it with the walk's one term
+const took7 = (pr, h = -0.1) => ({ own: 2, on_main: 'yes', how: 'on main', took: { sha: '1234567890abcdef', at: iso(h), pr } });
+const bothIn7 = (b, scan) => { const r1 = done1(b), d = b.dlv('x', r1), r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.pr(d, 7, -2); b.prRow(d, { checks: 'pending' }); b.git(-0.05, scan(r1)); };
 const doneY = b => { b.lane('y'); return b.dlv('y', b.run('y', 'done')); }, waitsY = (b, term) => { b.lane('x'); b.walk(b.queue('x', { stage: 'S2' }), false, [term]); };
 // 57: a done build whose queued merge the walk holds by one term
 const mergeHeld = (b, term) => { b.dlv('x', done1(b)); b.walk(b.queue('x', { stage: 'MERGE' }), false, [term]); };
@@ -195,6 +197,18 @@ export const SCENARIOS = [
   ['12o PR #7 merged once the next stage had ended, PR #8 open', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.prRow(d, { checks: 'pending' }); },
     row('landing', 'RUN-2 done (S2): PR #8: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #8: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
   // the scan then names the PR that took S1's commits: "S1 done, PR #978 merges when its checks pass" stood for 44 min after PR #977 had brought them to main (17 December)
+  // the scan saw PR #7 merged before the records did, and names it for one stage only. It took the other along, unless that one's commits are not on main
+  ['12o3 both stages in PR #7, its merge seen by the scan alone', b => bothIn7(b, r1 => ({ [r1]: took7(null), 'RUN-2': took7(7) })),
+    row('finished', 'Finished: S2 landed as PR #7 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #7'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  ['12o4 the same, but the scan finds the commits of S2 off main', b => bothIn7(b, r1 => ({ [r1]: took7(7), 'RUN-2': { own: 1, on_main: 'no' } })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  // a standing lane's stage that ended after that merge made no commit: PR #7 brought nothing of it, and a squash merge has no time to compare with
+  ['12o5 PR #7 merged before S2 ended without a commit', b => bothIn7(b, r1 => ({ [r1]: took7(7, -2.6), 'RUN-2': NO_COMMIT })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  ['12o6 the same, PR #7 squashed', b => bothIn7(b, r1 => ({ [r1]: { ...took7(7), how: 'PR merged', took: { sha: null, at: null, pr: 7 } }, 'RUN-2': NO_COMMIT })),
+    row('landing', 'RUN-2 done (S2): PR #7: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #7: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
+  ['12o7 both stages in PR #7, squashed, seen by the scan alone', b => bothIn7(b, r1 => ({ [r1]: { ...took7(null), how: 'patches on main', took: null }, 'RUN-2': { ...took7(7), how: 'PR merged', took: { sha: null, at: null, pr: 7 } } })),
+    row('finished', 'Finished: S2 landed as PR #7 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #7'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']])],   // no Archive yet: the time of that merge is not known
   ['12o2 the same once git has named PR #7 for S1', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.prRow(d, { checks: 'pending' });
     b.git(-0.2, { [r1]: { own: 2, on_main: 'yes', how: 'PR merged', took: { pr: 7, at: iso(-2.3) }, reachable: true }, [r2]: { own: 1, on_main: 'no', how: null, took: null, reachable: true } }); },
     row('landing', 'RUN-2 done (S2): PR #8: checks running, merges when they pass', 'Norn', 'RUN-2', 'S2', 'land', [['delivery', 'RUN-2', 'PR #8: checks running, merges when they pass'], ['before', 'RUN-1', 'done, landed as PR #7']])],
@@ -234,16 +248,25 @@ export const SCENARIOS = [
   // at a time; a push that cannot go is said by the tick's own look (12q, 12r)
   ['12u done, its branch not pushed yet', b => { b.skip(b.dlv('x', done1(b)), 'unpushed', UNPUSHED1); }, row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
   // somebody took the lane after that look (norn lane claim): Norn merges nothing under the hold, and its holder moves it - "Norn merges it by itself" stood there, or the controller under your hold
-  ...[['12u2', 'other merges were at work', 'busy', 'the 4 merge slot(s) are busy'], ['12u3', 'it lands after other work', 'after', AFTER2], ['12u4', 'a conflict', 'conflict', `${CONFLICT1}; no run is queued for it`]].map(([id, what, kind, why]) =>
+  ...[['12u2', 'other merges were at work', 'busy', 'the 4 merge slot(s) are busy'], ['12u3', 'it lands after other work', 'after', AFTER2]].map(([id, what, kind, why]) =>
     [`${id} ${what} at that look, the lane held since`, b => { b.skip(b.dlv('x', done1(b)), kind, why); b.claim('x', 'my own look', 480, -2); },
       row('landing', 'RUN-1 done (S1): awaits its merge - held by the controller until 00:00Z (my own look)', 'the controller', 'RUN-1', 'S1', 'land',
         [['delivery', 'RUN-1', 'awaits its merge'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])]),
+  // the holder accepted the work: Norn lands it under the hold (landing.mjs). A landing that failed there keeps its words, and the holder moves it
+  ['12u4 a conflict at that look, the lane held since', b => { b.skip(b.dlv('x', done1(b)), 'conflict', `${CONFLICT1}; no run is queued for it`); b.claim('x', 'my own look', 480, -2); },
+    row('landing', `RUN-1 done (S1): its merge is held up: ${CONFLICT1}; no run is queued for it - the lane is held by the controller until 00:00Z (my own look)`, 'the controller', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', `its merge is held up: ${CONFLICT1}; no run is queued for it`], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
+  ['12u7 the lane held, its work accepted by the holder', b => { const d = b.dlv('x', done1(b)); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('x', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); },
+    row('landing', 'RUN-1 done (S1): awaits its merge - the lane is held by the controller until 00:00Z (my own look)', 'Norn', 'RUN-1', 'S1', 'land',
+      [['delivery', 'RUN-1', 'awaits its merge'], ['hold', null, 'the lane is held by the controller until 00:00Z (my own look)']])],
   // it lands after another lane's work: whoever clears that work's way moves this one too ("Norn merges it by itself" stood over a conflict there that waited for the controller, 16 December)
   ['12u5 it lands after work that nothing holds up', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.dlv('y', b.run('y', 'done')); },
     row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}`, 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}`]])],
   ['12u6 it lands after work whose merge met a conflict', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.skip(b.dlv('y', b.run('y', 'done')), 'conflict', `${CONFLICT1}; no run is queued for it`); },
     row('landing', `RUN-1 done (S1): its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${CONFLICT1}; no run is queued for it`, 'the controller', 'RUN-1', 'S1', 'land',
       [['delivery', 'RUN-1', `its merge is held up: ${AFTER2}; DLV-2: its merge is held up: ${CONFLICT1}; no run is queued for it`]])],
+  ['12u8 it lands after work that has landed since that look', b => { b.skip(b.dlv('x', done1(b)), 'after', AFTER2); b.lane('y'); b.mergedGit(b.dlv('y', b.run('y', 'done')), 'fedcba9', -0.2); },
+    row('landing', 'RUN-1 done (S1): awaits its merge', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'awaits its merge']])],
   ['12v the conflict\'s MERGE queued', b => { b.skip(b.dlv('x', done1(b)), 'conflict', `${CONFLICT1}; its MERGE RUN-2 is queued`); b.queue('x', { stage: 'MERGE' }); },
     row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['delivery', 'RUN-1', `its merge is held up: ${CONFLICT1}; its MERGE RUN-2 is queued`]])],
   ['12w a newer commit done since that look', b => { const d = b.dlv('x', done1(b)); b.skip(d, 'conflict', `${CONFLICT1}; no run is queued for it`, -3); b.done(d, b.run('x', 'done', { h: -1 }), -0.45); },
@@ -790,6 +813,9 @@ export const SCENARIOS = [
   // "Norn starts it by itself" stood for 290 min over a merge whose lane was held (3 December): nothing lands there before its holder lets it go
   ['64l a stage that waits for a merge whose lane is held', b => { doneY(b); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
     HELD64('waits for finished work DLV-1 to reach main; its lane is held by the controller until 00:00Z', 'the controller')],
+  // the holder's word to land it, or a run that is bringing it in: the hold stops neither
+  ['64n the same, accepted by the holder', b => { const d = doneY(b); b.done(d, 'RUN-1', -8.9, 'd'.repeat(40)); b.claim('y', 'my own look', 480, -2); b.acceptDlv(d, 'd'.repeat(40)); waitsY(b, 'after dlv:DLV-1:merged unmet'); }, HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
+  ['64o the same, its merge queued', b => { doneY(b); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); b.queue('y', { stage: 'MERGE' }); }, HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
   ['64m the same with its PR open: GitHub merges it under the hold', b => { const d = doneY(b); b.pr(d, 9); b.prRow(d, { checks: 'pending' }); b.claim('y', 'my own look', 480, -2); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
     HELD64('waits for finished work DLV-1 to reach main', 'Norn')],
   ['64k a stage that waits for a merge the queue met a conflict in', b => { b.skip(doneY(b), 'conflict', `${CONFLICT1}; no run is queued for it`); waitsY(b, 'after dlv:DLV-1:merged unmet'); },
@@ -1003,7 +1029,7 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
 // home's lane (3, 37, 43) - the lease frees those that sit. An open question stands over no landing: its answer starts a new run,
 // which claims the lane again (48c2 the owner's, 48c3, 48c4 one the controller may rule)
 const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
-  '8 finished: RUN-1 (S1) landed as PR #12', '18b finished: RUN-1 (S1) landed on main (merge fffffff)', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '31d idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
+  '8 finished: RUN-1 (S1) landed as PR #12', '12o3 finished: RUN-2 (S2) landed as PR #7', '12o7 finished: RUN-2 (S2) landed as PR #7', '18b finished: RUN-1 (S1) landed on main (merge fffffff)', '31a finished: RUN-1 (S1) landed as PR #418', '31b idle: RUN-1 (S1) landed as PR #418', '31d idle: RUN-1 (S1) landed as PR #418', '32 finished: RUN-1 (S1) landed on main (its last commit 8e221c6)',
   '32b finished: RUN-1 (S1) landed as PR #553', '32c finished: RUN-1 (S1) landed on main (merge 7ecb520)', '32d finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '32e finished: RUN-1 (S1) landed on main (its last commit 8e221c6)', '33e finished: RUN-2 (S2) landed as PR #5 (stopped; DEC-1)', '33g finished: RUN-3 (S2) landed as PR #10', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
   '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '47f finished: RUN-1 (S1) landed as PR #9', '48c idle: RUN-1 (S1) landed as PR #418',
   '48c2 waits-you: RUN-1 (S1) landed as PR #418', '48c3 idle: RUN-1 (S1) landed as PR #418', '48c4 idle: RUN-1 (S1) landed as PR #418', '48c5 finished: RUN-1 (S1) landed as PR #418',
