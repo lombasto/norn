@@ -259,11 +259,11 @@ function unitWords(us) {
 export const rowOf = (s, name) => { const x = s?.projects?.find(q => name === undefined || q.project === name); return x ? { ...x, at: s.now, since: s.since, days: s.days, method: s.method } : null; };
 /** a stored reading the words can read: S3's per_run on every unit and unmeasured_runs (a file the tick wrote before S3 has neither: no line until it writes again) */
 export const wordable = p => Array.isArray(p?.units) && p.units.every(u => Array.isArray(u.per_run)) && Array.isArray(p.unmeasured_runs);
-/** a project's reading + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed */
+/** a project's reading (rowOf) + a lane -> SAVINGS.md 7.2's lane line: its units (one per stage) summed. It names the reading's days: the page prints it under the lane's cost to date */
 export function laneLine(p, lane) {
-  const us = p.units.filter(u => u.lane === lane);
-  if (!us.length) return `${lane}: no ended work run with a transcript in this reading`;
-  const w = unitWords(us), head = `${lane}: ${plural(w.sessions, 'session')}, ${w.actual}`;
+  const us = p.units.filter(u => u.lane === lane), at = `${lane}, last ${plural(p.days, 'day')}: `;
+  if (!us.length) return `${at}no ended work run with a transcript`;
+  const w = unitWords(us), head = `${at}${plural(w.sessions, 'session')}, ${w.actual}`;
   if (us.every(u => u.sessions === 1)) return `${head} · ${NONE}`;
   return `${head}. As one plain session per stage about ${w.plain} (${w.range}); hand-offs saved about ${w.saved} (${w.saved_range}). Context peaked at ${w.peak}; one session would have reached ${w.plain_peak}.`;
 }

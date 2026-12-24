@@ -183,15 +183,16 @@ test('a unit row carries per_run for each of its runs', () => {
   close(u.per_run.reduce((a, r) => a + r.plain_usd, 0), u.plain_usd, 'the central plain cost, split by run');
 });
 
-test('laneLine sums a lane\'s two stages and keeps the range', () => {
+// an opened lane read its cost to date and right below it a smaller sum of "72 sessions": two totals, the second of the last 7 days
+test('laneLine names the days it covers, sums a lane\'s two stages and keeps the range', () => {
   const d1 = mkTmp('savings-lane-'), d2 = mkTmp('savings-lane2-'), t = transcript(path.join(d1, 't', 'o.jsonl'), [[310, 0, 20000, 10, 1000], [320, 20000, 5000, 10, 1000]]);
   const items = [...chain(d1), ...stage2(d2), run('RUN-30', { from: 300, to: 350, lane: 'other', transcript: t })];
-  const p = savingsOf([{ project: 'p', items, state: d1 }], { now: NOW, projectsDir: path.join(d1, 'none') }).projects[0], us = p.units.filter(u => u.lane === 'build');
+  const p = rowOf(savingsOf([{ project: 'p', items, state: d1 }], { now: NOW, projectsDir: path.join(d1, 'none') })), us = p.units.filter(u => u.lane === 'build');
   assert.equal(us.length, 2);
   const lo = us.reduce((a, u) => a + u.plain_low, 0), hi = us.reduce((a, u) => a + u.plain_high, 0), act = 2 * 0.59764;
-  assert.equal(laneLine(p, 'build'), `build: 6 sessions, $1.20. As one plain session per stage about $0.80 (${usd(lo)} to ${usd(hi)}); hand-offs saved about -$0.39 (${usd(lo - act)} to ${usd(hi - act)}). Context peaked at 25k; one session would have reached 40k.`);
-  assert.equal(laneLine(p, 'other'), 'other: 1 session, $0.24 · none: no hand-off');
-  assert.equal(laneLine(p, 'nope'), 'nope: no ended work run with a transcript in this reading');
+  assert.equal(laneLine(p, 'build'), `build, last 7 days: 6 sessions, $1.20. As one plain session per stage about $0.80 (${usd(lo)} to ${usd(hi)}); hand-offs saved about -$0.39 (${usd(lo - act)} to ${usd(hi - act)}). Context peaked at 25k; one session would have reached 40k.`);
+  assert.equal(laneLine(p, 'other'), 'other, last 7 days: 1 session, $0.24 · none: no hand-off');
+  assert.equal(laneLine(p, 'nope'), 'nope, last 7 days: no ended work run with a transcript');
 });
 
 // RUN-2050 handed its work to RUN-2059 and read "none: no hand-off": every first session did
@@ -264,7 +265,7 @@ test('`--lane` with `--run` is refused', () => {
     const r = cli(['--state', dir, ...a]); assert.equal(r.code, 2, a.join(' ')); assert.match(r.err, /error: --lane, --run, --weeks and --all exclude each other/);
   }
   writeRuns(dir, chain(dir));
-  const at = ['--now', new Date(NOW).toISOString()], p = savingsOf([{ project: path.basename(dir), items: chain(mkTmp('savings-flags2-')) }], { now: NOW }).projects[0];
+  const at = ['--now', new Date(NOW).toISOString()], p = rowOf(savingsOf([{ project: path.basename(dir), items: chain(mkTmp('savings-flags2-')) }], { now: NOW }));
   assert.deepEqual(cli(['--state', dir, ...at, '--lane', 'build']), { code: 0, out: laneLine(p, 'build'), err: '' });
   assert.deepEqual(cli(['--state', dir, ...at, '--run', 'RUN-2']), { code: 0, out: runLine(p, 'RUN-2'), err: '' });
   assert.equal(cli(['--state', dir, '--now', new Date(NOW + 9 * 86400e3).toISOString(), '--run', 'RUN-2']).out, 'RUN-2: older than the 7 days this reading covers');

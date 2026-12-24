@@ -34,7 +34,7 @@ test('GET /api/lane carries saved { line, at } and GET /api/run an ended worker 
     const { live, ck, late, old } = scene(f), at = new Date(Date.now() - 3600e3).toISOString(), s = reading(at, [unit('seabed', ['RUN-9', 'RUN-1'])]), row = rowOf(s, 'kestrel');
     store(f, s);
     const lane = (await f.get('/api/lane?project=kestrel&lane=seabed')).data;
-    assert.deepEqual(lane.saved, { line: laneLine(row, 'seabed'), at });
+    assert.deepEqual(lane.saved, { line: laneLine(row, 'seabed'), at }); assert.match(lane.saved.line, /^seabed, last 7 days: 2 sessions, \$4\.00\. /);
     const a = (await f.get('/api/agents?project=kestrel&window=24h')).data, r1 = await one(f, 'RUN-1');
     assert.deepEqual(a.tree.filter(n => 'saved' in n).map(n => n.id), [], 'no /api/agents row carries saved');
     assert.equal(r1.run.saved, runLine(row, 'RUN-1', r1.run));
