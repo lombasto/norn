@@ -26,6 +26,7 @@ fixed or waived (`norn rec add waiver`).
 those of the rule file. A parameter replaces the rule file's value whole: an `exclude` names the file's own globs too. `files` and
 `exclude` are lists of globs; a string does not load. A `level` is the level of every finding of the rule, also of the kinds its file gives
 levels of their own (`levels`, K4's `tests_level`); one kind keeps another level only where `params` names it (`levels` is merged by name).
+The finding that a rule could not run is none of them: it is `BLOCK` whatever the level (a model rule's is `WARN`, a growth rule's its own level).
 
 ```json
 { "K16": { "level": "WARN" }, "K11": { "enabled": false }, "LJ": { "params": { "levels": { "no-undef": "BLOCK" } } }, "K12": { "params": { "exclude": ["**/vendor/**", "**/third_party/**", "gen/**"] } } }

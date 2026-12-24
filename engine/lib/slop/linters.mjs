@@ -11,7 +11,7 @@ import { kindLevels } from './kinds.mjs';
 import { readText } from '../fsnap.mjs';
 
 const CNR = 'could not run: ';
-const LEVELS = ['BLOCK', 'WARN', 'shadow'];
+const LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST', 'shadow'];
 const json = f => { try { return JSON.parse(readText(f) ?? 'null'); } catch { return null; } };
 const setFile = (t, f) => path.join(TOOL_SETS, t.set, f);
 /** the files lintersView reads (each tool set's package.json + package-lock.json): the dash primes them on fs.promises (META-DASH-ASYNC R1) */
@@ -23,7 +23,7 @@ const pinned = () => [...Object.entries(TOOLS).map(([tool, t]) => ({ tool, set: 
 const order = xs => [...new Set(xs)].sort((a, b) => (a === '*') - (b === '*') || a.localeCompare(b));
 const levelsOf = r => (r.levels ? kindLevels(r).map(k => [k.sub, k.shadow || r.shadow ? 'shadow' : k.level]) : [[r.id, r.shadow ? 'shadow' : r.level]]);
 
-/** lintersView(guard rows, { rules }) -> { tools: [{ tool, set, version, lock, rules: [id], levels: { BLOCK, WARN, shadow }, open: { n, by: { sub: n }, ids }, could_not_run: [{ id, rule, why, branch }] }] } */
+/** lintersView(guard rows, { rules }) -> { tools: [{ tool, set, version, lock, rules: [id], levels: { BLOCK, WARN, TREND, LIST, shadow }, open: { n, by: { sub: n }, ids }, could_not_run: [{ id, rule, why, branch }] }] } */
 export function lintersView(rows = [], { rules = loadRules() } = {}) {
   const tools = pinned().map(({ tool, set, manifest, lock: lockFile, version, uses }) => {
     const mine = rules.filter(uses), ids = mine.map(r => r.id), tiers = mine.flatMap(levelsOf);
