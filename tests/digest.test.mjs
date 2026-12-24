@@ -280,9 +280,9 @@ test('digest collisions: each open row carries the real command - the remedy whe
   const row = (col, kind, grade, remedy) => ({ col, kind, grade, verdict: 'warn', lane: 'web-runs', run: null, other: 'web-nav', why: 'synthetic', files: [], files_n: 0, pick: { remedy, why: 'w' } });
   fs.writeFileSync(path.join(d, 'collide.json'), JSON.stringify({ at: new Date().toISOString(), rows: [row('COL-1', 'territory', 'covers', 'narrow'), row('COL-2', 'territory', 'exclusive', 'narrow'), row('COL-3', 'item', null, 'fold'), row('COL-4', 'item', null, 'part')], handled: [], wide: [] }));
   const dos = p => digest(d, p).sections.collisions.map(r => r.do);
-  assert.deepEqual(dos({}), ['META collide narrow COL-1 --as checkin --why W', 'META collide ask COL-2 --want narrow --as checkin --why W',
-    'META collide ask COL-3 --want fold --as checkin --why W', 'META collide part COL-4 --as checkin --why W']);
-  assert.equal(dos({ policy: { collide: { apply_by: { exclusive: { narrow: 'checkin' } } } } })[1], 'META collide narrow COL-2 --as checkin --why W', 'apply_by lowers the cell');
+  assert.deepEqual(dos({}), ['norn collide narrow COL-1 --as checkin --why W', 'norn collide ask COL-2 --want narrow --as checkin --why W',
+    'norn collide ask COL-3 --want fold --as checkin --why W', 'norn collide part COL-4 --as checkin --why W']);
+  assert.equal(dos({ policy: { collide: { apply_by: { exclusive: { narrow: 'checkin' } } } } })[1], 'norn collide narrow COL-2 --as checkin --why W', 'apply_by lowers the cell');
 });
 
 // HOME-MAIL S2 (REPORT 3.2): mail waiting for this home's controller is a row with its age until the ack

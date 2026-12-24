@@ -1091,7 +1091,7 @@ export const heldReplies = (items, now = Date.now(), bare = null) => Object.valu
   .filter(Boolean).sort((a, b) => a.since.localeCompare(b.since));
 /** the line of one held reply for its holder (STATUS.md, the digest): question id, lane, who holds it, minutes waiting, the command */
 export const heldReplyLine = r => `- ${r.id} HELD REPLY ${r.lane}: held by ${r.who} until ${hhmm(r.until)}; the owner's words wait ${r.min} min - a check-in skips a `
-  + `held lane, so the holder replies: META rec reply ${r.id} --text T`;
+  + `held lane, so the holder replies: norn rec reply ${r.id} --text T`;
 // inbox-thread S3: the seen lease (policy.inbox.seen_min's default) and the refusal of a second answerer, worded like a held lane's
 export const SEEN_MIN = 10;
 const seenWho = s => (s.who === 'controller' ? 'the controller' : `a check-in${s.run ? ` (${s.run})` : ''}`);

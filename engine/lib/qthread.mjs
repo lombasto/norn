@@ -66,7 +66,7 @@ const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); 
  * ruling the controller proposed that waits on the owner's tap. Empty when the thread waits on nobody. */
 export function threadStatus(q) {
   const w = unanswered(q), p = rulingOf(q);
-  if (w.length) return [`  - owner wrote (${w.length}, ${w.at(-1).via ?? 'dashboard'}): "${clip(w.map(x => x.text).join(' / '), 300)}" -> reply in the thread: META rec reply ${q.id} --text T (not a ruling: the Q stays open)`];
+  if (w.length) return [`  - owner wrote (${w.length}, ${w.at(-1).via ?? 'dashboard'}): "${clip(w.map(x => x.text).join(' / '), 300)}" -> reply in the thread: norn rec reply ${q.id} --text T (not a ruling: the Q stays open)`];
   if (p) return [`  - proposed ruling waits on the owner's tap: ${p.key ? `(${p.key}) ` : ''}${clip(p.text, 160)}`];
   return [];
 }

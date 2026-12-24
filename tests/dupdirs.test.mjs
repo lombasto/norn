@@ -107,7 +107,7 @@ test('digest: existing duplicates are a row "possible duplicate directives: DIR-
   const d = dg();
   assert.deepEqual(d.sections.dupdirs.map(r => r.id), ['DIR-1~DIR-3', 'DIR-2~DIR-4'], 'the Fix all directive (DIR-5) is never paired');
   const md = renderDigest(d);
-  assert.match(md, /## 12 Possible duplicate directives \(2\)\n- possible duplicate directives: DIR-1 ~ DIR-3 \(same roadmap item RM-12.*META rec supersede DIR-1 --by DIR-3/);
+  assert.match(md, /## 12 Possible duplicate directives \(2\)\n- possible duplicate directives: DIR-1 ~ DIR-3 \(same roadmap item RM-12.*norn rec supersede DIR-1 --by DIR-3/);
   assert.match(md, /- possible duplicate directives: DIR-2 ~ DIR-4 \(same roadmap item RM-22/);
   record(s, { kind: 'directive', ev: 'supersede', id: 'DIR-1', by: 'checkin', data: { by: 'DIR-3', why: 'restated by DIR-3' } }, { now, run: null });
   assert.deepEqual(dg().sections.dupdirs.map(r => r.id), ['DIR-2~DIR-4']);

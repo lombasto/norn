@@ -67,7 +67,7 @@ test('held-reply: heldReplies lists each waiting reply on a held lane; a reply i
 test('held-reply: the digest and norn status list the reply for the holder (id, lane, who, minutes waiting)', () => {
   const { s, q } = setup(), now = T0 + 13 * MIN;
   const d = renderDigest(digest(s, { name: 'demo', state: s }, { now, git: () => '', dlv: [], evalAfter: () => ({ met: null, gone: false }), ready: [] }));
-  const row = new RegExp(`${q}.*water.*the controller chat.*12 min`);
+  const row = new RegExp(`${q}.*water.*the controller chat.*12 min.*the holder replies: norn rec reply ${q} --text T`);
   assert.match(d, row, d);
   const st = buildStatus({ state: s, project: 'demo', budget: {}, projectsDir: path.join(s, 'none'), usageJson: {}, cacheFile: path.join(s, 'uc.json'), now: new Date(now) });
   assert.match(st.text, row, st.text);

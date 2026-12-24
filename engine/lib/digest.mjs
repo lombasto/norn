@@ -320,12 +320,12 @@ function claimRows(stateDir, items) {
 
 // lane-collide S2a: the card's "Do:" line - the pick itself when a check-in may apply it (policy.collide.apply_by), else the ask that hands it on
 const doOf = (r, policy) => { const p = r.pick?.remedy; if (!r.col || !p) return null;
-  return applyNeed(p, r.kind, r.grade, policy) === 'checkin' ? `META collide ${p} ${r.col} --as checkin --why W` : `META collide ask ${r.col} --want ${p} --as checkin --why W`; };
+  return applyNeed(p, r.kind, r.grade, policy) === 'checkin' ? `norn collide ${p} ${r.col} --as checkin --why W` : `norn collide ask ${r.col} --want ${p} --as checkin --why W`; };
 // S3: a demoted class is said once - one line, for a day from the pass that first saw it
 function collideRows(stateDir, policy, now = Date.now()) {
   const c = readCollide(stateDir);
   return [...(c.rows || []).map(r => ({ id: r.col, kind: r.kind, grade: r.grade, verdict: r.verdict, lane: r.lane, run: r.run, other: r.other, why: r.why, files: r.files, files_n: r.files_n, pick: r.pick, do: doOf(r, policy) })),
-    ...(c.handled || []).map(h => ({ id: h.col, kind: 'handled', of: h.kind, grade: h.grade, action: h.action, at: h.at, lane: h.lane, why: h.why, undo: h.undo ? `META collide undo ${h.col} --why W` : null })),
+    ...(c.handled || []).map(h => ({ id: h.col, kind: 'handled', of: h.kind, grade: h.grade, action: h.action, at: h.at, lane: h.lane, why: h.why, undo: h.undo ? `norn collide undo ${h.col} --why W` : null })),
     ...(c.wide || []).map(w => ({ id: w.key, kind: 'wide-claim', home: w.home, lane: w.lane, why: w.why })),
     ...(c.demoted || []).filter(d => now - Date.parse(d.since) < 864e5).map(d => ({ id: `demoted:${d.cls}`, kind: 'demoted', cls: d.cls, why: demotedWhy(d) }))];
 }

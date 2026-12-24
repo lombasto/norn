@@ -244,5 +244,5 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
   return out.sort((a, b) => rank(a) - rank(b) || (b.age_ms ?? -1) - (a.age_ms ?? -1) || String(a.name).localeCompare(String(b.name)));
 }
 /** a row's act as the command that does it (the digest line, CHECKIN.md) */
-export const unclosedActs = r => r.acts.map(a => ({ merge: `queue its merge (lane ${r.lane})`, pr: 'open its PR', adopt: `META branches adopt ${r.name} [--lane L]`,
-  drop: `META branches drop ${r.name} --why W` }[a]));
+export const unclosedActs = r => r.acts.map(a => ({ merge: `queue its merge (lane ${r.lane})`, pr: 'open its PR', adopt: `norn branches adopt ${r.name} [--lane L]`,
+  drop: `norn branches drop ${r.name} --why W` }[a]));

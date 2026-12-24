@@ -263,9 +263,9 @@ export function renderDigest(d, { level = 2 } = {}) {
     + `${r.after.length ? '; after ' + r.after.map(a => `${a.cond}=${a.met === null ? '?' : a.met ? 'met' : a.gone ? 'gone' : 'unmet'}`).join(', ') : ''}`
     + `${r.inputs.length ? '; inputs ' + r.inputs.join(', ') : ''}${r.terms ? '; ' + readyWords(r) : ''}`);
   sec('3 Questions', s.questions, r => `- ${r.id} ${r.state}${r.owner_only ? ' OWNER-ONLY' : ''} ${r.lane ?? '-'} (${r.hours} h): ${r.title}${r.missed?.length ? ` - MISSED by ${r.missed.join(', ')}: apply it first` : ''}`
-    + (r.held_reply ? ` - HELD REPLY: held by ${r.held_reply.who} until ${String(r.held_reply.until).slice(11, 16)}Z; the owner's words wait ${r.held_reply.min} min - a check-in skips a held lane, so the holder replies: META rec reply ${r.id} --text T` : '')
+    + (r.held_reply ? ` - HELD REPLY: held by ${r.held_reply.who} until ${String(r.held_reply.until).slice(11, 16)}Z; the owner's words wait ${r.held_reply.min} min - a check-in skips a held lane, so the holder replies: norn rec reply ${r.id} --text T` : '')
     + (r.answered_by ? `
-  - ${r.id} open, possibly answered by ${r.answered_by} (${r.answered_why}): close it with META rec answer ${r.id} --from ${r.answered_by}, or META rec not-an-answer ${r.answered_by} --q ${r.id}` : ''));
+  - ${r.id} open, possibly answered by ${r.answered_by} (${r.answered_why}): close it with norn rec answer ${r.id} --from ${r.answered_by}, or norn rec not-an-answer ${r.answered_by} --q ${r.id}` : ''));
   sec(`4 Ended in the ${last} without a clean successor`, s.ended, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} ${r.state} ${r.outcome} exit=${r.exit ?? '-'}`
     + `${r.dirty !== null ? ` dirty=${r.dirty}` : ''}${r.external_term ? ' external_term' : ''} ended ${r.ended} (${r.hours} h)${r.worktree ? ' wt ' + r.worktree : ''}`);
   sec(`5 Directives of the ${last} with no action`, s.directives, r => `- ${r.id} (${r.hours} h): ${r.text}`);
@@ -281,7 +281,7 @@ export function renderDigest(d, { level = 2 } = {}) {
   if (s.critique) sec('11 Plan reviews to read', s.critique, r => `- ${r.id} review of ${r.of} (${r.plan}): ${r.outcome === 'done' ? '' : r.outcome + ', '}${r.findings ?? '?'} finding${r.findings === 1 ? '' : 's'} in ${r.file}; holds ${r.holds.length ? r.holds.join(', ') : 'no queued run'}`);
   // gap #5: one active directive restating another; the check-in folds the pair (CHECKIN.md 2b), the row leaves when one is not active
   if (s.dupdirs) sec('12 Possible duplicate directives', s.dupdirs, r => `- possible duplicate directives: ${r.older} ~ ${r.newer} (${r.why}): fold them, `
-    + `e.g. META rec supersede ${r.older} --by ${r.newer} --why "restated by ${r.newer}"`);
+    + `e.g. norn rec supersede ${r.older} --by ${r.newer} --why "restated by ${r.newer}"`);
   // lifecycle.mjs: no lane sits - act on each this pass (CHECKIN.md 2j); the row leaves when the lane runs, is parked or archived
   if (s.lanes) sec('13 Lanes nothing acts on (act this pass)', s.lanes, r => `- ${r.id} ${r.rule}${r.run ? ' (' + r.run + ')' : ''}: ${r.why}`);
   // stalled-plan S1: rule each stage this pass (CHECKIN.md 2i); the row leaves when the stage is launched, ruled, or its lane parked, held or busy
