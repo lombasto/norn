@@ -228,6 +228,8 @@ test('the tick\'s pass: an hour apart, a daily step once a day, only a look in t
   const cut = tickClean(f.p, { steps: [slow, daily], now: () => t });
   assert.deepEqual([cut.rows.map(r => r.path), cut.cut, cut.ran], [['C:/x/slow', 'C:/x/second'], 'slow', []]); assert.equal(f.last().ran.slow, undefined);
   assert.equal(cleanEnd(cut, 'proj').at(-1), 'stopped at the time limit in slow: the next pass goes on');
+  const g = plain(); let u = T0; const first = tickClean(g.p, { steps: [step('many', [{ remove: () => null, size: () => { u += PASS_MS; return { bytes: 1024 }; } }, {}])], now: () => u });
+  assert.deepEqual([first.cut, first.notice.title], ['many', 'Norn will clear at least 1.0 KB of old files from tomorrow'], 'a first look that was cut has not seen all of it');
   // what would not go is said, in the log too
   const stuck = cleanPass(f.p, { steps: [step('one', [{ remove: () => 'EBUSY: in use' }, { path: 'C:/x/throws', remove: () => { throw new Error('gone wrong'); } }])], apply: true, by: 'owner' });
   assert.deepEqual(stuck.rows.map(r => [r.act, r.why]), [['left', 'EBUSY: in use'], ['left', 'gone wrong']]); assert.equal(cleanEnd(stuck, 'proj')[0], '2 not removed');
