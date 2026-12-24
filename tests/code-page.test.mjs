@@ -96,6 +96,8 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /class="tchart" data-chart="code-growth"[^]*data-series="engine"[^]*data-series="tests"/);
   assert.equal((h.match(/data-act="code-file" data-id="engine\/f\d\.mjs"/g) || []).length, 10);
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
+  // +1,064 of a file with 2,927 lines added and 1,863 deleted stood under "the most lines added"
+  assert.match(h, /id="code-fastest"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net<\/span>/);
   assert.match(code(base({ sub: 'growth', days: null })), /id="code-growth"[^]*not built yet<\/span> the growth over time [^]*the next tick starts it\)/, 'an index with no such part: said, no empty chart, and it comes though main stands still');
 });
 
@@ -106,6 +108,7 @@ test('K4 Heat: the three outlier lists, size, growth and churn charts; the overs
   for (const k of ['size', 'growth', 'churn']) assert.match(h, new RegExp(`id="code-heat-${k}"`));
   assert.match(h, /id="code-heat-size"[^]*class="wobar out" data-act="code-file" data-id="engine\/huge\.mjs"/);
   assert.doesNotMatch(h, /class="wobar out" data-act="code-file" data-id="engine\/m\d\.mjs"/);
+  assert.match(h, /id="code-heat-growth"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net · past the fence/);
 });
 
 // code-heat S3: where the time goes (codetimestore.mjs), as /api/code?part=heat returns it

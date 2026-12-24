@@ -140,7 +140,7 @@ function codeGrowth(d) {
   const fast = d.fastest || [], sizes = d.sizes || [];
   const areaTable = !sizes.length ? '' : `<div class="tablecard" id="code-areas"><h3>Per area <span class="mute small">the chart's areas now${fin(sizes[0].tokens) ? '' : ` · tokens ${TOK_NOT_YET} (\`norn code history\` counts them)`}</span></h3>${fileTable(sizes, AREA_COLS, { id: 'code-area-rows' })}</div>`;
   return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days, fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>${areaTable}
-    <div class="tablecard" id="code-fastest"><h3>Fastest growing <span class="mute small">the most lines added over 26 weeks</span></h3>${fast.length ? fileTable(fast, FAST_COLS, { act: 'code-file', id: 'code-fast-rows' }) : '<p class="small mute" style="padding:0 12px">no file grew</p>'}</div>`;
+    <div class="tablecard" id="code-fastest"><h3>Fastest growing <span class="mute small">lines grown over 26 weeks, net</span></h3>${fast.length ? fileTable(fast, FAST_COLS, { act: 'code-file', id: 'code-fast-rows' }) : '<p class="small mute" style="padding:0 12px">no file grew</p>'}</div>`;
 }
 
 // ---- Heat ----
@@ -193,7 +193,7 @@ const sessCols = now => [{ key: 'at', label: 'date', html: r => fmtTime(r.at, no
   { key: 'file', label: 'profile', html: r => fileBtn(r.file) }];
 const codeSessions = (ss, now) => (!ss ? '' : `<div class="tablecard" id="code-heat-sessions"><h3>Sessions <span class="mute small">the profiles of norn code time run, newest first</span></h3>${ss.length ? fileTable(ss, sessCols(now), { id: 'code-heat-sessions-rows' })
   : '<p class="small mute" style="padding:0 12px">none yet (<span class="mono">norn code time run --seconds 30 -- dash</span>)</p>'}</div>`);
-const OUT = [['size', 'Biggest', 'lines now'], ['growth', 'Fastest growing', 'lines added over 26 weeks'], ['churn', 'Most churned', 'lines added + deleted in 90 days']];
+const OUT = [['size', 'Biggest', 'lines now'], ['growth', 'Fastest growing', 'lines grown over 26 weeks, net'], ['churn', 'Most churned', 'lines added + deleted in 90 days']];
 function codeHeat(d, { now } = {}) {
   const head = codeTime(d.time, now) + codeRank(d, now) + codeSessions(d.sessions, now);
   if (!d.index) return `${head}<div class="card" id="code-heat-index">${notYet('the outlier lists')}</div>`;
