@@ -328,12 +328,15 @@ test('the browser: the synced homes\' lines show where the header has room for t
   const f = await fixture(), at = m => new Date(Date.now() - m * 60e3).toISOString(), running = { workers: 1, merge: 0, codex: 0, own: 0 };
   const home = (home, name) => ({ home, name, running, queued: 0, by_project: [{ project: 'kestrel', running, queued: 0, max: 4, runs: [{ lane: `${home}/api-split`, stage: 'S3', state: 'running', at: at(41) }] }], polled_at: at(5), fetched_at: null, fetch_error: null, stale: false, caps: null });
   rewrite(f, /^\/api\/strip\b/, d => ({ ...d, headcount: { ...d.headcount, homes: [home('b', 'laptop'), home('c', 'tower')] } }));
-  const pg = await openPage([1700, 900]), click = q => pg.ev(`document.querySelector('${q}').click(), true`), width = w => pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
+  const pg = await openPage([2000, 900]), click = q => pg.ev(`document.querySelector('${q}').click(), true`), width = w => pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: false });
   const seen = () => pg.ev(`new Promise(r => { let n = 5; const next = () => (n-- ? requestAnimationFrame(next) : r()); next(); }).then(() => { const b = document.querySelector('#ckbox'), shown = q => !!document.querySelector(q).getClientRects().length; return { lines: shown('.wsync .wsh'), sign: shown('.wsync .wsc'), past: b.scrollWidth - b.clientWidth }; })`);
+  // the window's width less the free room in the header and what the status can still give: other fonts, another number
+  const need = `(() => { const r = q => document.querySelector(q).getBoundingClientRect(), least = parseFloat(getComputedStyle(document.querySelector('#status')).minWidth); return Math.ceil(innerWidth - (r('#orc').left - r('#workers').right - 12) - (r('#status').width - least)); })()`;
   try {
-    await width(1700); await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn`, 90000); assert.ok(await pg.until(`document.querySelectorAll('.wsync .wsh').length === 2`, 30000));
-    await click('#cwin .cw-head [data-cw=minimized]'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, '1,700 px: room for the lines');
-    await width(1360); assert.deepEqual(await seen(), { lines: false, sign: true, past: 0 }, '1,360 px: the sign alone, and the buttons inside their box');
+    await width(2000); await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn`, 90000); assert.ok(await pg.until(`document.querySelectorAll('.wsync .wsh').length === 2 && !document.querySelector('#orc').hidden`, 30000));
+    await click('#cwin .cw-head [data-cw=minimized]'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, '2,000 px: the lines');
+    const px = await pg.ev(need); await width(px + 20); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, `${px} px is what it needs: 20 px more, the lines`);
+    await width(px - 20); assert.deepEqual(await seen(), { lines: false, sign: true, past: 0 }, `${px} px is what it needs: 20 px less, the sign alone, and the buttons inside their box`);
     await click('#cwin .cw-bar'); assert.deepEqual(await seen(), { lines: true, sign: true, past: 0 }, 'the chat docked: the header wraps, the lines have room again');
   } finally { await pg.close(); await f.done(); }
 });
