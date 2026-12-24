@@ -179,7 +179,7 @@ test('CHECKIN rendering: generic prompt + project extra, every placeholder fille
   for (const s of ['OVERNIGHT', 'Fable', 'kestrel', 'worker.ps1', 'codex-impl.sh', 'OWNER-QUESTIONS.md']) assert.ok(!gen.includes(s), `generic CHECKIN.md mentions ${s}`);
   // a pass with every lane done must still start the roadmap's `now` stages and the directives with no action (it said "no queued work")
   assert.match(txt, /^## 2i\. New work from the roadmap and the directives/m);
-  assert.match(txt, /Directives with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
+  assert.match(txt, /Directives of the last 72 h with no action/); assert.match(txt, /horizon `now`/); assert.match(txt, /--queue/);
   assert.match(txt, /The critical path = .*policy\.critical_lanes/);
 });
 

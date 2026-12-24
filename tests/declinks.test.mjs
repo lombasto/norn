@@ -140,10 +140,10 @@ test('staleRows: decisions gone stale in the digest window, newest first, capped
   refreshLinks({ state: W.state, repo: W.repo, now: ms('08T00:00') });
   const head = () => { const d = digest(W.state, {}, { now: ms('08T00:00'), dlv: [] }); return [d.sections.stale_decisions.length, renderDigest(d).split('\n').find(l => l.startsWith('### 15 '))]; };
   assert.deepEqual(digest(W.state, {}, { now: ms('08T00:00'), dlv: [] }).sections.stale_decisions.map(x => x.id), [W.ids.stated, W.ids.after]);
-  assert.deepEqual(head(), [2, '### 15 Decisions gone stale (a governed path changed on main since) (2)']);
+  assert.deepEqual(head(), [2, '### 15 Decisions gone stale in the last 72 h (a governed path changed on main since) (2)']);
   for (let i = 0; i < LINKS.digest_cap; i++) record(W.state, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'z', question: `q${i}`, choice: 'c', why: 'w', paths: ['engine/a.mjs'] } }, { now: () => new Date(ms('05T00:00') + i * 60e3), views: false });
   refreshLinks({ state: W.state, repo: W.repo, now: ms('08T00:00') });
-  assert.deepEqual(head(), [10, '### 15 Decisions gone stale (a governed path changed on main since), newest of 12 (10)'], 'a cut list says how many there are');
+  assert.deepEqual(head(), [10, '### 15 Decisions gone stale in the last 72 h (a governed path changed on main since), newest of 12 (10)'], 'a cut list says how many there are');
 });
 
 test('norn code why <file> [--json] and norn code links: the CLI over the index', async () => {

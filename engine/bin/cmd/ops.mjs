@@ -50,7 +50,7 @@ export const S5_USAGE = {
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   boot: 'norn boot --role controller|checkin [--project <name | project.json> | --state D]    (usage-context S6: the norn_boot text - the role pack + the state digest - for a session off the MCP; the tick keeps the controller one in <state>/CONTROLLER.rendered.md; read-only)',
-  digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
+  digest: 'norn digest [--project F | --state D] [--json | --hook]    (the resume digest: what waits for an act, read from the records now; --hook = a SessionStart hook payload; read-only)',
   sched: 'norn sched show|install [--every <min>]|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min (--every sets it, 5 to 120; over 20 on a machine with a synced project: every home needs policy.sync.heartbeat_min at least 10 min above it) and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
 };
 
@@ -246,7 +246,7 @@ export function s5Cmd(argv, env, out, err, { io = realIo } = {}) {   // io: the 
       if (flags.hook && (env.META_RUN_ID || env.META_ROLE === 'checkin')) return 0;   // supervised runs in the main checkout: interactive sessions only
       const d = digest(state, project || {});
       if (flags.json) out(JSON.stringify(d, null, 1));
-      else if (flags.hook) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'NORN RESUME DIGEST (norn digest; act on every row - a row leaves only when its target state is reached):\n' + renderDigest(d) } }));
+      else if (flags.hook) out(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'NORN RESUME DIGEST (norn digest; act on every row):\n' + renderDigest(d) } }));
       else out(renderDigest(d).trimEnd());
       return 0;
     }

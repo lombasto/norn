@@ -1,5 +1,5 @@
-// NORN-WATCH S1 (DIR-83, DEC-684): `norn digest` - the level-triggered resume digest. A row is in the digest while its STATE needs
-// action and leaves only when the target state is reached, never because someone looked at it. Temp state dirs + fake git only.
+// NORN-WATCH S1 (DIR-83, DEC-684): `norn digest` - the resume digest. A row is in it while its STATE needs action (one about an ended run
+// or a directive for 72 h at most), never gone because someone looked at it. Temp state dirs + fake git only.
 // `norn status` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
 // reads: engine/lib/status.mjs
 import test from 'node:test';
@@ -149,8 +149,18 @@ test('digest sec 2: a queued run is listed with its after / inputs; renderDigest
   assert.deepEqual(ids(d.sections.queued), [qd.id]);
   assert.deepEqual(d.sections.queued[0].inputs, ['DLV-3']);
   const text = renderDigest(d);
-  for (const h of ['Finished, not on main', 'Queued + triggers', 'Questions', 'Ended without a clean successor', 'Directives with no action']) assert.match(text, new RegExp(h.replace(/[+]/g, '\\+')));
+  for (const h of ['Finished, not on main', 'Queued + triggers', 'Questions', 'Ended in the last 72 h without a clean successor', 'Directives of the last 72 h with no action']) assert.match(text, new RegExp(h.replace(/[+]/g, '\\+')));
   assert.match(text, new RegExp(qd.id));
+});
+
+// "Directives with no action (0) - (none)" stood there while 32 orders in force had none, under a title that said a row leaves only when its target state is reached
+test('renderDigest: a section that looks back 72 h says so, and the title does not promise that a row stays until it is settled', () => {
+  const state = path.join(tmp('meta-dg5w-'), 'state', 'demo'), w = start(state, 0, { lane: 'l-old', stage: 'S1' }), DONE = start(state, 0, { lane: 'l-done', stage: 'S1' });
+  end(state, w.id, 30, { outcome: 'crash', exit: 1 }); end(state, DONE.id, 30, { branch: 'feat/old' });
+  record(state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'an order nobody acted on', via: 'chat' } }, { now: at(30), run: null });
+  const L = renderDigest(dg(state, { min: 74 * 60 })).split('\n').filter(l => !l.startsWith('- '));
+  assert.deepEqual([L[0], L[1], ...L.slice(4, 6)], ['## Digest 2026-11-12T02:00Z (from the records now; reading a row does not clear it)',
+    '### 1 Finished, not on main (runs: the last 72 h) (0)', '### 4 Ended in the last 72 h without a clean successor (0)', '### 5 Directives of the last 72 h with no action (0)']);
 });
 
 test('digest replay: the 11-09 records (anonymised replay fixture: synthetic prose, real shape / ids / times) list RUN-1604/1636/1637/1638/1640 and DLV-19 as finished, not on main', () => {
@@ -181,7 +191,7 @@ test('norn digest --state D [--json]: the CLI prints the digest (read-only: no r
   assert.deepEqual(JSON.parse(r.stdout).sections.ended.map(x => x.id), [w.id]);
   const t = spawnSync(process.execPath, [META, 'digest', '--state', state], { encoding: 'utf8', env });
   assert.equal(t.status, 0, t.stderr);
-  assert.match(t.stdout, /Ended without a clean successor/);
+  assert.match(t.stdout, /without a clean successor/);
   const h = spawnSync(process.execPath, [META, 'digest', '--state', state, '--hook'], { encoding: 'utf8', env });
   assert.equal(h.status, 0, h.stderr);
   assert.equal(JSON.parse(h.stdout).hookSpecificOutput.hookEventName, 'SessionStart');
@@ -316,11 +326,11 @@ test('digest sync: a stale heartbeat of home b and our mail unacked there are ro
 });
 
 test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the changed path, sha and age, in the order given', () => {
-  const d = { project: 'demo', at: '2026-11-09T00:00:00Z', sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
+  const d = { project: 'demo', at: '2026-11-09T00:00:00Z', window_h: 72, sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
     stale_decisions: [{ id: 'DEC-9', title: 'newer rule? -> keep', lane: 'x', stale_at: '2026-11-08T20:00:00Z', age_h: 4, path: 'engine/a.mjs', sha: 'abc123def456' },
       { id: 'DEC-3', title: 'older rule? -> cut', lane: null, stale_at: '2026-11-07T00:00:00Z', age_h: 48, path: 'docs/x.md', sha: '0123456789ab' }] } };
   const text = renderDigest(d), L = text.split('\n');
-  const h = L.findIndex(l => /^### \d+ Decisions gone stale.* \(2\)$/.test(l));
+  const h = L.indexOf('### 15 Decisions gone stale in the last 72 h (a governed path changed on main since) (2)');
   assert.ok(h >= 0, text);
   assert.equal(L[h + 1], '- DEC-9 stale: engine/a.mjs changed in abc123def456 (4 h ago): newer rule? -> keep');
   assert.equal(L[h + 2], '- DEC-3 stale: docs/x.md changed in 0123456789ab (48 h ago): older rule? -> cut');
@@ -329,7 +339,7 @@ test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the 
 
 // usage-context S5b (RM-a-102): the split? rows (digest.mjs splitRows) printed as sec. 17: id, lane, stage and the row's line; only while any
 test('renderDigest prints the split section (S5b): id, lane, stage and line under 17 Stages worth splitting; none, no heading', () => {
-  const d = { project: 'demo', at: '2026-12-08T00:00:00Z', sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
+  const d = { project: 'demo', at: '2026-12-08T00:00:00Z', window_h: 72, sections: { finished: [], queued: [], questions: [], ended: [], directives: [],
     split: [{ id: 'RUN-7', lane: 'big', stage: 'S2', median: 90, p75: 140, split_turns: 120, basis: 'lane+stage', peers: ['RUN-3', 'RUN-5'], line: 'split? p75 140 turns > 120 (peers RUN-3, RUN-5)' }] } };
   const text = renderDigest(d), L = text.split('\n'), h = L.indexOf('### 17 Stages worth splitting (split?) (1)');
   assert.ok(h >= 0, text);

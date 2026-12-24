@@ -308,7 +308,7 @@ test('prompts: controller + checkin packs; norn_boot returns the pack and a stat
   assert.match(text(boot), /NORN CONTROLLER/); assert.equal(boot.structuredContent.digest.to_act, 1); assert.ok(!('needs_you' in boot.structuredContent.digest), 'one name: to_act, never needs_you');
   assert.deepEqual(boot.structuredContent.digest.running, []);
   assert.equal(boot.structuredContent.digest.digest.questions.length, 1, 'NORN-WATCH S1: the resume digest beside to_act');
-  assert.match(text(boot), /Ended without a clean successor/);
+  assert.match(text(boot), /without a clean successor/);
   await m.tool('norn_pause', { mode: 'all' });
   assert.ok(fs.existsSync(path.join(s, 'PAUSED')));
   await m.tool('norn_pause', { resume: 'all' });

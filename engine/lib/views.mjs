@@ -243,7 +243,7 @@ export const writeGuardedAsync = async (hashFile, file, text, { role = null } = 
 // level = `##` (DIGEST.md) or `###` (inside STATUS.md); rows carry their ids so a resumed session can act on each.
 export function renderDigest(d, { level = 2 } = {}) {
   const h = '#'.repeat(level), s = d.sections;
-  const L = [`${h} Digest ${d.project ? d.project + ' ' : ''}${d.at.slice(0, 16)}Z (level-triggered: a row leaves only when its target state is reached)`];
+  const last = `last ${d.window_h} h`, L = [`${h} Digest ${d.project ? d.project + ' ' : ''}${d.at.slice(0, 16)}Z (from the records now; reading a row does not clear it)`];
   const sec = (title, rows, line) => { L.push(`${h}# ${title} (${rows.length})`); L.push(...(rows.length ? rows.map(line) : ['- (none)'])); };
   // META-CONTROLLER C4: first, while any lane is held - the check-in skips these lanes this tick (no write; its writes there exit 5)
   if (s.held) sec('0 HELD (skip): the controller works on these lanes', s.held, r => `- ${r.id} HELD (skip) by ${r.who} until ${String(r.until).slice(11, 16)}Z (${r.min} min)`
@@ -256,7 +256,7 @@ export function renderDigest(d, { level = 2 } = {}) {
     + ` - re-point it (norn requeue ${r.id} --after ... --why W), count the work landed (norn runs landed RUN-n --why W) or stop it (norn stop ${r.id} --intent ... --why W)`);
   // MERGE-FIRST (4): the merge backlog is over policy.merge.backlog_max - land before starting (CHECKIN.md 3)
   if (s.backlog) sec('0c MERGE BACKLOG (land before starting new lanes)', s.backlog, r => `- MERGE BACKLOG ${r.n} (oldest ${r.oldest_h ?? '?'} h): over max ${r.max} - land work before starting new lanes: ${r.ids.join(', ')}`);
-  sec('1 Finished, not on main', s.finished, r => r.kind === 'deliverable'
+  sec(`1 Finished, not on main (runs: the ${last})`, s.finished, r => r.kind === 'deliverable'
     ? `- ${r.id} ${r.lane ?? '-'} ${r.branch ?? '-'} ${r.why}${r.days !== null ? ` ${r.days} d` : ''}${r.run ? ` (${r.run})` : ''}: ${String(r.what).slice(0, 120)}`
     : `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} ${r.branch ?? '?'} ${r.why}; review ${r.review}; ended ${r.ended} (${r.hours} h)`);
   sec('2 Queued + triggers', s.queued, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} not_before ${r.not_before ?? '-'}`
@@ -266,9 +266,9 @@ export function renderDigest(d, { level = 2 } = {}) {
     + (r.held_reply ? ` - HELD REPLY: held by ${r.held_reply.who} until ${String(r.held_reply.until).slice(11, 16)}Z; the owner's words wait ${r.held_reply.min} min - a check-in skips a held lane, so the holder replies: META rec reply ${r.id} --text T` : '')
     + (r.answered_by ? `
   - ${r.id} open, possibly answered by ${r.answered_by} (${r.answered_why}): close it with META rec answer ${r.id} --from ${r.answered_by}, or META rec not-an-answer ${r.answered_by} --q ${r.id}` : ''));
-  sec('4 Ended without a clean successor', s.ended, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} ${r.state} ${r.outcome} exit=${r.exit ?? '-'}`
+  sec(`4 Ended in the ${last} without a clean successor`, s.ended, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} ${r.state} ${r.outcome} exit=${r.exit ?? '-'}`
     + `${r.dirty !== null ? ` dirty=${r.dirty}` : ''}${r.external_term ? ' external_term' : ''} ended ${r.ended} (${r.hours} h)${r.worktree ? ' wt ' + r.worktree : ''}`);
-  sec('5 Directives with no action', s.directives, r => `- ${r.id} (${r.hours} h): ${r.text}`);
+  sec(`5 Directives of the ${last} with no action`, s.directives, r => `- ${r.id} (${r.hours} h): ${r.text}`);
   if (s.ci) sec('6 CI red on main', s.ci, r => `- ${r.id} ${r.repo} run ${r.run} ${String(r.sha ?? '-').slice(0, 9)} ${r.conclusion} created ${r.created} (${r.hours} h); failing: `
     + `${r.failing === null ? 'not read yet' : r.failing.length ? r.failing.slice(0, 8).join('; ') : 'none named in the log'}; fix task (never a re-run): ${r.fix?.line ?? 'queue it on lane ci-fix'}`);
   // META-ROADMAP S3: the audit's Unplaced list (only once the project has a roadmap); place each with norn road add --from / link
@@ -290,7 +290,7 @@ export function renderDigest(d, { level = 2 } = {}) {
   // HOME-MAIL S2: the controller's unacked mail; the row leaves at the ack (CHECKIN.md: a check-in takes it past policy.mail.checkin_take_min)
   if (s.mail) sec(`14 Mail for ${s.mail[0].to}`, s.mail, r => `- ${r.id} ${r.state}${r.urgent ? ' URGENT' : ''} from ${r.from} (${r.age_min} min): ${r.subject} - ${r.state === 'queued' ? 'norn mail check' : `norn mail ack ${r.id}`}`);
   // RM-a-58: a decision whose governed path (a stated / runs link) changed on main in the window; the row leaves with the window
-  if (s.stale_decisions) sec('15 Decisions gone stale (a governed path changed on main since)' + (d.more?.stale_decisions ? `, newest of ${s.stale_decisions.length + d.more.stale_decisions}` : ''), s.stale_decisions, r => `- ${r.id} stale: ${r.path} changed in ${r.sha} (${r.age_h} h ago): ${r.title}`);
+  if (s.stale_decisions) sec(`15 Decisions gone stale in the ${last} (a governed path changed on main since)` + (d.more?.stale_decisions ? `, newest of ${s.stale_decisions.length + d.more.stale_decisions}` : ''), s.stale_decisions, r => `- ${r.id} stale: ${r.path} changed in ${r.sha} (${r.age_h} h ago): ${r.title}`);
   // usage-context S5b (RM-a-102): a queued run its peers' p75 turns put over policy.sizing.split_turns; the check-in may split the brief before it starts
   if (s.split) sec('17 Stages worth splitting (split?)', s.split, r => `- ${r.id} ${r.lane ?? '-'} ${r.stage}: ${r.line}`);
   return L.join('\n') + '\n';

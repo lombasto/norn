@@ -1,6 +1,7 @@
 // NORN-WATCH S1 (DIR-83, DEC-684; NORN-WATCH-SPEC.md sec. 3): the resume digest. LEVEL-triggered:
 // every row comes from STATE on every call (DONE and not merged, a crash with no successor, an open Q, a directive nothing cites)
-// and leaves only when the target state is reached - never because someone read it; a bad end also leaves once a ruling answers it. Read-only: writes no record.
+// and leaves when the target state is reached, never because someone read it; a bad end also leaves once a ruling answers it. A row about an ended
+// run, a directive or a stale decision also leaves with the window (WINDOW_H): its section's title says the hours. Read-only: writes no record.
 // Sections: finished (not on main; and a possible partial revert of a merged deliverable the tick found, road-hardening S2), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
