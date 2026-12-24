@@ -278,10 +278,11 @@ function keysTable(w, plan) {
 // stored (/api/usage part.savings; none yet = not measured, never a zero). Always "about", always the range, the check-in cost and the
 // net beside the saving; a negative net as it is, in the warning colour (Q-b-14). The words are norn savings' (lib/savings.mjs formatSavings).
 const whole = v => `${Math.round(v) < 0 ? '-' : ''}$${Math.abs(Math.round(v))}`, signed = v => (Math.round(v) > 0 ? '+' : '') + whole(v), range = (x, f = whole) => `${f(x.low)} to ${f(x.high)}`;
-function savedLine(s) {
+function savedLine(s, now) {
   if (!s) return 'Hand-offs: not measured yet (the tick writes it)';
-  if (!s.runs) return `Hand-offs, last ${s.days} days: no ended work run with a transcript${s.unmeasured ? ` · not measured (${s.unmeasured})` : ''}`;
-  return `Hand-offs, last ${s.days} days: saved about <b>${whole(s.saved.central)}</b> (${range(s.saved)}) · check-ins cost ${$usd(s.checkins.usd)} · net about <b${s.net.central < 0 ? ' class="spend-neg"' : ''}>${signed(s.net.central)}</b> (${range(s.net, signed)}) <button type="button" class="lnk small" data-act="sub" data-sub="saved">details</button>`;
+  const read = ` · read ${esc(fmtTime(s.at, now))}`;
+  if (!s.runs) return `Hand-offs, last ${s.days} days: no ended work run with a transcript${s.unmeasured ? ` · not measured (${s.unmeasured})` : ''}${read}`;
+  return `Hand-offs, last ${s.days} days: saved about <b>${whole(s.saved.central)}</b> (${range(s.saved)}) · check-ins cost ${$usd(s.checkins.usd)} · net about <b${s.net.central < 0 ? ' class="spend-neg"' : ''}>${signed(s.net.central)}</b> (${range(s.net, signed)})${read} <button type="button" class="lnk small" data-act="sub" data-sub="saved">details</button>`;
 }
 function counted(c) {
   const kv = o => Object.entries(o).map(([w, n]) => `${n} ${w}`).join(', '), ruled = kv(c.alarms.ruled);
@@ -338,6 +339,6 @@ export function spend(d, ctx) {
   const part = p => `<section class="spend-part" id="spend-p-${esc(p.project)}">${multi ? `<h3>${esc(p.project)}</h3>` : ''}<div class="subsum spend-sum">${tiles(p, u)}</div>
    <div class="grid2 spend-grid"><section class="card" id="spend-topcard"><h2>Top 5 spenders <span class="mute small">${esc(p.week?.window === 'week' ? 'since the weekly reset' : 'last 7 days')}${weekly(ctx) ? '' : ' · $ at list price'}</span></h2>${topList(p.week, p.project, weekly(ctx))}</section>
    <section class="card" id="spend-checkins"><h2>Check-ins <button type="button" class="lnk small" data-act="sub" data-sub="checkins">details</button></h2><div class="small">${ckLine(p.checkins, weekly(ctx))}</div></section></div></section>`;
-  const saved = `<p class="small" id="spend-saved">${parts.map(p => (multi ? `<b>${esc(p.project)}</b>: ` : '') + savedLine(p.savings)).join('<br>')}</p>`;   // savings S2: one line under the title
+  const saved = `<p class="small" id="spend-saved">${parts.map(p => (multi ? `<b>${esc(p.project)}</b>: ` : '') + savedLine(p.savings, ctx.now)).join('<br>')}</p>`;   // savings S2: one line under the title
   return head + (parts.length ? saved : '') + (parts.map(part).join('') || '<p class="mute">No project.</p>') + (open ? drawer(parts, open, d, c) : '');
 }

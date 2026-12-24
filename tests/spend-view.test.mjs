@@ -376,6 +376,14 @@ test('Spend: the page\'s head carries one line - hand-offs, last 7 days: saved a
   } finally { await f.done(); }
 });
 
+// a reading of five days ago stood there word for word as one of this hour, above By lane's $ for the same check-ins, counted now
+test('Spend: the hand-offs line says when the tick read it', () => {
+  const [x] = reading('x', { low: -19, central: -5, high: 7 }).projects, front = (at, o) => words(null, fixed({ savings: { ...x, days: 7, at, ...o } }));
+  assert.match(front('2026-12-23T19:43:16.144Z'), /Hand-offs, last 7 days: saved about \$17 \(\$3 to \$29\) · check-ins cost \$21\.84 · net about -\$5 \(-\$19 to \+\$7\) · read 19:43 details /);
+  assert.match(front('2026-12-18T19:43:16.144Z'), / net about -\$5 \(-\$19 to \+\$7\) · read 12-18 19:43 details /);
+  assert.match(front('2026-12-18T19:43:16.144Z', { runs: 0 }), /Hand-offs, last 7 days: no ended work run with a transcript · not measured \(2\) · read 12-18 19:43 /);
+});
+
 test('Spend: the Saved chip opens the table per lane and stage, largest saving first, the what-if as one labelled sentence, counted, not priced, and the method fold-out', async () => {
   const f = await fixture();
   try {
