@@ -6,6 +6,8 @@
 import { idNum } from './nid.mjs';
 
 export const BOOKKEEPING = ['withdrawn', 'filled'];          // queue entries, never a session of their own
+/** a run item that ran or runs. A queue entry is none, also while it waits: the run that takes it has an id of its own (a week's "726 runs" were 559) */
+export const hasRun = r => r.kind === 'run' && r.state !== 'queued' && !BOOKKEEPING.includes(r.state);
 export const UNFINISHED = ['stopped', 'lost', 'crash', 'no-result'];
 /** a run's outcome word: its end outcome, or lost / killed / running / queued from its state; an exit with no outcome = no-result */
 export const outcomeOf = r => r.state === 'exited' ? r.end?.outcome ?? 'no-result' : r.state;
@@ -26,7 +28,7 @@ export function withdrawClass(r) {
  *   bookkeeping: { withdrawn, filled, why: { class: n } } }
  */
 export function runCounts(runs, usd) {
-  const all = runs.filter(r => r.kind === 'run'), real = all.filter(r => !BOOKKEEPING.includes(r.state)), byId = new Map(real.map(r => [r.id, r]));
+  const all = runs.filter(r => r.kind === 'run'), real = all.filter(hasRun), byId = new Map(real.map(r => [r.id, r]));
   const root = r => { let x = r; for (const seen = new Set(); x.data?.resume_of && byId.has(x.data.resume_of) && !seen.has(x.id);) { seen.add(x.id); x = byId.get(x.data.resume_of); } return x.id; };
   const pieces = new Map();
   for (const r of real) { const k = root(r); pieces.set(k, (pieces.get(k) ?? 0) + 1); }

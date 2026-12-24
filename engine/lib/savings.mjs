@@ -22,7 +22,7 @@ import { transcriptTrace, runTranscript } from './standing.mjs';
 import { subFiles } from './agents.mjs';
 import { usageUsd } from './livecost.mjs';
 import { unitKey } from './classcost.mjs';
-import { runCounts, outcomeOf, BOOKKEEPING } from './runcount.mjs';
+import { runCounts, outcomeOf, hasRun } from './runcount.mjs';
 import { endMs } from './runchain.mjs';
 import { readEvents, loadState } from './records.mjs';
 import { weekStart, parseReset } from './cost.mjs';
@@ -149,7 +149,7 @@ const span = xs => ({ low: Math.min(...xs), high: Math.max(...xs) });
 
 // ---------- counted, not priced (SAVINGS.md 3.4) ----------
 function countsOf(p, runs, since, now) {
-  const real = runs.filter(r => !BOOKKEEPING.includes(r.state)), c = runCounts(runs, () => 0);
+  const real = runs.filter(hasRun), c = runCounts(runs, () => 0);
   const resumes = real.flatMap(r => (r.history || []).filter(h => h.ev === 'resume').map(h => [r, h.data || {}]));
   const refused = {}, orders = { no_new_step: 0, handoff: 0 }, ruled = {};
   for (const [, d] of resumes) if (d.refused) { const k = String(d.refused).replace(/\s*\d+\s*\/\s*\d+\s*$/, '').trim() || 'other'; refused[k] = (refused[k] ?? 0) + 1; }

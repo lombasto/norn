@@ -10,6 +10,7 @@ import { loadState } from './records.mjs';
 import { mergeRoundsOf } from './deliverables.mjs';
 import { writeGuarded } from './views.mjs';
 import { endMs, runEndMs } from './runchain.mjs';
+import { hasRun } from './runcount.mjs';
 
 const DAY = 86400000;
 export const CV_WINDOWS = [7, 30];
@@ -68,7 +69,7 @@ export function cvWindow(parts, o = {}) {
   const tot = { runs: 0, plan_pct: null };
   let from = null, before = 0;   // usage-context S1d: the cache keeps 10 days, so a 30 d window prices only its last 10 and says so
   for (const p of parts) {
-    const runs = (p.items || []).filter(i => i.kind === 'run');
+    const runs = (p.items || []).filter(hasRun);
     const ro = { now, days, usdPerPct: o.usdPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions: p.state ? homeSessions(p.state) : null };
     from = Math.max(from ?? -Infinity, pricedFrom(ro.sessions) ?? -Infinity);
     const R = costRollup(runs, ro), perPct = o.usdPerPct || null;

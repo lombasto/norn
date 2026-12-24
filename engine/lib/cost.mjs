@@ -15,6 +15,7 @@ import { messageDelta, messageKey, usageUsd } from './livecost.mjs';
 import { claudeTranscript, hasClaudeUsage, runHarness } from './executors.mjs';
 import { familyOf, meterCatalogue } from './usage.mjs';
 import { endMs, runEndMs } from './runchain.mjs';
+import { hasRun } from './runcount.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) ranks by. No %-of-week
@@ -200,7 +201,7 @@ export function costRollup(items, o = {}) {
   const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), days = o.days ?? 7, rollSince = now - days * DAY, perPct = o.usdPerPct || null;
   const resetMs = typeof o.resetAt === 'number' ? o.resetAt : Date.parse(o.resetAt ?? ''), week = Number.isFinite(resetMs);
   const since = week ? weekStart(resetMs, now) : rollSince, winDays = week ? Math.max((now - since) / DAY, 1 / 24) : days;
-  const stats = { bytesRead: 0 }, rows = new Map(), runs = items.filter(i => i.kind === 'run');
+  const stats = { bytesRead: 0 }, rows = new Map(), runs = items.filter(hasRun);
   const ck = { ticks: 0, sum: zero(), dur: [], last24h: { ticks: 0, ...zero() } };
   const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, cache_read: 0, usd: 0 } };
   for (const r of runs) {

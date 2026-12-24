@@ -25,7 +25,7 @@ import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
 import { threadFile } from './chatact.mjs';
-import { runCounts, countsLine, BOOKKEEPING } from './runcount.mjs';
+import { runCounts, countsLine, hasRun } from './runcount.mjs';
 import { loadCatalogue, runKey } from './models.mjs';
 import { runChurn } from './sizing.mjs';
 import { median } from './plan.mjs';
@@ -264,7 +264,7 @@ export function usageWeek(parts, o = {}) {
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
-    const runs = inWin.filter(r => !BOOKKEEPING.includes(r.state));   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
+    const runs = inWin.filter(hasRun);   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project, sessions };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, `${p.project} ${d.id}`);   // DLV-1 of two projects is two merges

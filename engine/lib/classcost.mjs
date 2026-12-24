@@ -10,8 +10,8 @@
 import { usageOfRun } from './cost.mjs';
 import { classOfRun, CLASS_LABELS, isFable } from './workclass.mjs';
 import { runKey } from './models.mjs';
+import { hasRun } from './runcount.mjs';
 
-const RUNS = ['running', 'exited', 'killed', 'lost'];
 const nearest = (xs, q) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)]; };
 const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const LINKS = ['resume_of', 'fallback_of', 'requeue_of', 'replaces'];
@@ -34,7 +34,7 @@ export function classCost(parts, o = {}) {
   let open = 0, inferred = 0;
   for (const p of parts) {
     const all = (p.items || []).filter(i => i.kind === 'run'), byId = new Map(all.map(i => [i.id, i]));
-    const runs = all.filter(i => RUNS.includes(i.state) && Date.parse(i.created) >= since && Date.parse(i.created) <= now).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
+    const runs = all.filter(i => hasRun(i) && Date.parse(i.created) >= since && Date.parse(i.created) <= now).sort((a, b) => Date.parse(a.created) - Date.parse(b.created));
     const merged = new Set();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.add(id);
     const groups = new Map();

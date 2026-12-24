@@ -193,6 +193,16 @@ test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = i
   assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null, sessions }).totals.claude.pct, null, 'no calibration: no %');
 });
 
+// A queued start is recorded, and the run that takes it gets an id of its own: with both counted a week showed 726 "runs" for the 559 that ran
+test('costRollup: a queue entry (waiting, withdrawn or filled) is no run: in no row, no total and not "not measured"', () => {
+  const d = { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1' };
+  const runs = [run('RUN-1', 3, d, null, 'filled'), run('RUN-2', 3, { ...d, from_queue: 'RUN-1' }, { usage: u(1000, 0, 0, 0) }), run('RUN-3', 2, { ...d, stage: 'S2' }, null, 'withdrawn'),
+    run('RUN-4', 1, { ...d, stage: 'S2' }, null, 'queued')];
+  const r = costRollup(runs, { now: NOW, days: 7, sessions: onAccount(runs) });
+  assert.deepEqual(r.rows.map(x => [x.lane, x.stage, x.runs, x.unmeasured]), [['gen', 'S1', 1, 0]]);
+  assert.deepEqual([r.totals.claude.runs, r.totals.unmeasured, r.cost.runs], [1, 0, 1]);
+});
+
 // usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads
 test('costRollup: a Fable-heavy window and an Opus-only window with the same list $ read the same %', () => {
   const opusOnly = [
