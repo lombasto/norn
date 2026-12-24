@@ -91,14 +91,14 @@ setup --apply` beside it) is taken the same way. No restart.
   daily cap in place of every % of the week: ~ marks a sum with an estimate in it (a run at work, or one cut off before the CLI
   wrote its cost), and a sum says how many runs recorded no cost.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
-  or a board, filters, and this home's unplaced work that has no item yet. An item reads "building" with a run live or queued,
-  "started, nothing running" with neither. `next:` names the first declared stage no run has carried, as `norn road next`
-  does; with none the row says how what is left ended ("S3 ended stopped"). A stage whose last run did not end done is over
-  all the same when its work is on main, a record drops it, rules it landed or counts it done at its commit, or another run
-  went on with it and is done. A declared stage that ran in lettered parts (S2a, S2c of S2) names them in place of "planned"
-  and stays open until the item's stages say otherwise: no record tells which part was the last. An item with no work of its
-  own whose items are all over says so ("under it: 3 shipped") and stays open too: what is filed under it need not be the
-  whole of it.
+  or a board, filters, and this home's unplaced work that has no item yet. An item reads "queued" until its first run starts,
+  then "building" with a run live or queued and "started, nothing running" with neither. `next:` names the first declared
+  stage no run has carried, as `norn road next` does; with none the row says how what is left ended ("S3 ended stopped"). A
+  stage whose last run did not end done is over all the same when its work is on main, a record drops it, rules it landed or
+  counts it done at its commit, or another run went on with it and is done. A declared stage that ran in lettered parts (S2a,
+  S2c of S2) names them in place of "planned" and stays open until the item's stages say otherwise: no record tells which
+  part was the last. An item with no work of its own whose items are all over says so ("under it: 3 shipped") and stays open
+  too: what is filed under it need not be the whole of it.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
   Running, Stopped, Waiting (queued lanes in fill order), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
   today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
