@@ -21,7 +21,8 @@ export const checkinPolicy = policy => ({ ...POLICY_DEFAULTS.checkin, ...(policy
 
 /** the check-in level of a lane: none | on-end | full (a lane in both lists = none, the narrower promise) */
 export const laneLevel = (cp, lane) => (laneMatch(cp.none_lanes, lane) ? 'none' : laneMatch(cp.on_end_lanes, lane) ? 'on-end' : 'full');
-export const isMergeRun = d => isMergeStage(d?.stage) || /(^|[-_])merge$/i.test(String(d?.lane || ''));
+/** a MERGE run, told by its stage alone: a lane may be named auto-merge, and its work is reviewed and lands as any other's */
+export const isMergeRun = d => isMergeStage(d?.stage);
 
 // ---------- routine ends ----------
 /** a ref is on the remote: the worktree's remote-tracking branch is at (or past) the head - local refs only, no fetch */

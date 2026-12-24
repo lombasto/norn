@@ -18,8 +18,8 @@ import { queuedRun, refusedRun } from './helpers/run-result.mjs';
 import { reason } from '../engine/lib/runerrors.mjs';
 
 test.after(cleanTmp);
-function fixture(mode, branch = 'feat/x') {
-  const root = mkTmp('land-reasons-'), state = path.join(root, 'state', 't'), lane = 'x';
+function fixture(mode, branch = 'feat/x', { lane = 'x', outcome = 'done' } = {}) {
+  const root = mkTmp('land-reasons-'), state = path.join(root, 'state', 't');
   const project = { name: 't', root, state, file: path.join(root, 'project.json'), policy: { merge: { suite: mode === 'red' ? 'changed' : 'skip' }, slop: { enabled: ['block', 'throw'].includes(mode) } } };
   let tip = 'a'.repeat(40);
   if (mode === 'block') {
@@ -33,7 +33,7 @@ function fixture(mode, branch = 'feat/x') {
   const rec = (kind, ev, data, id, by = 'launcher') => record(state, { kind, ev, data, id, by }, { views: false }).id;
   rec('lane', 'create', { name: lane }, undefined, 'controller');
   const run = rec('run', 'start', { lane, kind: 'worker', executor: 'fake', worktree: root });
-  rec('run', 'end', { outcome: 'done', exit: 0, head: tip, branch }, run);
+  rec('run', 'end', { outcome, exit: 0, head: tip, branch }, run);
   const id = rec('deliverable', 'create', { repo: root, branch, lane, tip, run });
   const git = (_, a) => {
     if (a[0] === 'remote') return 'https://github.com/o/r.git';
@@ -85,6 +85,13 @@ test('slop in GitHub text is not a BLOCK', () => checkRefusal(fixture('create'),
 test('a native row is the controller\'s to land: no pull request, no run', async () => {
   const { pass, saved } = await fixture('door').land(() => assert.fail('a run was queued'));
   assert.deepEqual([pass.landed, pass.fallback, pass.skips['feat/x'].kind, saved], [[], [], 'door', null]);
+});
+
+test('STOPPED work does not land, on a lane named auto-merge either', async () => {
+  for (const lane of ['x', 'auto-merge']) {
+    const { pass, saved } = await fixture('create', 'feat/x', { lane, outcome: 'stopped' }).land(() => assert.fail('a run was queued'));
+    assert.deepEqual([pass.landed, pass.skips['feat/x'].kind, saved], [[], 'not-done', null], lane);
+  }
 });
 
 test('a red check is noted on the run that made the work', async () => {
