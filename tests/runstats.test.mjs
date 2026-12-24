@@ -3,7 +3,7 @@
 // gates) and the runs that read "not recorded". Pure: records built in memory.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runRows, runStats, groupStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
+import { runRows, runStats, groupStats, formatRunStats, statIndex, missingOf, prefixTable, STATS, RS, tokensOf, usdOf, ENDED } from '../engine/lib/runstats.mjs';
 import { mergeRounds } from '../engine/lib/dlvmerge.mjs';
 
 const T0 = Date.parse('2026-12-01T00:00:00Z');
@@ -155,6 +155,14 @@ test('the stratum fallback: under 8 crew runs the last key (attempt) goes; --by 
   assert.equal(g.stats.done.fallback, 0, 'config is no stratum key when the groups are configs');
   assert.equal(g.stats.done.E, 10);
   assert.equal(prefixTable(runRows({ runs: cfg })).values().next().value.length, 7, 'depths 0..6');
+});
+
+test('the text says what a + number is compared with: by config, the runs on all other models, not on the same one', () => {
+  const runs = [['opus', 1], ['fable', 10]].flatMap(([model, cost_usd]) => Array.from({ length: 10 }, () => run({ data: { model }, end: { cost_usd } })));
+  const text = by => formatRunStats(runStats({ runs }, { by })).split('\n'), usd = xs => xs.filter(l => l.startsWith('  DONE+')).map(l => l.split('$+ ')[1].split(' ')[0]);
+  assert.deepEqual(usd(text('config')), ['14', '250'], 'ten runs at $10 against ten at $1, and the other way round');
+  assert.match(text('config').at(-1), /^Each \+ number compares the group with what the crew does on runs like its own: same role, class, brief size, files in scope, first run or a resume, on all other models \/ efforts \(/);
+  assert.match(text('lane').at(-1), /: same role and model \/ effort, class, brief size, files in scope, first run or a resume \(/);
 });
 
 test('runStats: the rows, the not-recorded counts and the groups in one view', () => {

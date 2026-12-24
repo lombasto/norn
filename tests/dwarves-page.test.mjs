@@ -94,7 +94,10 @@ test('Box scores: one row per dwarf and one per config, a + number with its rang
   assert.match(table[0], /<td class="gate"[^>]*>too few \(6 of 10\)<\/td>/, 'under the gate: grey, in words');
   assert.match(table[0], /<td class="gate"[^>]*>not recorded<\/td>/, 'a field no run carries');
   assert.match(table[0], /<td class="better"[^>]*>131 \(110-150\) better<\/td>/); assert.match(table[0], /<td[^>]*>112 \(96-130\)<\/td>/);
-  assert.match(html, /Each \+ number compares a dwarf with what the crew does on runs like its own/);
+  assert.match(html, /Each \+ number compares a dwarf with what the crew does on runs like its own: same role, model and effort, same kind of work, same brief size, /);
+  // "same role and model" stood under this table too, where $+ 16 says dearer than the other models' runs
+  const byConfig = /In the By config table a model and effort is compared with the crew's runs on all the others\./;
+  assert.match(html, byConfig); assert.doesNotMatch(dwarves({ ...answer({ dossier: dossier() }), sub: 'box' }), byConfig, 'a dossier has the one table');
   assert.match(html, /100 is the crew; above 100 is better\. A number shows only after 10 runs/);
   assert.match(html, /id="dwbox-one"[^>]*>All active dwarves share one config/, 'one config: the config row is the real comparison');
   assert.doesNotMatch(dwarves({ ...answer({ box: { ...answer().box, one_config: false } }), sub: 'box' }), /dwbox-one/);

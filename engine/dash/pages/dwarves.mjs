@@ -26,14 +26,15 @@ const crewCard = c => `<article class="dwcard">${c.look ? `<span class="dwarf-ti
 const crewPart = d => (d.crew.length ? `<div class="dwcards">${d.crew.map(crewCard).join('')}</div>` : '<p class="mute">no dwarf hired yet: the first worker run hires one</p>');
 
 // ---------- Box scores (2.4) ----------
-const BOX_WORDS = `<p class="small mute dwwords">Each + number compares a dwarf with what the crew does on runs like its own: same role and model, same brief size, same number of files in scope, first run or a resume. 100 is the crew; above 100 is better. A number shows only after 10 runs (per-line ERR+ after 2,000 changed lines, RED+ after 10 landings); the range in brackets is how sure it is, and "better" or "worse" shows only when it leaves out 100. Grey cells are under that gate or not recorded: a run that lacks a fact is left out, never counted as 0. Crashes, stopped and lost runs and questions are counts, never a + number. Instruction-following that no check encodes is not measured.</p>`;
+// configs: the By config table is there too (runstats.mjs groupStats: a config is compared with the runs of the others, a dwarf with runs of its own config)
+const boxWords = configs => `<p class="small mute dwwords">Each + number compares a dwarf with what the crew does on runs like its own: same role, model and effort, same kind of work, same brief size, same number of files in scope, first run or a resume. ${configs ? "In the By config table a model and effort is compared with the crew's runs on all the others. " : ''}100 is the crew; above 100 is better. A number shows only after 10 runs (per-line ERR+ after 2,000 changed lines, RED+ after 10 landings); the range in brackets is how sure it is, and "better" or "worse" shows only when it leaves out 100. Grey cells are under that gate or not recorded: a run that lacks a fact is left out, never counted as 0. Crashes, stopped and lost runs and questions are counts, never a + number. Instruction-following that no check encodes is not measured.</p>`;
 const statCell = (x, label) => `<td class="${x.shown ? (x.verdict === 'better' || x.verdict === 'worse' ? x.verdict : '') : 'gate'}" data-label="${esc(label)}">${esc(x.words)}</td>`;
 const boxTable = (rows, labels, head, name) => `<table class="dwbox"><thead><tr><th>${esc(head)}</th><th>G</th><th>AVG</th>${labels.map(([, l]) => `<th>${esc(l)}</th>`).join('')}<th>RW</th><th>Q</th><th>crash · stopped · lost</th></tr></thead><tbody>${rows.map(g =>
   `<tr class="dwrow"><td class="dwname" data-label="${esc(head)}">${name(g)}</td><td data-label="G">${esc(g.G)}</td><td data-label="AVG">${esc(avgOf(g.avg))}</td>${labels.map(([k, l]) => statCell(g.stats[k], l)).join('')}`
   + `<td data-label="RW">${esc(g.rw)}</td><td data-label="Q">${esc(g.q)}</td><td data-label="crash · stopped · lost">${esc(g.crash)} · ${esc(g.stopped)} · ${esc(g.lost)}</td></tr>`).join('')}</tbody></table>`;
 const boxPart = d => { const b = d.box;
   if (!b.runs) return '<p class="mute">no ended worker run yet: the box scores fill as the crew works</p>';
-  return `<h3>By dwarf</h3>${boxTable(b.dwarves, b.labels, 'dwarf', g => nameLink({ id: g.id, name: g.group }))}<h3>By config</h3>${b.one_config ? '<p class="small" id="dwbox-one">All active dwarves share one config, so the config row is the real comparison and the per-dwarf rows are colour.</p>' : ''}${boxTable(b.configs, b.labels, 'config', g => `<span class="mono">${esc(g.group)}</span>`)}${BOX_WORDS}`; };
+  return `<h3>By dwarf</h3>${boxTable(b.dwarves, b.labels, 'dwarf', g => nameLink({ id: g.id, name: g.group }))}<h3>By config</h3>${b.one_config ? '<p class="small" id="dwbox-one">All active dwarves share one config, so the config row is the real comparison and the per-dwarf rows are colour.</p>' : ''}${boxTable(b.configs, b.labels, 'config', g => `<span class="mono">${esc(g.group)}</span>`)}${boxWords(true)}`; };
 
 // ---------- Retired ----------
 const retiredCard = c => `<article class="dwcard dwretired">${c.look ? `<span class="dwfig-s">${figureSvg(c.look)}</span>` : ''}<div class="dwcard-body"><div>${nameLink(c)}</div>
@@ -113,7 +114,7 @@ function dossier(x, d) {
   <div class="small">${x.pins.length ? `pinned to ${x.pins.map(l => `<b>${esc(l)}</b>`).join(', ')}: takes only these lanes' runs` : '<span class="mute">not pinned</span>'}</div>
   ${dossierActs(x)}</div></section>`;
   const sub = pickSub(DOSSIER_SUBS, d.sub), body = { career: () => careerPart(x.career), memory: () => memoryPart(x),
-    box: () => `<section id="dw-box"><h3>Box score</h3>${x.box ? boxTable([x.box], d.box.labels, 'dwarf', () => esc(x.name)) + BOX_WORDS : '<p class="mute">no ended run yet</p>'}</section>` }[sub]();
+    box: () => `<section id="dw-box"><h3>Box score</h3>${x.box ? boxTable([x.box], d.box.labels, 'dwarf', () => esc(x.name)) + boxWords(false) : '<p class="mute">no ended run yet</p>'}</section>` }[sub]();
   const views = DOSSIER_SUBS.map(([k, l]) => [k, l, k === 'career' ? x.career.n : k === 'memory' ? x.memory.loaded : null]);
   return subviewPage('dwarves', { title: x.name, lead: back + id, numbers, views, active: sub, body });
 }
