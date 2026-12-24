@@ -218,7 +218,7 @@ function guardsBlock(r, short) {
    <table id="spend-replay-guards"><thead><tr><th>model</th><th>before</th><th>after</th></tr></thead><tbody>${rows}</tbody></table>
    ${g ? `<div class="small mute" id="spend-replay-history">Guard check on the recorded history: ${g.dispatches} check-in dispatches, ${g.busy.length} refused by "lane busy"${g.dup.length ? ` (${g.dup.length} more meet the older duplicate check first)` : ''}; ${g.rulings} check-in rulings of a question, ${g.owner_only.length} refused by "owner-only ask".</div>` : ''}`;
 }
-function replayCard(r) {
+function replayCard(r, now) {
   if (!r || !r.arms?.length) return '';
   const short = a => a.replace(/^claude:claude-/, '').replace(/:/g, ' ');
   const tot = bars(r.arms_total.map(t => ({ label: `${short(t.arm)} (${t.ticks} ticks)`, value: t.agree, note: `${t.harmless} harmless · ${t.refused ?? 0} refused · ${t.recoverable} recoverable · ${t.harmful} harmful · ${t.errors} errors · ${mTok(t.tokens)} tokens` })),
@@ -229,7 +229,7 @@ function replayCard(r) {
     return `<td style="width:30%">${c ? `<span class="mono">${c.agree} of ${c.recorded}</span>${meter(c.agree, Math.max(1, c.recorded))}${off ? `<div class="small mute">${esc(off)}</div>` : ''}` : dash}</td>`; }).join('')}</tr>`).join('');
   const cell = x => (x ? `${chip(VERDICT[x.verdict] || 'idle', x.verdict)}<div class="small">${x.cand.map(esc).join('<br>')}</div>${x.verdict !== 'agree' && x.why?.length ? `<div class="small mute">${x.why.slice(0, 4).map(esc).join('<br>')}${x.why.length > 4 ? `<br>+${x.why.length - 4} more` : ''}</div>` : ''}` : dash);
   const side = r.ticks.map(t => `<tr><td class="id">${esc(t.tick)}</td><td class="small">${esc(t.stratum)}</td><td data-label="recorded" class="small">${t.recorded.length ? t.recorded.map(esc).join('<br>') : '<span class="mute">nothing</span>'}</td>${r.arms.map(a => `<td data-label="${esc(short(a))}">${cell(t.arms[a])}</td>`).join('')}</tr>`).join('');
-  return `<div class="tablecard" id="spend-replay"><h3>Cheaper check-ins: the replay test <span class="mute small">recorded check-ins re-run offline on the same inputs · ${esc(r.project ?? '')} · ${esc(String(r.at ?? '').slice(0, 16))}</span></h3>
+  return `<div class="tablecard" id="spend-replay"><h3>Cheaper check-ins: the replay test <span class="mute small">recorded check-ins re-run offline on the same inputs · ${esc(r.project ?? '')} · ${esc(fmtTime(r.at, now))}</span></h3>
    <h3 style="margin-top:4px">Ticks that agree, per model</h3>${tot}
    ${guardsBlock(r, short)}
    <h3 style="margin-top:8px">Agreement per class of ruling</h3><table id="spend-replay-class"><thead><tr><th>ruling</th>${r.arms.map(a => `<th>${esc(short(a))}</th>`).join('')}</tr></thead><tbody>${per}</tbody></table>
@@ -306,7 +306,7 @@ const VIEW = {
   cli: (p, ctx) => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p, ctx)) + keysTable(p.week, weekly(ctx)),
   day: (p, ctx) => spendTable('spend-day', 'By day', `the day the run started · from ${fmtTime(p.since, ctx.now)} on`, spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p, ctx)),
   work: p => classCard(p.classes, p.advice),
-  checkins: (p, ctx) => checkinsView(p, weekly(ctx)) + replayCard(p.replay),
+  checkins: (p, ctx) => checkinsView(p, weekly(ctx)) + replayCard(p.replay, ctx.now),
   saved: (p, ctx) => savedView(p.savings, ctx),
   tokens: (p, ctx) => tokensView(p, ctx, ctx.strip?.usage),
   forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now, ctx.strip?.usage?.models) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
