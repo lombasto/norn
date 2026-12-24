@@ -189,7 +189,7 @@ test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, pro
   assert.match(none, /id="code-heat-size"[^]*Biggest/, 'the outlier lists still render under it');
 });
 
-test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and hottest lines with their text; stale: totals only; not measured: the reason', () => {
+test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and hottest lines with their text, and how much of the total they hold; stale: totals only; not measured: the reason', () => {
   const file = { ...row('engine/a.mjs', { lines: 12 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: 'abc123def456', partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fixes_na: null };
   const text = ['// a', 'export function a() {', '  return 1;', '}', 'export function b() {', `  return '${'x'.repeat(100)}';`, '}'].join('\n') + '\n';
   const fns = [['a', 2, null, 200000, 250000], ['b', 5, null, 50000, 50000], ...Array.from({ length: 7 }, (_, i) => [`f${i}`, 8 + i, null, 1000 - i, 1000])];
@@ -200,6 +200,9 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   assert.match(h, /id="code-file-time-fns"><li><span class="mono small">a<\/span> <span class="small mute">line 2 · 200\.0 ms self · 250\.0 ms total<\/span><\/li><li><span class="mono small">b<\/span>/);
   assert.equal((h.match(/id="code-file-time-fns">[^]*?<\/ul>/)[0].match(/<li>/g) || []).length, 8, 'at most 8 functions');
   assert.match(h, /id="code-file-time-lines"><li><span class="mono small">3<\/span> <span class="small mute">200\.0 ms<\/span> <code>return 1;<\/code><\/li><li><span class="mono small">6<\/span> <span class="small mute">50\.0 ms<\/span> <code>return &#39;x{72}…<\/code><\/li>/, 'the line\'s text, cut at 80 characters');
+  assert.doesNotMatch(h, /code-file-time-now/, 'the list holds the whole time: nothing to add');
+  const part = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, estimated: true, self_us: 55757000, fns: fns.slice(0, 2) }, source: { file: 'engine/a.mjs', text } }));
+  assert.match(part, /id="code-file-time">self ~55,757 ms[^<]*<\/p><p class="small mute" id="code-file-time-now">functions and lines below: the file as it is now, ~250\.0 ms of the self time; other versions of it ran the rest<\/p><ul class="tlist" id="code-file-time-fns">/);
   const st = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_time: { ...ft, stale: true, fns: [], lines: [] }, source: { file: 'engine/a.mjs', text } }));
   assert.match(st, /id="code-file-time">self 250\.0 ms · total 400\.0 ms in the last 7 days \(dash\) · the file changed since it was measured: totals only<\/p>/);
   assert.doesNotMatch(st, /code-file-time-fns|code-file-time-lines/);

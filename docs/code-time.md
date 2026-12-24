@@ -123,7 +123,8 @@ Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), homes: { [
 FileTime  { measured: false, why } | { measured: true, kinds: [the us kinds whose profiles hold the file], self_us, total_us, estimated (as in files),
             samples: { [kind]: the file's self samples } (the kinds in samples, kept out of every time field, fns and lines),
             stale (bool: the file on disk is no content measured in the window: totals only, fns and lines empty),
-            fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
+            fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first): of the
+            content on disk only, the totals of every content; the drawer says how much of self_us they hold when it is less }
 ```
 
 - Both computers (RM-a-93 S2): the window holds this computer's day files plus each other home's copy of its closed days

@@ -79,7 +79,9 @@ function codeFiles(d, { now } = {}) {
 // its tokens, and to read it whole (the Read tool's line numbers too) against a worker's hand-off line (policy.context): the server's numbers
 const tokFacts = f => (!fin(f.tokens) ? `tokens ${TOK_NOT_YET}` : `${tk(f.tokens)} tokens · ${int(f.per_line)} a line${fin(f.read_tokens) ? ` · ${tk(f.read_tokens)} to read whole (${int(f.read_pct)} % of a worker's hand-off line, ${int(f.handoff / 1000)}k)` : ''}`);
 // code-heat S3: the file's time (codetimestore.mjs timeFile, d.file_time): its totals, its functions (most self first) and its hottest lines
-// with their text from the source the drawer loads; a file changed since its profiles keeps its totals only; not measured: the reason
+// with their text from the source the drawer loads; a file changed since its profiles keeps its totals only; not measured: the reason.
+// The totals are of every version of the file in the window, the list of the one on disk: when that holds less, the block says how much
+// (2026-12-24: 64 ms of tick.mjs' 55,757 ms)
 const TIME_TOP = 8, cut = t => (t.length > 80 ? `${t.slice(0, 80)}…` : t);
 function timeBlock(t, text) {
   if (!t?.measured) return `<p class="small mute" id="code-file-time">not measured${t?.why ? `: ${esc(t.why)}` : ''}</p>`;
@@ -87,8 +89,9 @@ function timeBlock(t, text) {
   const time = t.estimated ? est : ms;
   const sum = `<p class="small" id="code-file-time">${[t.kinds.length ? `self ${time(t.self_us)} · total ${time(t.total_us)} in the last 7 days (${esc(t.kinds.join(', '))})${t.estimated ? ', estimated: not every run is timed' : ''}` : '', ...counts].filter(Boolean).join(' · ')}${t.stale ? ' · the file changed since it was measured: totals only' : ''}</p>`;
   if (t.stale) return sum;
-  const src = String(text ?? '').split('\n'), fns = t.fns.slice(0, TIME_TOP), lines = t.lines.slice(0, TIME_TOP);
-  return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${time(self)} self · ${time(total)} total</span></li>`).join('')}</ul>` : '')
+  const src = String(text ?? '').split('\n'), fns = t.fns.slice(0, TIME_TOP), lines = t.lines.slice(0, TIME_TOP), held = t.fns.reduce((n, f) => n + f[3], 0);
+  const part = held < t.self_us ? `<p class="small mute" id="code-file-time-now">functions and lines below: the file as it is now, ${time(held)} of the self time; other versions of it ran the rest</p>` : '';
+  return sum + part + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${time(self)} self · ${time(total)} total</span></li>`).join('')}</ul>` : '')
     + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${time(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
 }
 // code-heat S9 (PLAN-code-heat 4.1): what the file is for (codemeaning.mjs meaningOf, d.file_meaning): its own header comment (12 lines,
