@@ -8,6 +8,7 @@ import { idNum as runNum } from './nid.mjs';
 import { makeGit, landedTip } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { sizeOnly, gitDirs, refSha } from './gitfacts.mjs';
+import { noteMqWhy } from './mqwhy.mjs';
 import { stageArgs, isMergeRun, checkinPolicy, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { says as plural } from './collide.mjs';
@@ -130,6 +131,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
       if (!ok) { set({ state: 'at_risk', why: `${plural(ahead, 'commit')} on ${branch} not pushed${risk ? ` because of ${risk}` : dry ? '' : ' because the push was refused'}`, ...(dirty ? {} : { again: true }) }); found('at_risk'); continue; }
       git(dir, ['fetch', '-q', 'origin', branch], { allowFail: true });
       tips.delete(tipKey(dir, branch));   // the walk's one write of this branch: another lane on it reads the ref again
+      noteMqWhy(state, { [branch]: null });   // the merge queue left it as not pushed: the next pass judges it again
       out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });
     }
     // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
