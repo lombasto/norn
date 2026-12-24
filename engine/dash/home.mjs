@@ -421,7 +421,7 @@ export const quotaBox = s => ((s.limits || []).length ? sideBox('Out of quota', 
 const srow = (id, text, note) => `<div class="hrow">${rid(id)} <span class="ell">${esc(text)}</span><span class="spacer"></span><span class="mute small">${esc(note ?? '')}</span></div>`;
 /** today's rulings and the standing orders (GET /api/home side): the inbox panel's Orders view (I1) */
 export const ruledRows = s => (s.ruled || []).map(r => srow(r.id, r.text, fmtTime(r.created))).join('') || '<div class="mute small">no ruling today</div>';
-export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, o.created ? String(o.created).slice(5, 10) : '')).join('') + (s.orders_more ? `<div class="mute small">${s.orders_more} older: the Records page lists them</div>` : '') || '<div class="mute small">no standing order</div>';
+export const orderRows = s => (s.orders || []).map(o => srow(o.id, o.text, fmtTime(o.created))).join('') + (s.orders_more ? `<div class="mute small">${s.orders_more} older: the Records page lists them</div>` : '') || '<div class="mute small">no standing order</div>';
 // META-CHAT-CONTROLS R1 (owner DIR-58: "is that necessary"): the raw-shell row (Settings chat_raw_shell, policy.mjs) in plain words -
 // what the chat can and cannot do and why; the default (off) stays
 const SHELL_WHY = 'Why: a paired phone reaches this chat too, so a typed message never becomes a command on this PC without you.';
