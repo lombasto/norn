@@ -604,14 +604,19 @@ export const SCENARIOS = [
     row('stopped', "RUN-2 stopped: tests red; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-2', 'S2', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #5']])],
   // one project, 21 December: "Finished: resolve landed as PR #352 (RUN-2072)" stood for stage B2. The line names the work; the facts, the claim and the archive stay the newest run's
   ['65a B2 done, its conflict resolved by a second run, merged', b => { const r2 = carried(b, 'B2', 'resolve'); scan(b, { [r2]: [1, 'yes'] }); b.stages('x', []); },
-    row('finished', 'Finished: B2 landed as PR #352 (RUN-1)', 'Norn', 'RUN-2', 'resolve', 'today', [['delivery', 'RUN-2', 'landed as PR #352'], IN7, ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
+    row('finished', 'Finished: B2 landed as PR #352 (RUN-1)', 'Norn', 'RUN-2', 'resolve', 'today', [['delivery', 'RUN-2', 'landed as PR #352'], IN7], ['archive'])],
   ['65b the same after the fix of its red checks, a stage left', b => { carried(b, 'B2', 'fixci-pr352-r2'); b.stages('x', ['B3'], 'RM-1'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage B3 of RM-1; B2 landed as PR #352 (RUN-1)', 'the controller', 'RUN-2', 'fixci-pr352-r2', 'waiting', [['delivery', 'RUN-2', 'landed as PR #352'], ['before', 'RUN-1', 'done, landed as PR #352']])],
+    row('idle', 'Awaiting queue assignment by the controller: stage B3 of RM-1; B2 landed as PR #352 (RUN-1)', 'the controller', 'RUN-2', 'fixci-pr352-r2', 'waiting', [['delivery', 'RUN-2', 'landed as PR #352']])],
   ['65c five stages on one pull request', b => { b.lane('x'); let d; for (let i = 1; i <= 5; i++) { const r = b.run('x', 'done', { stage: `S${i}`, h: -20 + 3 * i }); if (d) b.done(d, r, -19.4 + 3 * i); else d = b.dlv('x', r, { h: -16.4 }); } b.pr(d, 9, -4); b.merged(d, 9, -3); b.stages('x', ['S6'], 'RM-1'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage S6 of RM-1; S3, S4, S5 and 2 earlier landed as PR #9 (RUN-3, RUN-4, RUN-5)', 'the controller', 'RUN-5', 'S5', 'waiting', [['delivery', 'RUN-5', 'landed as PR #9'], ['before', 'RUN-4', 'done, landed as PR #9']])],
+    row('idle', 'Awaiting queue assignment by the controller: stage S6 of RM-1; S3, S4, S5 and 2 earlier landed as PR #9 (RUN-3, RUN-4, RUN-5)', 'the controller', 'RUN-5', 'S5', 'waiting', [['delivery', 'RUN-5', 'landed as PR #9']])],
   // one project, 17 December: PR #977 merged with STOP1 once STOP1b had ended, so no event names that merge, and "STOP1, STOP1b landed as PR #978" credited the next PR with both
   ['65d PR #7 merged once the next stage had ended, PR #8 merged with that stage', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); const r2 = b.run('x', 'done', { stage: 'S2', h: -3 }); b.done(d, r2, -2.4); b.prRow(d, { state: 'merged', merged: -2.3 }); b.pr(d, 8, -2); b.merged(d, 8, -1); scan(b, { [r2]: [1, 'yes'] }); b.stages('x', []); },
     row('finished', 'Finished: S2 landed as PR #8 (RUN-2)', 'Norn', 'RUN-2', 'S2', 'today', [['delivery', 'RUN-2', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
+  // one project, 23 December: "before that: RUN-2064 (MERGE)" stood under "B2 landed as PR #352 (RUN-2059)", though it ran after RUN-2059; on two more lanes it was a run the line names (65a, 65c)
+  ['65e S1 and its merge run, then B2, its merge run and its resolve', b => { b.lane('x'); const d = b.dlv('x', b.run('x', 'done', { h: -20 }), { h: -19.4 }), m1 = b.run('x', 'done', { stage: 'MERGE', h: -19 }); b.pr(d, 7, -18.4); b.merged(d, 7, -18);
+    b.done(d, b.run('x', 'done', { stage: 'B2', h: -10 }), -9.4); const m2 = b.run('x', 'done', { stage: 'MERGE', h: -8 }); b.pr(d, 8, -7.4); const r5 = b.run('x', 'done', { stage: 'resolve', h: -5 }); b.done(d, r5, -4.4); b.merged(d, 8, -3);
+    scan(b, { [m1]: [0, 'none'], [m2]: [0, 'none'], [r5]: [1, 'yes'] }); b.stages('x', []); },
+    row('finished', 'Finished: B2 landed as PR #8 (RUN-3)', 'Norn', 'RUN-5', 'resolve', 'today', [['delivery', 'RUN-5', 'landed as PR #8'], IN7, ['before', 'RUN-1', 'done, landed as PR #7']], ['archive'])],
   // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
   // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
   // still open, the park is its parker's to lift (7a)

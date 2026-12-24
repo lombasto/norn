@@ -39,7 +39,7 @@ import { shapeWaits } from './runasks.mjs';
 import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
-import { answerOf, mergeLatch, mergeRounds, landedRuns, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
+import { answerOf, mergeLatch, mergeRounds, landedRuns, carries, wontLand, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
 import { follow as tipOf } from './after.mjs';
 import { CONTINUES, LIVE, endMs, runEnd } from './runchain.mjs';
 import { workOf, workSince } from './runcount.mjs';
@@ -335,7 +335,8 @@ const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tai
  *  name: "resolve landed as PR #352 (RUN-2072)" stood for stage B2 on 19 of 93 archived lanes (November and December) */
 function landedLine(c, r, w) {
   if (!w.round) return fullOf(r, w);
-  const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], of = landedRuns(ids.includes(r.id) ? ids : [...ids, r.id], id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  const ids = mergeRounds(w.round.d, c.s.dlv_rows?.rows[w.round.d.id]?.late).find(x => x.seq === w.round.seq)?.runs ?? [], all = ids.includes(r.id) ? ids : [...ids, r.id], of = landedRuns(all, id => c.byId[id]?.data?.stage).map(id => c.byId[id]).filter(x => x?.data?.stage);
+  c.told = all.map(id => c.byId[id]).filter(Boolean);
   const last = of.slice(-3), names = xs => [...new Set(xs.map(x => x.data.stage))], more = names(of).length - names(last).length;
   return last.length ? `${names(last).join(', ')}${more ? ` and ${more} earlier` : ''} ${w.what} (${last.map(x => x.id).join(', ')}${w.tail ?? ''})` : fullOf(r, w);
 }
@@ -407,13 +408,15 @@ function progressOf(c, x) {
 
 // the facts beside the state, each named as what it is (2.3 rules 1-2): a withdrawn run newer than the subject (never the subject, 2.2;
 // with no subject the reason says it, noRun), the lane's other live runs (C1 6.9, dash-speed: S13 running, S5 queued since 17:52Z),
-// the stage before (one, muted; the build a merge subject lands is its own work, not a stage before), the lane record's park when a run
+// the stage before (one, muted: a run that was over when the first run the line speaks of began, and no run that only carried work to main), the lane record's park when a run
 // or its work is the state (2.5 rule 2; who and how long, DEC-b-224 (3)), the lane's open questions
 function beside(c) {
   const { s, r, work, build, park } = c, wd = r ? s.runs.findLast(x => x.state === 'withdrawn' && idNum(x.id) > idNum(r.id)) : null, we = wd ? lastEv(wd, ['withdraw']) : null;
   if (wd) c.F('withdrawn', wd, we?.ts ?? wd.updated, 'records', wdSays(we, s), 'muted');
   for (const x of work) if (r && x.id !== r.id && LIVE.includes(x.state)) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F(on ? 'running' : 'queued', x, at, 'records', `since ${hhmm(at)}`, 'muted'); }
-  const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
+  // "before that: RUN-2064 (MERGE)" stood for a run that came after the one the line names, "before that: RUN-1112 (S1)" for the named one itself: 4 of 14 lanes (23 December)
+  const told = [r, build, ...c.told].filter(Boolean), from = Math.min(...told.map(x => (x.state === 'queued' ? Infinity : ts(lastEv(x, ['start'])?.ts ?? x.created))));
+  const bf = r ? work.findLast(x => !LIVE.includes(x.state) && ts(endOf(x)) <= from && !carries(x.data?.stage) && !told.some(t => t.data?.stage === x.data?.stage)) : null;
   if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   for (const { run: x } of c.next) { const on = x.state === 'running', at = on ? lastEv(x, ['start'])?.ts ?? x.created : x.created; c.F('next', x, at, 'records', `in lane ${x.data.lane}, ${x.state} since ${hhmm(at)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why)}`, 'muted');
@@ -451,7 +454,7 @@ const haltOn = (s, state, who, group) => (who === 'the controller' && (state ===
 export function laneState(s) {
   laneStateCounts.calls++;
   const { now, record: l } = s, byId = Object.fromEntries(s.runs.map(r => [r.id, r])), work = workOf(s.runs), r = subjectOf(work, byId, s.queue?.rows, now);
-  const c = { s, now, l, r, work, byId, facts: [], rest: [], probed: [], until: [], acts: [], parkSaid: false,
+  const c = { s, now, l, r, work, byId, facts: [], rest: [], probed: [], until: [], acts: [], parkSaid: false, told: [],   // told: the runs of the merge the line names (landedLine)
     build: r && isMergeStage(r.data?.stage) ? work.findLast(x => !isMergeStage(x.data?.stage)) ?? null : null, park: l?.state === 'parked' ? lastEv(l, ['park']) : null };
   c.next = r && !LIVE.includes(r.state) ? [...new Map([r, c.build].flatMap(x => s.next[x?.id] ?? []).map(n => [n.run.id, n])).values()] : [];
   c.F = (key, run, at, src, words, tone = null, more = null) => { c.facts.push({ key, run: run?.id ?? null, stage: run?.data?.stage ?? null, at: at ?? null, src, words, tone, ...more }); };
