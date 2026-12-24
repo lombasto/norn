@@ -9,7 +9,7 @@ import { record, readEvents, recordsFile, loadState, loadShared, homeOf, laneIdI
 import { ordersInForce } from './inforce.mjs';
 import { deliverablesView, deliverableConfig, lastInstall, mergeTimes, deliversOf, loadDeliverables, ruledDone } from './deliverables.mjs';
 import { scanRepo, makeGit } from './dlvgit.mjs';
-import { landedOf, landedRuns, lastEv, revertOf } from './dlvmerge.mjs';
+import { carries, landedOf, landedRuns, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
 import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit, reviewsOf, reviewWords, costOf, costLine, stageKey } from './stuck.mjs';
@@ -23,6 +23,7 @@ import { shapeWaits } from './runasks.mjs';
 import { wentOnAs } from './closure.mjs';
 import { openStages } from './planned.mjs';
 import { isLandingStage } from './usageguard.mjs';
+import { classOfRun } from './workclass.mjs';
 import { dayWord, localDay } from './clock.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
@@ -149,9 +150,12 @@ const stageEnds = (runs, own) => { const last = new Map();
   for (const r of runs.filter(r => !NOT_STARTED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = rowKey(r), p = last.get(k), made = madeCommit(r, own(r.id));
     last.set(k, { r, built: p?.built || made, by: made === false ? p?.by ?? null : r }); }
   return [...last.values()].filter(({ r }) => r.state !== 'running' && r.end?.outcome !== 'done').map(({ r, built, by }) => ({ r, by: built && r.state === 'exited' ? by : null })); };
+// whether done run x can have gone on with the work of a run that stopped before it. A review, a run that only brings work to main and one that made no commit did not: "RUN-a-1733 went on
+// and is done" named the approach review of that very stop
+const builds = (x, W) => !carries(x.data?.stage) && classOfRun(x.data).class !== 'review' && madeCommit(x, W.own(x.id)) !== false;
 /** a stage whose last run r ended without DONE and that is over all the same -> { after, how, ts (ms | null), dropped? } | null: its work was dropped or ruled landed (norn runs
  *  drop / landed), it is on main (landedRun), a decision counts it done at the commit it ended on (ruledDone), or another run took its place and is done (closure.mjs wentOnAs). Of a
- *  stage the item does not declare, that is also the lane's next DONE run when r names no stage, and the run its review names when it left no commit. "next: C" stood on finished
+ *  stage the item does not declare, that is also the lane's next DONE run that builds when r names no stage, and the one its review names when r left no commit. "next: C" stood on finished
  *  items for 6 to 35 days (23 December). runs: the item's, declared: the words of its declared stages */
 const settledBy = (r, by, runs, branches, W, declared) => {
   const o = (how, ts = null) => ({ after: runWord(r), how, ts });
@@ -159,8 +163,8 @@ const settledBy = (r, by, runs, branches, W, declared) => {
   if (r.landed) return o(r.landed.why, Date.parse(lastEv(r, ['landed'])?.ts) || null);
   const on = by && landedRun(r, runOnMain(W.scan(by.id), by, W.sha), branches, W); if (on) return on;
   const ruling = r.end?.head && ruledDone([r], r.end.head, [...(r.review?.refs || []).map(id => W.items[id]).filter(Boolean), ...W.onRuns]); if (ruling) return o(`${ruling.id} counts it done`);
-  const free = !declared.has(firstWord(stageOf(r))), later = !free || stageKey(r) ? [] : runs.filter(x => x.data?.lane === r.data?.lane && runWord(x) === 'done' && runTs(x) > runTs(r)).sort((a, b) => runTs(a) - runTs(b));
-  const end = later[0] ?? chain(W.items, wentOnAs(r, W.items, free && madeCommit(r, W.own(r.id)) === false)).at(-1);
+  const free = !declared.has(firstWord(stageOf(r))), later = !free || stageKey(r) ? [] : runs.filter(x => x.data?.lane === r.data?.lane && runWord(x) === 'done' && runTs(x) > runTs(r) && builds(x, W)).sort((a, b) => runTs(a) - runTs(b));
+  const end = later[0] ?? chain(W.items, wentOnAs(r, W.items, free && madeCommit(r, W.own(r.id)) === false ? x => builds(x, W) : null)).at(-1);
   return end?.end?.outcome === 'done' ? o(`${end.id} went on and is done`) : null;
 };
 // road-match S2 (RM-b-104: S2c queued as RUN-b-2780 ran DONE as RUN-b-2784): a run: link names the queue entry, the work goes on under the

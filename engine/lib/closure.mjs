@@ -120,9 +120,9 @@ function heirOf(r, ix) {
   return rep ? { kind: 'replaced', x: rep } : null;
 }
 // the later work run of its lane that its review names: the one that went on, of another stage (RUN-1152 stopped, the check-in queued RUN-1154 and cited it)
-const namedOf = (r, ix) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(Boolean) ?? null;
-/** the run that went on with r's work: the one that took its place, or - r left nothing behind (empty) - the one its review names; null: none */
-export const wentOnAs = (r, items, empty) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (empty ? namedOf(r, ix) : null); };
+const namedOf = (r, ix, fits = Boolean) => (r.review?.refs || []).map(id => ix.byId.get(id)).filter(x => x?.kind === 'run' && x.data?.lane === r.data?.lane && ix.num.get(x) > numOf(ix, r) && isWork(x.data)).map(x => became(x, ix)).find(x => x && fits(x)) ?? null;
+/** the run that went on with r's work: the one that took its place, or the one its review names that fits (fits: run -> bool; null: none may, as when r left commits behind); null: none */
+export const wentOnAs = (r, items, fits = null) => { const ix = indexOf(items); return heirOf(r, ix)?.x ?? (fits && namedOf(r, ix, fits)); };
 function followedOf(r, ix, dlvs, now) {
   const goesOn = (kind, how, x) => ({ kind, id: x.id, outcome: x.end?.outcome ?? x.state, words: `${how} by ${x.id} (${x.end?.outcome ?? x.state})` });
   const heir = heirOf(r, ix), by = endEv(r)?.data?.intent;

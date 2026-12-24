@@ -319,6 +319,15 @@ test('a run without a stage goes by its own id, a later run of its lane that end
   assert.ok(lines.includes('      - RUN-1 (a): done (after a handoff run: RUN-2 went on and is done)'), lines.join('\n'));
 });
 
+// 24 December: "RUN-a-1733 went on and is done" stood on a stopped run's stage: RUN-a-1733 was the approach review of that stop, and the run that went on came four hours later
+test('a review, a merge and a run that made no commit do not go on with a stopped run: the next run that built something does', () => {
+  const free = run('RUN-1', 'a', { outcome: 'stopped', start: 4, end: 3.5 }), b = (id, stage, end, head = BASE) => ended(id, stage, 'done', { start: end + 0.2, end, head });
+  const after = (...rs) => { const items = [free, ...rs], s = derive(node(items.map(r => 'run:' + r.id)), Wl({ items })).stages[0]; return [s.key, s.state, s.settled?.how ?? null]; };
+  const not = [b('RUN-2', 'APPROACH-REVIEW', 3, HEAD), b('RUN-3', 'S1-REVIEW', 2.5, HEAD), b('RUN-4', 'MERGE', 2, HEAD), b('RUN-5', 'LOOK', 1.5)];
+  for (const r of not) assert.deepEqual(after(r), ['RUN-1', 'stopped', null], r.data.stage);
+  assert.deepEqual(after(...not, b('RUN-6', 'KIT', 1, HEAD)), ['RUN-1', 'done', 'RUN-6 went on and is done']);
+});
+
 test('a stopped stage that a recorded decision settles is not open: dropped, ruled landed, or counted done at the commit it ended on', () => {
   const S2x = o => ({ ...ended('RUN-2', 'S2', 'stopped', { head: HEAD, base: null }), ...o }), n = node(['run:RUN-1', 'run:RUN-2'], ['S1 plan', 'S2 build']), dec = (choice, o = {}) => ({ ...recd('DEC-7', 'decision', 'in-force'), data: { choice }, ...o });
   const lineOf = (n, ...items) => { const d = derive(n, Wl({ items: [S1, ...items] })); return [d.status, d.why, show(n, d).find(l => /- S2/.test(l)).trim()]; }, line = (...items) => lineOf(n, ...items);
@@ -340,6 +349,7 @@ test('a stopped stage another run finished is not open: the run its review names
   const at = (r, next = b(), stages = [], more = []) => { const n = node(['run:RUN-1', 'run:RUN-2', 'run:RUN-3'], stages), d = derive(n, Wl({ items: [S1, r, next, ...more] })); return [d.status, show(n, d).find(l => /- S5 /.test(l)).trim()]; };
   assert.deepEqual(at(S5()), ['shipped', '- S5 (a): done (after a stopped run: RUN-3 went on and is done) RUN-2']);
   assert.equal(at(S5(), b('stopped'))[1], '- S5 (a): stopped RUN-2', 'the run that went on did not finish it');
+  assert.equal(at(S5(), run('RUN-3', 'a', { stage: 'APPROACH-REVIEW', start: 0.9, end: 0.5 }))[1], '- S5 (a): stopped RUN-2', 'a review of the stop did not go on with it');
   assert.equal(at(S5({ end: { outcome: 'stopped', head: HEAD } }))[1], '- S5 (a): stopped RUN-2', 'it made a commit: what it left is not finished by another run');
   assert.equal(at(S5(), b(), ['S5 the watch'])[1], '- S5 (a): stopped RUN-2', 'a stage the item declares waits for a run of its own');
   const S5x = S5({ end: { outcome: 'stopped', head: HEAD }, review: { refs: [] } }), by = { ...S5x, history: S5x.history.map(h => (h.ev === 'end' ? { ...h, data: { ...h.data, intent: { kind: 'superseded', run: 'RUN-3' } } } : h)) };
