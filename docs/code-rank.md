@@ -157,4 +157,5 @@ stamp line says `use: not read (<why>)`; else `use from the rank at <commit>`. A
 - **Order**: the targets of a hot file (use step >= `hot_step`, or a time share >= `hot_time_share`; a cycle when any of its files is) come
   first, then every remove, then the rest; inside each, today's order (the fix-first rank, the kind, the lines).
 
-The Slop page lists the targets from targets.json as before. No new slop rule: see above.
+The Slop page lists the targets from targets.json with the day they were made: only this command renews them, so the page also says when the
+code index is of a newer commit (the `sha` of warn.json, docs/code-signals.md). No new slop rule: see above.

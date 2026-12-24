@@ -9,7 +9,7 @@ import path from 'node:path';
 import { loadState, laneIdIn } from '../../lib/records.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
 import { prime, forget, readText } from '../../lib/fsnap.mjs';
-import { pageTargets, targetsFile } from '../../lib/codetargets.mjs';
+import { pageTargets, targetsFiles } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
@@ -56,7 +56,7 @@ export default cx => {
       top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
   }
   async function guardOf(p, { ask = false } = {}) {
-    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
+    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), ...targetsFiles(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
     const ig = insForGuard(p, ask), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
@@ -260,7 +260,7 @@ export default cx => {
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
     // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
     // targets), one stat each - a change is the stream's `derived` part guard (the Slop page; the strip's meter reads series.json)
-    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), targetsFile(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
+    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), ...targetsFiles(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
     share: { meterView },   // the strip's meter (shell.mjs)
   };
 };

@@ -224,7 +224,7 @@ function targetsCard(T) {
   if (!T?.list?.length) return '';
   const row = t => `<li class="tgt"><div class="tgthead"><b>${esc(t.title)}</b> <button class="ghost" data-act="copy-path" data-copy="${esc(t.text)}" aria-label="Copy as brief" title="Copy as brief">⧉</button></div>
     <div class="small mute">${chip('idle', t.kind)} fix first ${t.rank === null || t.rank === undefined ? 'n/a' : esc(t.rank)} · Scope: <span class="mono">${esc(t.scope.join(', '))}</span></div></li>`;
-  return `<section class="card" id="slop-targets"><h2>Refactor targets <span class="mute small">ranked by fix first, from <span class="mono">norn code targets</span> at ${esc(T.stamp?.graph ?? 'n/a')}${T.rank_na ? ` · fix first n/a: ${esc(T.rank_na)}` : ''}</span></h2><ol class="tgts">${T.list.map(row).join('')}</ol></section>`;
+  return `<section class="card" id="slop-targets"><h2>Refactor targets <span class="mute small">ranked by fix first, from <span class="mono">norn code targets</span> of ${fmtDate(T.at)} at ${esc(T.stamp?.graph ?? 'n/a')}${T.rank_na ? ` · fix first n/a: ${esc(T.rank_na)}` : ''}${T.older ? ' · older than the code index, so lines may have moved: run it again' : ''}</span></h2><ol class="tgts">${T.list.map(row).join('')}</ol></section>`;
 }
 // META-UX-BUILD S2: the sub-view pattern (subviews.mjs): To fix / Per type / Rules / By age, the chosen part; the lead holds only what
 // is acted on (the errors, Fix all, the sent line, the fixer's cards). d = the summary (guardparts.mjs) + d[d.sub] once its part is here.

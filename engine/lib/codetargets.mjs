@@ -24,6 +24,7 @@ import { blobs } from './slop/check.mjs';
 import { classOf } from './slop/classes.mjs';
 import { isJs } from './slop/scan.mjs';
 import { readRank, RANK } from './coderank.mjs';
+import { warnFile } from './codewarn.mjs';
 
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)
 export const TARGET_LIMITS = Object.freeze({
@@ -334,10 +335,16 @@ export function targetLines(r) {
   const head = `refactor targets at ${r.stamp.graph}${r.stamp.graph_exact === false ? ' (newest stored)' : ''} · fix first ${r.rank_na ? `n/a (${r.rank_na})` : `from signals ${r.stamp.signals}`} · tests index ${r.stamp.tests ?? 'n/a'} · ${r.stamp.use ? `use from the rank at ${r.stamp.use}` : `use: not read (${r.stamp.use_na})`} · ${r.targets.length} shown, ${r.judged} of ${r.candidates} candidates judged`;
   return [head, ...r.targets.flatMap(t => ['', t.text]), ...(r.na.length ? ['', ...r.na.map(x => `n/a ${x.kind} ${x.file}: ${x.why}`)] : [])];
 }
-/** the stored answer's path (the dash primes it before its Slop page reads it) */
-export const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
+const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
+/** what pageTargets reads (the dash primes it first): the stored answer, and warn.json, the smallest file that carries the code index's commit */
+export const targetsFiles = state => [targetsFile(state), warnFile(state)];
 /** the stored answer (the Slop page reads it) | null when `norn code targets` has not run */
 export const readTargets = state => readJsonS(targetsFile(state)) ?? null;
-/** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text | null */
-export const pageTargets = state => { const r = readTargets(state); return r?.targets ? { at: r.at, stamp: r.stamp, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) } : null; };
+/** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text; older: the
+ *  code index is of another commit and was made after it (only the command by hand renews the answer) | null */
+export function pageTargets(state) {
+  const r = readTargets(state), ix = readJsonS(warnFile(state));
+  if (!r?.targets) return null;
+  return { at: r.at, stamp: r.stamp, older: !!ix && ix.sha !== r.stamp.graph && ix.at > r.at, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) };
+}
 export const writeTargets = (state, r) => atomicWrite(targetsFile(state), JSON.stringify(r), { dir: true });

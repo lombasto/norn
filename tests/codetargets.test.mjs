@@ -178,6 +178,9 @@ test('stored for the Slop page and printed by `norn code targets`', async () => 
   const pg = pageTargets(state);   // the Slop page's slice: at most TARGET_LIMITS.page, each with the brief text it copies
   assert.ok(pg.list.length <= TARGET_LIMITS.page); assert.deepEqual(pg.list.map(t => t.text), r.targets.slice(0, TARGET_LIMITS.page).map(t => t.text));
   assert.deepEqual(Object.keys(pg.list[0]).sort(), ['kind', 'rank', 'scope', 'text', 'title']); assert.equal(pageTargets(path.join(d, 'none')), null);
+  // older than the code index: of another commit and made before it (warn.json carries the index's commit)
+  const older = (sha, at) => { fs.writeFileSync(path.join(state, 'code', 'warn.json'), JSON.stringify({ sha, at, files: {} })); return pageTargets(state).older; };
+  assert.deepEqual([pg.older, older('fedcba987654', '2099-01-01T00:00:00.000Z'), older(r.stamp.graph, '2099-01-01T00:00:00.000Z'), older('fedcba987654', '2020-01-01T00:00:00.000Z')], [false, true, false, false]);
   const out = [], err = [];
   const code = await codeCmd(['targets', '--top', 'x'], { out: s => out.push(s), err: s => err.push(s), where: () => ({ state }) });
   assert.equal(code, 2); assert.match(err.join('\n'), /--top/);
