@@ -104,7 +104,7 @@ export async function landPass(o) {
   let decs = null;   // the decision records, read once and only when a row asks landableRun (a ruling counting a stopped run done)
   const decisions = () => (decs ??= Object.values(loadShared(stateDir, 'decision').items).filter(d => d.kind === 'decision'));
   const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && LIVE.includes(r.state));
-  git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
+  git(cfg.repo, ['fetch', '--quiet', '--prune', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;
     const h = hold(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it; the hold keeps the check-ins off

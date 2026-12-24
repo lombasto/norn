@@ -120,6 +120,15 @@ test('land-reuse (DEC-b-56): a reused deliverable whose PR merged lands again af
   assert.deepEqual([pr.url, pr.number], ['https://github.com/o/r/pull/42', 42]);
 });
 
+test('a branch deleted on GitHub goes from the names here with the next pass, also while no lane runs: it stayed listed as open work', async () => {
+  const f = fixture([]), names = () => g(f.repo, 'for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/origin/old').split('\n');
+  g(f.repo, 'push', '-q', 'origin', 'main:refs/heads/old/gone', 'main:refs/heads/old/kept'); g(f.repo, 'fetch', '-q', 'origin');
+  g(f.origin, 'branch', '-D', 'old/gone');
+  assert.deepEqual(names(), ['old/gone', 'old/kept']);
+  await pass(f, { ...fakeCli(), ...fakeGh() });
+  assert.deepEqual(names(), ['old/kept']);
+});
+
 test('a red quick check (a changed test file fails) queues an LLM MERGE with the failure attached; the same tip is not tried again', async () => {
   const f = fixture([['feat/b', { 'tests/b.test.mjs': RED_TEST }]]), run1 = (ev, id, data) => record(f.state, { kind: 'run', ev, ...(id ? { id } : {}), by: 'launcher', data }, { views: false }).id;
   let held = null;   // `norn run --queue` starts the run at once when a slot is free, and it takes the merge worktree and a slot itself
