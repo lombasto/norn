@@ -485,7 +485,7 @@ export function notifyChoice({ old, choice, server, interactive = false, ask = r
   if (choice === undefined) {
     if (old) return { block: old, kept: true };
     if (!interactive) return { block: undefined };
-    out('Get a ping when Norn needs you? (a question for you, work finished, CI red on main)');
+    out('Get a ping when Norn needs you? (work merged, all queued work held, a login needed, lost runs, a stuck item)');
     out('  1) phone: the ntfy app - recommended (free, open source, no account; Norn makes a private topic)');
     out('  2) a desktop notification on this computer (nothing to install)');
     out('  3) phone: ntfy on your own server');

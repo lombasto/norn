@@ -238,8 +238,9 @@ detached and hidden, or reports the one already running. `norn dash restart` res
 
 ### Get a ping when Norn needs you
 
-Ask the human: "Get a ping on your phone or desktop when Norn needs you (a question for you, work finished, CI red on main)?"
-Without it, questions can sit unseen for hours. Interactive `setup` asks this itself; scripted:
+Ask the human: "Get a ping on your phone or desktop when Norn needs you (work merged, all queued work held, a login needed, lost
+runs, a stuck item)?" A question to them sends no ping: it waits in the dashboard's Inbox. Interactive `setup` asks this itself;
+scripted:
 
 <!-- guide:skip reason=sends a real test ping to ntfy.sh -->
 ```

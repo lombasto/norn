@@ -108,16 +108,18 @@ function filesPane(d) {
    <div class="ssub" id="sub-files-targets"><h3>Policy targets <span class="help">generated lines (&lt;!-- policy:key --&gt;) rewritten on Save</span></h3>${tg || '<span class="mute">none</span>'}</div>`;
 }
 // META-NOTIFY-SETUP R1: the Notifications row (machine.json notify; changed with norn setup --notify) + "send a test"
-const PING_EVENTS = [['Questions to you', 'at once'], ['Work finished (merged / ready)', 'at once'], ['CI red on main, a killed or crashed run', 'at once, high']];
+// what is sent, by its senders: a merge (class merge), the tick's alerts (bin/cmd/ops.mjs), a chat approval that ran out (class ask). No code sends one for a question, a red main or a run that failed
+const PING_EVENTS = [['Merged work', 'at once'],
+  ['A login needed, all queued work held, a run that does not pause, lost runs, a stuck item, a damaged record file, mail with no answer', 'at once, high'], ['A chat approval you did not answer in time', 'at once']];
 function notifyPane(d) {
   const n = d.notify || { backend: 'none' }, on = n.backend && n.backend !== 'none';
   const what = { ntfy: 'ntfy (phone app)', toast: 'desktop toast (Windows)', desktop: 'desktop notification', pushover: 'Pushover' }[n.backend] || 'off';
   const where = n.backend === 'ntfy' ? ` <span class="small mute">${esc(n.server)} · topic ${n.topic_set ? 'set (private)' : 'MISSING'}</span>` : '';
-  const ev = PING_EVENTS.map(([e, w]) => `<li>${esc(e)} <span class="mute">- ${esc(w)}</span></li>`).join('')
-    + `<li>FYI notes (rulings, other news) <span class="mute">- batched: one digest every ${esc(n.batch_h ?? 3)} h</span></li>`;
+  const usage = d.settings.some(s => s.key === 'policy.guard.push' && s.value) ? [['Usage alarms', 'at once']] : [];
+  const ev = [...PING_EVENTS, ...usage, [usage.length ? 'Opened PRs' : 'Usage alarms, opened PRs', `batched: one digest every ${n.batch_h ?? 3} h`]].map(([e, w]) => `<li>${esc(e)} <span class="mute">- ${esc(w)}</span></li>`).join('');
   return `<div class="ssub" id="sub-notify-ping"><h3>Phone / desktop ping <span class="help">machine.json notify, all projects - change it with norn setup --notify ntfy|toast|desktop|pushover|none</span></h3>
     <div class="srow" id="set-notify" data-basic="1" data-search="notifications notify ping phone desktop ntfy toast pushover ${esc(n.backend)}" data-mod="0"><div class="sl"><b>Notifications</b> <span class="tag">machine · all projects</span> ${on ? chip('ok', what) : chip('warn', 'off')}${where}
-      <span class="help">${on ? 'Norn pings you when it needs you:' : 'Off: questions can sit unseen. Turn on with <span class="mono">norn setup --notify ntfy</span> (the free ntfy phone app) or <span class="mono">--notify toast</span> (this computer).'}</span>
+      <span class="help">${on ? 'Norn sends a ping for these. A question to you sends none: it waits in the Inbox.' : 'Off: nothing is sent. Turn on with <span class="mono">norn setup --notify ntfy</span> (the free ntfy phone app) or <span class="mono">--notify toast</span> (this computer).'}</span>
       ${on ? `<ul class="small ping-events">${ev}</ul>` : ''}</div>
      <div class="sc">${on ? '<button class="ghost" data-act="notify-test">Send a test</button>' : ''}<span class="small mute" id="notify-test-out" role="status"></span></div></div></div>`;
 }
