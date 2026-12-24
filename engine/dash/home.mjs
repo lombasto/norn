@@ -65,13 +65,14 @@ export function checkinLine(f) {
   const parts = FACT_KEYS.filter(k => (f[k] || []).length).map(k => `${k} ${ids3(f[k])}`);
   return parts.length ? parts.join(' · ') : 'nothing to rule';
 }
-// the check-in run that wrote a ledger line: the latest one started by the line's minute (+1, the ledger is minute-precise) that
-// had not ended a minute before it (one with no end counts for 30 min: a lost check-in claims no later line)
+// the check-in run that wrote a ledger line: the latest one started by the line's minute (+1, the ledger is minute-precise). The check-in types
+// that minute itself: 669 of 1590 lines of two live ledgers stand more than a minute after its end, the last one 15 min. So an ended one is
+// taken for an hour after its end; a lost one wrote nothing later, and one with no end counts for 30 min
 function checkinRunAt(ts, checkins) {
   const t = Date.parse(ts ?? ''); if (!Number.isFinite(t)) return null;
   let best = null;
-  for (const c of checkins) if (c.start <= t + 60000 && (c.end === null ? c.start >= t - 30 * 60000 : c.end >= t - 60000) && (!best || c.start > best.start)) best = c;
-  return best?.id ?? null;
+  for (const c of checkins) if (c.start <= t + 60000 && (c.end === null ? c.start >= t - 30 * 60000 : c.end >= t - (c.lost ? 1 : 60) * 60000) && (!best || c.start > best.start)) best = c;
+  return best;
 }
 
 /** The project the dashboard opens on: the URL's, else the viewer's last pick (still registered), else the first that needs you, else the first. */
@@ -138,7 +139,8 @@ export function chatFold() {
  * helpers neither; a merge is its deliverable's recorded merge, never the end of a MERGE run (a run like any other: it opened the PR, a median 68 min before the merge on
  * 21 December); only what needs you now (no answered-not-applied rows).
  * home-speed S1: a run row names its dwarf by id (the answer's `dwarves` map holds each name and look once: the look on every row was a
- * quarter of the bytes); a check-in row is its facts line - its ledger text is the expand's, loaded on its first open (checkinFull).
+ * quarter of the bytes); a check-in row is its facts line at the time its run started - its ledger text is the expand's, loaded on its
+ * first open by the time typed in the line (entry; checkinFull).
  */
 export function homeEvents({ thread = [], runs = [], items = null, merges = [], opened = null, ledger = [], needs = [], count = 300 } = {}) {
   const out = [], fold = chatFold();
@@ -153,9 +155,10 @@ export function homeEvents({ thread = [], runs = [], items = null, merges = [], 
       images: imagePaths(`${end.data?.why ?? ''} ${end.data?.summary ?? ''}`) });
   }
   for (const m of merges) out.push({ key: `m${m.id}`, ts: m.at, cat: 'merge', kind: 'merged', dlv: m.dlv, lane: m.lane, stages: m.stages, pr: m.pr });
-  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, start: Date.parse(startTs(r) ?? ''), end: runEndMs(r) || null }))
+  const checkins = runs.filter(r => r.data?.kind === 'checkin').map(r => ({ id: r.id, ts: startTs(r), start: Date.parse(startTs(r) ?? ''), end: runEndMs(r) || null, lost: runEnd(r)?.ev === 'lost' }))
     .filter(c => Number.isFinite(c.start));
-  ledger.forEach((e, i) => { if (e.kind === 'check-in' && e.ts) out.push({ key: `l${i}`, ts: e.ts, cat: 'checkin', kind: 'checkin', ckrun: checkinRunAt(e.ts, checkins), line: null }); });
+  ledger.forEach((e, i) => { if (e.kind !== 'check-in' || !e.ts) return; const c = checkinRunAt(e.ts, checkins);
+    out.push({ key: `l${i}`, ts: c?.ts ?? e.ts, entry: e.ts, cat: 'checkin', kind: 'checkin', ckrun: c?.id ?? null, line: null }); });
   for (const n of needs) {
     out.push({ ...n, key: `n${n.id}`, ts: n.created ?? null, cat: 'needs', kind: n.type });
   }
@@ -336,8 +339,8 @@ function card(e, ctx) {
   if (e.kind === 'interrupt') return `<span class="line">stopped by you · ${at}</span>`;
   if (e.kind === 'stop' && e.error) return `<span class="line bad">${esc(e.error)} · ${at}</span>`;
   if (e.kind === 'stop') return `<span class="line">chat ${e.why === 'idle' ? 'idle - stopped; the next message resumes it' : `stopped (${esc(e.why ?? '?')}${fin(e.code) ? ` ${e.code}` : ''})`} · ${at}</span>`;
-  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.ts)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
-    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.ts), ctx, g)}</div></details>`;
+  if (e.kind === 'checkin') return `<details class="ck" data-ck="${esc(e.entry)}"${ctx.open?.has?.(e.key) ? ' open' : ''}><summary class="line" title="Show the check-in">check-in${e.ckrun ? ` ${rid(e.ckrun)}` : ''} · ${at} · ${e.line ? line(e.line, ctx) : 'no run record'}<span class="ckmark">${icon('right', 12)}${icon('down', 12)}</span></summary>`
+    + `<div class="ck-full">${checkinBody(ctx.full?.get?.(e.entry), ctx, g)}</div></details>`;
   if (e.kind === 'run-start') { const w = [e.executor, SHORT(e.model), e.effort].filter(Boolean).join(' · '); return runLine(e, ctx, 'dot', esc(w), w); }
   if (e.kind === 'run-end') { const [ic, c] = END[e.outcome] ?? ['stop', 'idle'];
     const did = e.pr ? `opened PR #${e.pr}` : null, said = [did, e.why].filter(Boolean);

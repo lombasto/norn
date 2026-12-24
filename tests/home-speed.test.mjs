@@ -79,13 +79,13 @@ test('the thread names a dwarf by id (the answer\'s dwarves map holds each look 
     assert.deepEqual(Object.keys(d.dwarves).sort(), DW);
     assert.deepEqual(d.dwarves[DW[0]], { id: DW[0], name: 'Harvald Marblekeg', look: LOOK });
     assert.ok(ck.every(e => !('headline' in e) && !('subs' in e) && e.line), 'a check-in row: its facts line, not the ledger text');
-    const at = ck.at(-1), x = (await f.get(`${U}&part=checkin&ts=${encodeURIComponent(at.ts)}`)).data;
+    const at = ck.at(-1), x = (await f.get(`${U}&part=checkin&ts=${encodeURIComponent(at.entry)}`)).data;
     assert.equal(x.entries.length, 1);
     assert.match(x.entries[0].headline, /^reviewed RUN-/); assert.equal(x.entries[0].subs.length, 12);
     const bad = await f.get(`${U}&part=checkin`); assert.equal(bad.status, 400, 'part=checkin needs its ts');
     assert.equal((await f.get(`${U}&part=nope`)).status, 400, 'an unknown part is refused');
     // the page: a row's dwarf drawn from the map; an open check-in shows its loaded text, a closed one has none to show
-    const html = renderThread(d.events, { project: 'kestrel', dwarves: d.dwarves, open: new Set([at.key]), full: new Map([[at.ts, x.entries]]) });
+    const html = renderThread(d.events, { project: 'kestrel', dwarves: d.dwarves, open: new Set([at.key]), full: new Map([[at.entry, x.entries]]) });
     assert.match(html, /data-dwarf="harvald-marblekeg"><span class="dwarf-tile"/);
     const li = html.slice(html.indexOf(`data-key="${at.key}"`)); assert.match(li.slice(0, li.indexOf('</li>')), /clause11 /);
     const other = ck[0], lo = html.slice(html.indexOf(`data-key="${other.key}"`)); assert.match(lo.slice(0, lo.indexOf('</li>')), /data-ck="/, 'a closed one loads on its first open');

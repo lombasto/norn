@@ -67,8 +67,8 @@ test('C2 homeEvents: the chat thread, check-in ledger lines, run starts / ends, 
   const needs = [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }];
   const ev = homeEvents({ thread, runs, merges, opened: new Map([['RUN-8', 41]]), ledger, needs });
   assert.deepEqual(ev.map(e => [e.cat, e.kind]), [
-    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['run', 'run-start'], ['run', 'run-end'],
-    ['run', 'run-start'], ['run', 'run-end'], ['checkin', 'checkin'], ['needs', 'question'], ['run', 'run-end'], ['merge', 'merged'], ['chat', 'stop']]);
+    ['chat', 'segment'], ['chat', 'you'], ['chat', 'tool'], ['chat', 'tool'], ['chat', 'controller'], ['run', 'run-start'], ['checkin', 'checkin'], ['run', 'run-start'], ['run', 'run-end'],
+    ['run', 'run-start'], ['run', 'run-end'], ['needs', 'question'], ['run', 'run-end'], ['merge', 'merged'], ['chat', 'stop']]);
   // the one merge row is the recorded merge, at GitHub's time; the MERGE run that ended six minutes before it only opened the PR
   assert.deepEqual(ev.filter(e => e.cat === 'merge'), [{ key: 'mDLV-1#1', ts: T(11), cat: 'merge', kind: 'merged', dlv: 'DLV-1', lane: 'gen', stages: ['R1'], pr: 41 }]);
   assert.equal(ev.find(e => e.kind === 'run-end' && e.run === 'RUN-8').pr, 41, 'the MERGE run says which PR it opened');
@@ -89,8 +89,8 @@ test('homeEvents: a run the sweep closed 40 min after it was lost stands in the 
     history: [{ ev: 'start', ts: T(from) }, { ev: 'lost', ts: T(lost), data: { why: 'no heartbeat' } }, { ev: 'end', ts: T(end), data: { outcome: 'crash', why: 'lost: no heartbeat' } }] });
   const other = { id: 'RUN-3', kind: 'run', created: T(1.5), state: 'running', data: { kind: 'checkin' }, history: [{ ev: 'start', ts: T(1.5) }] };
   const ev = homeEvents({ runs: [late('RUN-1', 'worker', 1, 5, 45), late('RUN-2', 'checkin', 2, 6, 46), other], ledger: [{ kind: 'check-in', ts: T(30), headline: 'x', subs: [] }], needs: [{ type: 'question', id: 'Q-1', title: 'pick', created: T(8), options: [] }] });
-  assert.deepEqual(ev.map(e => [e.kind, e.ts]), [['run-start', T(1)], ['run-end', T(5)], ['question', T(8)], ['checkin', T(30)]]);
-  assert.deepEqual([ev[1].outcome, ev[1].why, ev[3].ckrun], ['crash', 'lost: no heartbeat', 'RUN-3']);
+  assert.deepEqual(ev.map(e => [e.kind, e.ts]), [['run-start', T(1)], ['checkin', T(1.5)], ['run-end', T(5)], ['question', T(8)]]);
+  assert.deepEqual([ev[2].outcome, ev[2].why, ev[1].ckrun], ['crash', 'lost: no heartbeat', 'RUN-3']);
 });
 
 test('C2 renderThread on a fixture thread: every card kind, escaped text, shots through /api/file, filters hide by category, action cards disabled until C3', () => {
