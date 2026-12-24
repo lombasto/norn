@@ -168,12 +168,12 @@ export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watc
 // S2: shadow keeps it reporting; off and a level are Slop > Rules'); none for a gone one or a hook id with no switch of its own (o.fixed:
 // the server's list from scope.mjs HOOK_RULES)
 const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : x.kind === 'slop' ? (x.state === 'on' ? 'watch' : 'on') : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
-// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, a slop rule's level below BLOCK, the rule among those it backs
-const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.level = i.level; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
+// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, a slop rule's level below BLOCK or the languages it only watches, the rule among those it backs
+const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; if (i.level) x.level = i.level; if (i.watch_in) x.watch_in = i.watch_in; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
 // what a check stops now: one in watch, off or gone stops nothing ("a new finding holds the lane's merge" stood beside "watch"), so its words say
 // what it does when on; the register does not carry the level of a slop rule that is off, so its row says no more
 const stopsOf = x => {
-  const w = x.level ? `a new finding is reported and holds no merge (level ${x.level})` : x.what;
+  const w = x.level ? `a new finding is reported and holds no merge (level ${x.level})` : x.what + (x.watch_in ? ` (in ${x.watch_in.join(', ')} files it is only reported)` : '');
   if (x.state === 'gone') return 'nothing: the check is gone';
   if (x.state === 'on') return x.level ? `nothing: ${w}` : w;
   return x.state === 'off' && x.kind === 'slop' ? 'nothing while off' : `nothing while ${x.state === 'watch' ? 'in watch' : 'off'}; when on: ${w}`;

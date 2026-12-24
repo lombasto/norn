@@ -50,27 +50,30 @@ test('row 2: a rule the patch relevels shows both levels and names the patch as 
   assert.deepEqual(k12.patch, ['exclude'], 'a parameter the patch sets is named by its key');
   const k22 = byId(ruleTable({ projectDir: PROJ })).get('K22');
   assert.deepEqual([k22.state, k22.patch], ['watch', ['shadow']]);
-  assert.match(k22.levels, /^BLOCK built-in, BLOCK watch here, BLOCK on the PR job$/);
+  assert.equal(k22.levels, 'BLOCK (watch in ts, py, rs) built-in, BLOCK watch here, BLOCK (watch in ts, py, rs) on the PR job');
 });
 
 test('row 2b: a rule that gives its kinds of finding levels of their own says them: short beside the id, by name in the longer line', () => {
   const rows = byId(ruleTable()), pick = id => { const r = rows.get(id); return [r.level, r.base, r.pr, r.levels]; }, all = w => [w, w, w, w];
   assert.deepEqual(pick('LR'), all('BLOCK (no-evidence WARN)'));
-  assert.deepEqual(pick('K4'), all('BLOCK (tests-only export WARN)'));
+  // 24 December: ten rules read BLOCK alone in a project of Python and Rust, whose files they only watch
+  const k4 = 'BLOCK (tests-only export WARN, watch in py, rs, ts)'; assert.deepEqual(pick('K4'), ['BLOCK (tests-only export WARN)', 'BLOCK (tests-only export WARN)', k4, k4]);
+  assert.deepEqual([pick('K2'), pick('K19')], [['BLOCK', 'BLOCK', 'BLOCK (watch in py, rs, ts)', 'BLOCK (watch in py, rs, ts)'], all('WARN')], 'a finding at WARN holds nothing in any language');
   assert.deepEqual(pick('LJ').slice(0, 3), all('WARN (8 kinds BLOCK)').slice(1));
   assert.match(rows.get('LJ').levels, /^WARN \(no-unused-vars, .*no-console, .*parse, config-changed BLOCK\)$/);
   const line = (id, patch, copy = null) => { const d = mkTmp('slop-2b-'); putIn(d, { 'rules/slop/overrides.json': JSON.stringify({ [id]: patch }) }); return byId(ruleTable({ projectDir: d, copy })).get(id).levels; };
   assert.equal(line('LR', { level: 'WARN' }), 'BLOCK (no-evidence WARN) built-in, WARN here, BLOCK (no-evidence WARN) on the PR job');
   assert.equal(line('LR', { level: 'WARN' }, renderRulesCopy({ LR: { level: 'WARN' } }, {})), 'BLOCK (no-evidence WARN) built-in, WARN here, WARN on the PR job', 'the published copy carries it');
-  assert.equal(line('K4', { level: 'TREND' }), 'BLOCK (tests-only export WARN) built-in, TREND here, BLOCK (tests-only export WARN) on the PR job', 'an export only tests use too');
-  assert.equal(line('K4', { shadow: true }), 'BLOCK (tests-only export WARN) built-in, BLOCK (tests-only export WARN) watch here, BLOCK (tests-only export WARN) on the PR job');
+  assert.equal(line('K4', { level: 'TREND' }), `${k4} built-in, TREND here, ${k4} on the PR job`, 'an export only tests use too');
+  assert.equal(line('K4', { shadow: true }), `${k4} built-in, BLOCK (tests-only export WARN) watch here, ${k4} on the PR job`);
+  assert.equal(line('K2', { params: { shadow_langs: ['ts'] } }), 'BLOCK (watch in py, rs, ts) built-in, BLOCK (watch in ts) here, BLOCK (watch in py, rs, ts) on the PR job', 'two languages promoted here');
   assert.match(line('LJ', { level: 'WARN' }), /^WARN \(no-unused-vars, .*config-changed BLOCK\) built-in, WARN here, WARN \(8 kinds BLOCK\) on the PR job$/);
 });
 
 test('row 3: a rule the patch disables is a row that says off', () => {
   const k11 = byId(ruleTable({ projectDir: PROJ })).get('K11');
   assert.ok(k11, 'K11 is a row (effectiveRules drops it)');
-  assert.deepEqual([k11.state, k11.patch, k11.levels], ['off', ['enabled'], 'BLOCK built-in, off here, BLOCK on the PR job']);
+  assert.deepEqual([k11.state, k11.patch, k11.levels], ['off', ['enabled'], 'BLOCK (watch in ts, py, rs) built-in, off here, BLOCK (watch in ts, py, rs) on the PR job']);
 });
 
 test('the 30-day counts: new findings (distinct, by rule and its sub-rules) and the waivers in force', () => {
@@ -97,7 +100,7 @@ test('row 4: `norn slop rules --json` and the Rules part of /api/guard hold the 
     assert.deepEqual([byId(cli.rows).get('K16').found, byId(cli.rows).get('K16').waivers], [1, 1], 'the stored check and the waiver record');
     let text = ''; slopCmd(['rules'], { out: s => { text += s + '\n'; }, err: s => assert.fail(s), where });
     assert.match(text, /^K16 +WARN +BLOCK built-in, WARN here, BLOCK on the PR job · patch: level/m);
-    assert.match(text, /^K11 +off +BLOCK built-in, off here, BLOCK on the PR job · patch: enabled/m);
+    assert.match(text, /^K11 +off +BLOCK \(watch in ts, py, rs\) built-in, off here, BLOCK \(watch in ts, py, rs\) on the PR job · patch: enabled/m);
     assert.match(text, /^P-hide +BLOCK +BLOCK here, not on the PR job/m);
     assert.match(text, /slop rules: \d+ rules \(\d+ built-in, 2 project\), 4 patched \(K11 K12 K16 K22\), 1 off/);
   } finally { await f.done(); }
@@ -322,7 +325,7 @@ test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules 
   // the CLI reads the copy at main's tip of the project's repo
   const repo = copyRepo({ 'slop-rules.json': copy }, {});
   let text = ''; assert.equal(slopCmd(['rules'], { out: s => { text += s + '\n'; }, err: s => assert.fail(s), where: () => ({ project: { name: 'k', project_dir: PROJ, root: repo }, state: null }) }), 0);
-  assert.match(text, /^K11 +off +BLOCK built-in, off here, BLOCK on the PR job · patch: enabled .*· differs from slop-rules\.json at main$/m);
+  assert.match(text, /^K11 +off +BLOCK \(watch in ts, py, rs\) built-in, off here, BLOCK \(watch in ts, py, rs\) on the PR job · patch: enabled .*· differs from slop-rules\.json at main$/m);
   assert.doesNotMatch(text.split('\n').find(l => l.startsWith('K16 ')), /differs/);
   assert.match(text, /the PR job runs slop-rules\.json at main; 4 differ from it \(K11 K2 P-retired P-gone\): they hold here until the copy's PR lands/);
 });

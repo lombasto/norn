@@ -32,7 +32,7 @@ import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
-import { kindLevels } from './slop/kinds.mjs';
+import { kindLevels, watchedIn } from './slop/kinds.mjs';
 import { HOOK_RULES, hookRules, scopeOnFor, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
@@ -248,7 +248,7 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id), ks = r ? kindLevels(r) : []; return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && !ks.some(k => k.level === 'BLOCK' && !k.shadow) ? { level: ks[0].level } : {}) }; }   // a shadow rule reports, never holds: watch; one with no finding at BLOCK holds nothing either: its level
+    if (g.kind === 'slop') { const r = slop.on.get(id), ks = r ? kindLevels(r) : []; return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && !ks.some(k => k.level === 'BLOCK' && !k.shadow) ? { level: ks[0].level } : {}), ...(r && watchedIn(r) ? { watch_in: watchedIn(r) } : {}) }; }   // a shadow rule reports, never holds: watch; one with no finding at BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
       return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOnFor(p.policy, p)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };

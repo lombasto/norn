@@ -13,7 +13,7 @@ import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
 import { packOf, PACKS, LINTERS, masked } from './lang/index.mjs';
-import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath, growth, GROWTH_MEASURES, kindsOf, kindLevels } from './kinds.mjs';
+import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath, growth, GROWTH_MEASURES, kindsOf, kindLevels, watchedIn } from './kinds.mjs';
 import { model, SECRETS_RULE } from './voice.mjs';
 import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
@@ -160,13 +160,14 @@ export function effectiveRules({ projectDir = null, dir = RULES_DIR, copy = null
 }
 
 // a rule's level is what its findings get: "BLOCK (no-evidence WARN)" = every finding BLOCK but that kind's; three kinds or more of one level are a number unless full.
-// A BLOCK kind in watch says so (it holds nothing); 24 December: LR read "WARN", its file's own word, while each of its findings held the merge
-function levelText(r, full = false) {
+// A BLOCK kind in watch says so (it holds nothing), and with langs the languages in watch; 24 December: LR read "WARN", its file's own word, while each of its findings held the merge
+function levelText(r, full = false, langs = false) {
   const word = k => (k.shadow && !r.shadow && k.level === 'BLOCK' ? 'BLOCK watch' : k.level), [rest, ...kinds] = kindLevels(r), by = Map.groupBy(kinds.filter(k => word(k) !== word(rest)), word);
-  return word(rest) + (by.size ? ` (${[...by].map(([w, ks]) => `${ks.length > 2 && !full ? `${ks.length} kinds` : ks.map(k => k.sub).join(', ')} ${w}`).join(', ')})` : '');
+  const more = [...[...by].map(([w, ks]) => `${ks.length > 2 && !full ? `${ks.length} kinds` : ks.map(k => k.sub).join(', ')} ${w}`), ...(langs && watchedIn(r) ? [`watch in ${watchedIn(r).join(', ')}`] : [])];
+  return word(rest) + (more.length ? ` (${more.join(', ')})` : '');
 }
 // slop-rules-ui S1 (RM-39): the level with the rule's state - off, BLOCK, or "WARN watch" (shadow: it reports, never holds)
-const stateOf = r => (r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on'), levelWord = (r, full) => (r.enabled === false ? 'off' : levelText(r, full) + (r.shadow ? ' watch' : ''));
+const stateOf = r => (r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on'), levelWord = (r, full) => (r.enabled === false ? 'off' : levelText(r, full, true) + (r.shadow ? ' watch' : ''));
 // the three levels in one line (r patched, b as its file has it, pr the PR job's word, null = not run there): a machine rule never runs there
 function levelsLine(r, b, patched, pr) {
   const here = levelWord(r), was = levelWord(b, true), job = pr ? `${pr} on the PR job` : 'not on the PR job';
