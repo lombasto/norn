@@ -4,7 +4,7 @@
 import { whoLoads } from './docparts.mjs';
 
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
-// suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (the Guard lists every finding)
+// suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (Slop lists every finding)
 // context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
 // items of each launch profile (the card "Loaded, never called"; the rest counted, and in the figures)
 export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 };

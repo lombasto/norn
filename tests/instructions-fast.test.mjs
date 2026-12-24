@@ -72,7 +72,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
   const html = renderTab('context', { ...s, sub: 'checks', refreshing: false, ...parts });
   assert.doesNotMatch(html, /id="ins-refreshing"/); assert.doesNotMatch(html, /inspart">loading/);
   assert.match(html, /data-go="slop" data-gosub="fix"/, 'S5: Hints + Tighten moved to Slop, one link away');
-  assert.match(html, /showing 120 of 300/);
+  assert.match(html, /showing 120 of 300 · Slop lists every one/, 'no page is called the Guard');
   assert.match(html, /id="ins-repeats"/); assert.doesNotMatch(html, /id="ins-ladder"/, 'H3: the ladder (its rules and their findings) left for Docs > Rules');
   // loadTab: the summary; parts already fetched for this view (same project + at) paint at once (S3: a file opens in the Docs reader)
   const got = [];
