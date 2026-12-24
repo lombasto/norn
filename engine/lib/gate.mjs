@@ -47,6 +47,8 @@ export function noteSkip(state, why, due = null) {
 }
 /** a tick of the scheduler came: the interval in machine.json does not say that one does, it stays there without a scheduler (norn setup --no-scheduler, norn sched remove) */
 export const noteScheduled = state => writeGate(state, { ...readGate(state), scheduled_at: new Date().toISOString() });
+/** do they come, every so many minutes? One was here within two intervals: what the last one wrote stays after the schedule is gone. The one rule for a named next check-in */
+export const ticksCome = (gate, every, now = Date.now()) => every > 0 && now - Date.parse(gate?.scheduled_at) <= 2 * every * 60000;
 /** the due time in a gate file's text (noteCheckin, noteSkip); null = not known: no tick yet, or its last one could not say */
 export const dueIn = text => { try { return JSON.parse(text)?.last?.due ?? null; } catch { return null; /* no gate file yet, or a torn one: the next tick writes it */ } };
 /** META-CHECKIN-DIET R1: a debounce tick is spawned for `until` (one per window; the next check-in clears it) */

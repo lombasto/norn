@@ -20,7 +20,7 @@ import { githubRepo } from '../../lib/overlap.mjs';
 import { tailA } from '../../lib/agents.mjs';
 import { workInit, onWork } from '../../lib/progress.mjs';
 import { loginHolds } from '../../lib/authguard.mjs';
-import { gateFile } from '../../lib/gate.mjs';
+import { gateFile, ticksCome } from '../../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../../lib/lanenew.mjs';
 import { proposalOf } from '../../lib/adopt.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../../lib/holds.mjs';
@@ -64,7 +64,7 @@ export default cx => {
       const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
       const every = await cx.tickMin(), t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
       if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';   // and none is due
-      else { if (g?.scheduled_at && every > 0 && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString(); if (g?.last?.verdict === 'skip') last = g.last; }
+      else { if (ticksCome(g, every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString(); if (g?.last?.verdict === 'skip') last = g.last; }
     }
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
