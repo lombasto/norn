@@ -35,18 +35,15 @@ export function readGate(state) {
   try { return JSON.parse(fs.readFileSync(gateFile(state), 'utf8')); } catch { return null; }
 }
 function writeGate(state, g) { atomicWrite(gateFile(state), JSON.stringify(g, null, 1), { dir: true }); }
-const keep = g => ({ skips: g?.skips || 0, skips_by_day: g?.skips_by_day || {}, ...(g?.paused_at ? { paused_at: g.paused_at } : {}) });
 /** the check-in `run` (started at `start`) is the new baseline; live = { band, rate_ok, quiet } it was launched under; forced / quiet_n = the
  * gate verdict it ran on (piece 3 backoff: a woken check-in stores quiet_n 0); mail = the verdict's mailFacts (open mail only: small);
  * due = the time the next one keeps, a skip has it too (tick.mjs: the end of the verdict's wait + the tick that finds it over): what the dashboard says */
 export function noteCheckin(state, { run, start, live = {}, budget = {}, forced = false, quiet_n = 0, mail = [], due = null }) {
-  const g = readGate(state);
-  writeGate(state, { ...keep(g), run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
+  const paused_at = readGate(state)?.paused_at;
+  writeGate(state, { ...(paused_at ? { paused_at } : {}), run, start, live, caps: capsOf(budget), forced: !!forced, quiet_n: forced ? quiet_n : 0, mail, last: { ts: start, verdict: 'checkin', due } });
 }
 export function noteSkip(state, why, due = null) {
-  const g = readGate(state) || {}, ts = new Date().toISOString(), day = ts.slice(0, 10);
-  writeGate(state, { ...g, skips: (g.skips || 0) + 1, skips_by_day: { ...(g.skips_by_day || {}), [day]: ((g.skips_by_day || {})[day] || 0) + 1 },
-    last: { ts, verdict: 'skip', why, due } });
+  writeGate(state, { ...readGate(state), last: { ts: new Date().toISOString(), verdict: 'skip', why, due } });
 }
 /** the due time in a gate file's text (noteCheckin, noteSkip); null = not known: no tick yet, or its last one could not say */
 export const dueIn = text => { try { return JSON.parse(text)?.last?.due ?? null; } catch { return null; /* no gate file yet, or a torn one: the next tick writes it */ } };

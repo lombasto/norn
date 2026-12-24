@@ -21,6 +21,7 @@ import { follow, successorOf } from './after.mjs';
 import { LIVE } from './runchain.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { NID } from './nid.mjs';
+import { localDay } from './clock.mjs';
 
 // records.mjs validates a collision action's why at max 600 (`str(d.why, 'why', { max: 600 })`, no exported constant): a longer why
 // threw a RecordError and aborted the whole tick, so every why built here stays at or under this
@@ -570,12 +571,12 @@ export function collideReport(cases, { since = 0, now = Date.now(), baseline = [
 }
 /** the report in lines */
 export function reportLines(rep) {
-  const out = [`collide report since ${rep.since.slice(0, 10)}: ${says(rep.rows.reduce((s, r) => s + r.cases, 0), 'case')}`];
+  const out = [`collide report since ${localDay(rep.since)}: ${says(rep.rows.reduce((s, r) => s + r.cases, 0), 'case')}`];
   if (rep.rows.length) out.push('kind / reaction: cases, automatic, as recommended, changed, undone; held min (median); merges clean / conflict / unknown, open; real yes / no / unruled; resolve tokens; duplicate min');
   for (const r of rep.rows) out.push(`  ${r.kind} / ${r.reaction}: ${r.cases}, ${r.automatic} auto, ${r.confirmed} as recommended, ${r.changed} changed, ${r.undone} undone; held ${r.held_med ?? '-'}; ${r.clean} clean / ${r.conflict} conflict / ${r.unknown} unknown, ${r.open} open; real ${r.real.yes} / ${r.real.no} / ${r.real.unruled}; ${r.resolve_tokens} resolve tokens; ${r.duplicate_min} duplicate min`);
   for (const w of rep.weeks) out.push(`week of ${w.week}: ${says(w.cases, 'case')}; port commits on held pairs ${w.held_port_commits} (target 0); owner cards outside lead ${w.owner_cards} (target at most 1); check-in cards ${w.checkin_cards}`);
   const b = rep.baseline;
-  out.push(`baseline (replay since ${rep.since.slice(0, 10)}): ${says(b.pairs, 'pair')} collided with no reaction, ${says(b.port_commits, 'port commit')}, ${says(b.conflicts, 'landing conflict')}, ${b.resolve_tokens} resolve tokens`);
+  out.push(`baseline (replay since ${localDay(rep.since)}): ${says(b.pairs, 'pair')} collided with no reaction, ${says(b.port_commits, 'port commit')}, ${says(b.conflicts, 'landing conflict')}, ${b.resolve_tokens} resolve tokens`);
   for (const p of b.rows) out.push(`  ${replayLine(p)}`);
   return out;
 }

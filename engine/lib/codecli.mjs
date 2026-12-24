@@ -154,7 +154,7 @@ function signalsCmd(f, state, { out, err }) {
   try { s = readSignals(state); } catch (e) { err(`error: code signals: ${e.message}`); return 2; }
   if (!s) { err('error: code signals: none stored yet (`norn code history` writes them; the tick starts it when the sha moves)'); return 2; }
   const head = { sha: s.sha, at: s.at, basis: s.basis, window: s.window, fixes: s.fixes }, na = s.fixes.status === 'measured' ? null : `n/a (${s.fixes.reason})`;
-  const stamp = `${s.basis} from git at ${s.sha}, ${s.at.slice(0, 16)} · window ${s.window.days} days (${s.window.from} to ${s.window.to}) · ${s.landings} landings, ${s.batches_skipped} batches skipped`;
+  const stamp = `${s.basis} from git at ${s.sha}, ${s.at.slice(0, 16)}Z · window ${s.window.days} days (${s.window.from} to ${s.window.to}) · ${s.landings} landings, ${s.batches_skipped} batches skipped`;
   if (top) {
     const rows = Object.entries(s.files).filter(([, x]) => x.fix_first !== null).sort(([a, x], [b, y]) => y.fix_first - x.fix_first || y.importance - x.importance || (a < b ? -1 : 1)).slice(0, top);
     if (f.json) { out(JSON.stringify({ ...head, files: rows.map(([file, x]) => ({ file, ...x })) })); return 0; }
@@ -268,7 +268,7 @@ function graphArgs(verb, argv) {
 }
 const stampLine = s => `at ${s.commit.slice(0, 12)} (${ageOf(s.age_s)}), ${s.exact ? 'exact' : `asked ${s.asked}`}${s.worktree ? `, worktree (${s.dirty.length} changed)` : ''}`;
 const statusLines = s => [`norn-code: ${s.built ? 'built' : `not usable: ${s.why}`} (${s.binary}), store schema ${s.store_schema} at ${s.store}`, `head: ${s.head ?? 'none indexed'}`,
-  ...s.indexed.map(e => `  ${e.commit.slice(0, 12)} ${e.indexed_at.slice(0, 16)} ${e.counts?.files ?? '?'} files, ${e.counts?.edges ?? '?'} edges, parsed ${e.parsed}, ${e.ms} ms`)].join('\n');
+  ...s.indexed.map(e => `  ${e.commit.slice(0, 12)} ${e.indexed_at.slice(0, 16)}Z ${e.counts?.files ?? '?'} files, ${e.counts?.edges ?? '?'} edges, parsed ${e.parsed}, ${e.ms} ms`)].join('\n');
 const callerLine = x => `${String(x.depth).padStart(3)}  ${x.file}:${x.line}:${x.col}  ${x.how}${x.candidates > 1 ? ` of ${x.candidates}: ${x.targets.join(', ')}${x.more ? ` +${x.more} more` : ''}` : ''}  in ${x.caller ? x.caller.qual : '(top level)'}`;
 /** `norn code graph <verb>` -> exit code (0 answer, 2 usage, 3 n/a) */
 function graphCmd(argv, { out, err, where }) {

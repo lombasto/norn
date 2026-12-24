@@ -28,6 +28,7 @@ import { readJsonS } from './fsnap.mjs';
 import { HOME_RE } from './records.mjs';
 import { loadMachine, metaRoot } from './config.mjs';
 import { num } from './slop/loc.mjs';
+import { localDay } from './clock.mjs';
 
 export const SUMMARY = Object.freeze({ v: 1, head_chars: 600, max_words: 120, max_exports: 12, every_days: 7, max_input_tokens: 90000 });
 const CUTS = [SUMMARY.head_chars, 300, 150], PARTS = { for: 'What it is for', owns: 'What it owns', callers: 'What calls into it' };
@@ -236,8 +237,8 @@ export async function writeSummary({ project, state, repo, area, force = false, 
   if (F.ok === false) return { status: 'refused', why: F.why };
   if (!summaryAreas(F.graph, F.table).includes(area)) return { status: 'refused', why: `${area} is not an area of the map (norn code summary lists them)` };
   const x = areaInput({ graph: F.graph, table: F.table, index: F.index, area, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }), st = await readStore(state), had = st.areas[area];
-  if (had?.pinned) return { status: 'pinned', why: `pinned by ${had.pinned.by} on ${had.pinned.at.slice(0, 10)}: never overwritten (norn code summary unpin ${area} gives it back)` };
-  if (!force && had?.text && had.hash === x.hash) return { status: 'fresh', why: `written ${had.at.slice(0, 10)} from this same input: nothing spent (--force rewrites)` };
+  if (had?.pinned) return { status: 'pinned', why: `pinned by ${had.pinned.by} on ${localDay(had.pinned.at)}: never overwritten (norn code summary unpin ${area} gives it back)` };
+  if (!force && had?.text && had.hash === x.hash) return { status: 'fresh', why: `written ${localDay(had.at)} from this same input: nothing spent (--force rewrites)` };
   const refuse = async o => { await markTried(state, area, o.why, now); return { status: 'refused', ...o }; };
   if (x.over) return refuse({ why: `the input is ${num(x.tokens)} tokens, over the cap of ${num(F.cap ?? SUMMARY.max_input_tokens)} even with headers cut at ${x.cut} characters: nothing sent` });
   const r = route ?? summaryRoute({ project, machine });
@@ -307,8 +308,8 @@ export async function summaryCmd(argv, { out, err, where, facts = null, ask = nu
   const spent = rows.reduce((s, r) => ({ in: s.in + (r.tokens?.in ?? 0), out: s.out + (r.tokens?.out ?? 0) }), { in: 0, out: 0 });
   const at = r => (r.home ? ` at home ${r.home}` : '');   // another home's copy (readSummaries)
   const line = r => r.state === 'missing' ? `${r.area}  missing: not written yet (norn code summary write ${r.area})`
-    : r.state.startsWith('pinned') ? `${r.area}  ${r.state}: written by ${r.pinned.by} on ${r.pinned.at.slice(0, 10)}${at(r)}${r.state === 'pinned-stale' ? ': the area changed since, check it' : ''}`
-    : `${r.area}  ${r.state}: written ${r.at.slice(0, 10)} (${r.age_d} d ago) at ${String(r.commit).slice(0, 12)} by ${r.model}${at(r)}, headers cut at ${r.cut}, ${r.dropped} dropped; tokens ${num(r.tokens.in)} in, ${num(r.tokens.out)} out${r.state === 'stale' ? ': written before the last changes to its headers, exports or files' : ''}`;
+    : r.state.startsWith('pinned') ? `${r.area}  ${r.state}: written by ${r.pinned.by} on ${localDay(r.pinned.at)}${at(r)}${r.state === 'pinned-stale' ? ': the area changed since, check it' : ''}`
+    : `${r.area}  ${r.state}: written ${localDay(r.at)} (${r.age_d} d ago) at ${String(r.commit).slice(0, 12)} by ${r.model}${at(r)}, headers cut at ${r.cut}, ${r.dropped} dropped; tokens ${num(r.tokens.in)} in, ${num(r.tokens.out)} out${r.state === 'stale' ? ': written before the last changes to its headers, exports or files' : ''}`;
   out([`code summary: ${rows.length} area${rows.length === 1 ? '' : 's'}, tokens spent on the stored texts ${num(spent.in)} in, ${num(spent.out)} out`, ...rows.map(line), ...(area && rows[0].text ? ['', rows[0].text] : [])].join('\n'));
   return 0;
 }

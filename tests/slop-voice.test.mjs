@@ -19,6 +19,7 @@ import { hostWrite, hostRate, voiceFindings, voicePrecision, voiceReadsToday, RA
 import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { localMidnight } from '../engine/lib/clock.mjs';
 import { noToolRules } from './helpers/slop.mjs';
 
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -222,9 +223,9 @@ test('the daily cap: the reads of the day are counted from the stored checks; ov
   const state = mkTmp('slop-voice-cap-'), ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md'), pd = noToolRules(mkTmp('slop-voice-proj-'));   // the installed tools off (DEC-a-810)
   fs.writeFileSync(ans, answer([]));
   const route = { ...voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' }), cap: 2 };
-  hostWrite(state, { type: 'check', branch: 'feat/old', base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1, at: '2001-01-01T00:00:00.000Z' });
+  hostWrite(state, { type: 'check', branch: 'feat/old', base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1, at: new Date(localMidnight() - 1000).toISOString() });
   hostWrite(state, { type: 'check', branch: 'feat/w', base: 'b'.repeat(40), head: 'w'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1 });
-  assert.equal(voiceReadsToday(state), 1, 'only today (UTC) counts');
+  assert.equal(voiceReadsToday(state), 1, 'only today counts, from this PC\'s midnight');
   const was = process.env.FAKE_RESULT;
   process.env.FAKE_RESULT = ans;
   try {

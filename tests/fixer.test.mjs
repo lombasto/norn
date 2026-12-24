@@ -433,7 +433,7 @@ test('H6: the guarantor brief - read-only, Ready lines, the row, its breaks, the
   const b = guarantorBrief({ project: 'kestrel', row: STASH_ROW, breaks: [{ run: 'RUN-7', at: '2026-12-01T10:00:00Z', tool: 'Bash', target: 'git stash list' }], floor: { model: 'claude-opus-5-5', effort: '' } });
   for (const l of [/^Scope: none$/m, /^Tests: none$/m, /^Builds on: none$/m, /^Done: your FINAL message is the answer/m, /READ-ONLY: write no file/, /worker floor \(claude-opus-5-5 or a stronger Claude model\)/]) assert.match(b, l);
   assert.match(b, /- id: D-no-stash\n {2}source: CLAUDE\.md \(heading "Git"\)\n {2}class: mechanical/);
-  assert.match(b, /RUN-7 2026-12-01T10:00: Bash `git stash list` \(refused\)/, 'its breaks are the fixture\'s real cases');
+  assert.match(b, /RUN-7 2026-12-01T10:00Z: Bash `git stash list` \(refused\)/, 'its breaks are the fixture\'s real cases');
   assert.match(b, /## The kind: a hook rule on a command \(on: command\)/, 'the kind is picked by code and stated');
   for (const k of ['say', 'needles', 'fixture', 'program', 'explain']) {
     let m = null; try { compileHookRule({ ...skip(STASH_RULE, k), mode: 'on' }, 'PH-no-stash'); } catch (e) { m = e.message; }
@@ -741,7 +741,7 @@ test('H6-FIX: a slop pattern that does not compile is a failed answer, never a t
     /If this kind cannot express the rule, answer "not checkable: <the kind that could>"/]) assert.match(g, l);
   for (const l of [/bash -c/, /read-only form/, /<program> log --grep/, /`say` names/, /none recorded/]) assert.doesNotMatch(g, l);
   assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [] }), /\(0\)[^\n]*\n {2}- none recorded/);
-  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [{ run: 'RUN-5', at: '2026-12-01T10:00:00Z', target: 'b.py:2 import pyautogui', found: true }] }), /RUN-5 2026-12-01T10:00: `b\.py:2 import pyautogui` \(a slop finding\)/);
+  assert.match(guarantorBrief({ project: 'kestrel', row: SLOP_ROW, breaks: [{ run: 'RUN-5', at: '2026-12-01T10:00:00Z', target: 'b.py:2 import pyautogui', found: true }] }), /RUN-5 2026-12-01T10:00Z: `b\.py:2 import pyautogui` \(a slop finding\)/);
 });
 
 const PY_ROW = { id: SLOP_ROW.id, source: 'CLAUDE.md', text: SLOP_ROW.text, class: 'mechanical' }, PY_DOC = H6B_CLAUDE.replace('## Hard stops', `${SLOP_ROW.text}\n\n## Hard stops`);

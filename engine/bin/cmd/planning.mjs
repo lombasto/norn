@@ -23,6 +23,7 @@ import { foldFacts, applyFold, undoFold, lanePolicy } from '../../lib/lifecycle.
 import { lanesState, laneWorld, roadmapLeft } from '../../lib/lanestate.mjs';
 import { plannedRows } from '../../lib/planned.mjs';
 import { fail } from '../../lib/clierr.mjs';
+import { localDay } from '../../lib/clock.mjs';
 import { PauseError, pauseRun } from '../../lib/pause.mjs';
 import { shapeUsage, where, fillIfQueued } from './shared.mjs';
 import { runCmd } from './run.mjs';
@@ -140,7 +141,7 @@ function collideHistory(pos, flags, env, out) {
   const pairs = replayPairs(sides, { cases, policy: P.policy }).map(x => ({ ...x, resolve_tokens: sides.find(s => s.dlv === x.b.dlv)?.resolve_tokens ?? 0 }));
   if (pos[0] === 'replay') {
     if (flags.json) { out(JSON.stringify({ since: new Date(since).toISOString(), pairs }, null, 1)); return 0; }
-    if (!pairs.length) out(`no pair of merged work collided since ${new Date(since).toISOString().slice(0, 10)}`);
+    if (!pairs.length) out(`no pair of merged work collided since ${localDay(since)}`);
     for (const x of pairs) out(replayLine(x));
     return 0;
   }

@@ -24,6 +24,7 @@ import { placeOf } from '../advisory.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
 import { originOf } from './classes.mjs';
+import { localMidnight } from '../clock.mjs';
 
 export const slopDir = state => path.join(state, 'slop');
 const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : JSON.parse(t); };   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
@@ -103,10 +104,10 @@ export const RATING = { rated: 20, block: 0.9, trend: 0.5 };
 export const ratedOf = rows => new Map(rows.map(r => [r.fp, r]));
 export const slopRatings = state => ratedOf(jsonLines(readText(ratingsFile(state))));
 const modelFinding = (state, fp) => slopChecks(state).flatMap(c => c.findings).find(f => f.fp === fp && f.voice) || null;
-/** the second voice's calls today (UTC), from the stored checks: the daily cap (policy.slop.voice_reads_per_day) counts these */
+/** the second voice's calls today, from the stored checks: the daily cap (policy.slop.voice_reads_per_day) counts these */
 export function voiceReadsToday(state, now = Date.now()) {
-  const day = new Date(now).toISOString().slice(0, 10);
-  return slopChecks(state).filter(c => String(c.at || '').slice(0, 10) === day).reduce((n, c) => n + (c.voice_reads || 0), 0);
+  const from = localMidnight(now);
+  return slopChecks(state).filter(c => Date.parse(c.at) >= from).reduce((n, c) => n + (c.voice_reads || 0), 0);
 }
 /** the unrated model findings of each branch's last check: [{ branch, run, findings }]; checks / rated (ratedOf): the dashboard's kept rows (store.mjs), else read */
 export function voiceFindings(state, { checks = slopChecks(state), rated = slopRatings(state) } = {}) {

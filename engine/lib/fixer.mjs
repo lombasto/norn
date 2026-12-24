@@ -377,7 +377,7 @@ const slopSchema = () => ['- `id`: P-<name> (its file name), `level`: one of ' +
   `- the pattern kind's parameters: patterns (regexes: one list, or lists by pack id), ${KIND_PARAMS.pattern.filter(k => k !== 'patterns').join(', ')}`,
   `- \`explain\`: { ${EXPLAIN.join(', ')} } in plain words`, '- `fixture`: { hit: { head: { "<file>": "<text>" } }, miss: { head: { "<file>": "<text>" } } }: hit holds the forbidden text, miss the near case'];
 const NO_HOME = /[A-Za-z]:[\\/]|\/(?:home|Users)\/|[\w.+-]+@[\w-]+\.[\w.]+/;
-const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16)}` : ''}: ${b.tool ? `${b.tool} ` : ''}\`${oneLine(b.target)}\`${b.watch ? ' (watch: would have stopped)' : b.found ? ' (a slop finding)' : ' (refused)'}`;
+const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16)}Z` : ''}: ${b.tool ? `${b.tool} ` : ''}\`${oneLine(b.target)}\`${b.watch ? ' (watch: would have stopped)' : b.found ? ' (a slop finding)' : ' (refused)'}`;
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 200);
 /** a slop row's breaks: the stored checks' new findings of its guarantor ids since a time, one per fingerprint (homes.mjs joinBreaks'
  *  count), newest first, in breakLine's form (found; a shadow finding would have stopped) */

@@ -184,7 +184,7 @@ export default cx => {
     for (const e of events) if (e.dwarf && !dwarves[e.dwarf]) dwarves[e.dwarf] = dwarfOf(byId.get(e.run));
     const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
     // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
-    const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
+    const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {};
     // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
     // S5: the seat by the hub's own rule (chatSeat: the pick, the thread's segment, the walk); its default model is its row's. The page gets the
     // rows without their exe (a machine path: the hub's config keeps it, the page has no use for it) and without the aliases (/model's)
@@ -198,7 +198,7 @@ export default cx => {
     const status = { ...chatStatus(p), executor: ex, model: pick?.model ?? dm, why: live ? seatWhy(live, ex) : null, first: live?.list[0] ?? null, ...(moved ? { moved } : {}), ...(away ? { away } : {}),
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live ? { ...live.choices, executors: live.choices.executors.map(({ exe, alias, ...c }) => c) } : null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, ctx_est: !!usageLine?.est, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
-      cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
+      cost: chatCost(lines, { perPct: m.usd_per_pct || null }) };
     // the Now view: its running runs' minutes, context and hand-off step from the runs page's light reader (home-speed S2: no lane rows,
     // no closure context; the whole Runs tree was a fifth of a warm answer and most of the first one)
     const nodes = await cx.use('runs').nowOf(p), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));

@@ -211,7 +211,7 @@ test('tick: second tick after the check-in exits skips (code 0, tick.log line, c
   assert.equal(r.code, 0); assert.match(r.msg, /skip: no change since RUN-1$/);
   assert.match(fs.readFileSync(path.join(state, 'tick.log'), 'utf8'), /skip: no change since RUN-1\n\S+ tick \S+ \([^)]*\): phases [^\n]+\n$/, 'the skip, then the tick\'s phase line (tick-speed S1)');
   const g = JSON.parse(fs.readFileSync(gateFile(state), 'utf8'));
-  assert.equal(g.run, 'RUN-1'); assert.equal(g.skips, 1); assert.equal(Object.values(g.skips_by_day)[0], 1);
+  assert.deepEqual([g.run, g.last.verdict], ['RUN-1', 'skip']);
   // records carry whole-second ts: a directive in the same second as RUN-1's start reads as seen by it (1 in 3 runs alone);
   // a real owner directive arrives after the check-in's start second
   while (new Date().toISOString().slice(0, 19) <= g.start.slice(0, 19)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);

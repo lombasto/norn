@@ -89,6 +89,7 @@ import { readingOf, writeLive, liveFile } from './liveusage.mjs';
 import { metaRoot } from './config.mjs';
 import { usageUsd } from './livecost.mjs';
 import { watchDir } from './watchdir.mjs';
+import { localMidnight } from './clock.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // S10a: a move by Norn's cause in words, for the carry-over (the page has its own copy, home.mjs CANT: that module also runs in the browser)
@@ -439,7 +440,7 @@ async function waitingCards(state) {
   return out;
 }
 /**
- * The chat's cost (SPEC sec. 4 "a cost line in the pane"): the turns of one day (`day` = a UTC YYYY-MM-DD, or `since` = ms) ->
+ * The chat's cost (SPEC sec. 4 "a cost line in the pane"): the turns since a time (ms; left out: this PC's midnight, "chat today") ->
  * { turns, tokens, usd, weekly_pct, estimate }. Tokens = each turn's own usage (the result line sums its model calls; the assistant
  * lines repeat a call's usage per content block, so usage lines are never summed). usd = the CLI's per-PROCESS running total taken as
  * deltas (reset at each start; C2 finding: summing it would count a process's turns again and again) - API-equivalent, not money on a
@@ -447,8 +448,7 @@ async function waitingCards(state) {
  * line's; livecost.usageUsd, the meter's one pricer) / the calibration's usd_per_pct: an ESTIMATE (null without a calibration).
  * RM-b-106 S4: unreported = the turns whose turn line has no usage (a CLI that reports no tokens): their tokens are not 0, they are unknown.
  */
-export function chatCost(lines, { day = null, since = null, perPct = null } = {}) {
-  const today = day ?? (since === null ? new Date().toISOString().slice(0, 10) : null);
+export function chatCost(lines, { since = localMidnight(), perPct = null } = {}) {
   let prev = 0, turns = 0, tokens = 0, usd = 0, list = 0, model = null, unreported = 0;
   for (const l of lines) {
     if (l.kind === 'start') { prev = 0; model = l.model ?? null; continue; }
@@ -456,7 +456,7 @@ export function chatCost(lines, { day = null, since = null, perPct = null } = {}
     if (l.kind !== 'turn') continue;
     const c = Number.isFinite(l.cost_usd) ? l.cost_usd : null, d = c === null ? 0 : c >= prev ? c - prev : c;
     if (c !== null) prev = c;
-    if (today !== null ? String(l.ts ?? '').slice(0, 10) !== today : !(Date.parse(l.ts ?? '') >= since)) continue;
+    if (!(Date.parse(l.ts ?? '') >= since)) continue;
     turns++; usd += d;
     const u = l.usage;
     if (u) {

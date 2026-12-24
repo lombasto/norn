@@ -162,7 +162,7 @@ export function auditCmd(argv, env, out, err) {
       if (flags.json) { out(JSON.stringify(v, null, 1)); return 0; }
       out(`${v.rule.mode}: ${v.rule.why}`);
       for (const t of v.triggers) out(`trigger ${t.key}: ${t.why}`);
-      for (const a of v.runs) out(`${a.id} ${a.created.slice(0, 16)} ${a.state}${a.outcome ? ' ' + a.outcome : ''}: ${a.accepted + a.declined + a.open} hunks (${a.accepted} accepted, ${a.declined} declined, ${a.open} open)`);
+      for (const a of v.runs) out(`${a.id} ${a.created.slice(0, 16)}Z ${a.state}${a.outcome ? ' ' + a.outcome : ''}: ${a.accepted + a.declined + a.open} hunks (${a.accepted} accepted, ${a.declined} declined, ${a.open} open)`);
       if (!v.runs.length) out('no audit has run yet: ' + v.command);
       return 0;
     }
