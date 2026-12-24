@@ -36,8 +36,8 @@ export const S_OUT = 8000;    // SAVINGS.md 3.1: the output of one summarising c
 const DAY = 86400000, ENDED = ['exited', 'killed', 'lost'], RANGE_UNITS = ['links', 'stage'], WHAT_IF_A = [570000, 967000];
 
 export const SAVINGS_METHOD = 'saved = the cost of the same work run as ONE plain session per unit of work (no hand-off) minus its actual cost. '
-  + 'Actual: every ended Claude run\'s model calls from its transcript (and its subagents\'), priced at the list price table; priced_ratio = that / the CLI\'s own cost_usd, '
-  + 'shown because the price table is an estimate. Plain: the unit\'s sessions in start order as one session - each call keeps its output, input and cache write and reads '
+  + 'Actual: every ended Claude run\'s model calls from its transcript (and its subagents\'), priced at the list price table; priced_ratio = that / the CLI\'s own cost_usd, both '
+  + 'over the runs with one of their own, shown because the price table is an estimate. Plain: the unit\'s sessions in start order as one session - each call keeps its output, input and cache write and reads '
   + 'from the cache the context the earlier sessions left (a later session\'s first write becomes a read); at A the harness compacts (one call reads the context and '
   + 'writes 8k output; the context is then the first context + 41k). Assumption: the plain session makes the same calls with the same outputs, it only carries more '
   + 'context; nothing recorded can test that. Range: unit = a resume chain or a lane + stage (each merge is a unit of its own); A = 200k, 570k or 967k (smallest, median, full window of the compactions '
@@ -299,7 +299,7 @@ export function formatSavings(s) {
     out.push(`  The work cost ${usd2(p.actual_usd)} in ${p.runs} runs. Run as one plain session per task, with no hand-off, the same model calls would have cost about ${usd0(p.plain.central)} (${rng(p.plain)}).`,
       `  saved about ${usd0(p.saved.central)} (${rng(p.saved)}) · check-ins cost ${usd2(p.checkins.usd)} (${p.checkins.ticks}) · net about ${sgn(p.net.central)} (${rng(p.net, sgn)})`,
       `  what if one plain session per lane: saved ${rng(p.what_if.lane)}; one for the whole project: ${rng(p.what_if.all)} (A ${k(p.what_if.a[0])} to ${k(p.what_if.a.at(-1))})`,
-      `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)} (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
+      `  priced / CLI cost: ${p.priced_ratio === null ? '-' : p.priced_ratio.toFixed(3)}, both over the runs with a CLI cost of their own (the price table is an estimate; the CLI's own figure ${usd2(p.cli_usd)})${p.unmeasured ? ` · not measured (${p.unmeasured}): no transcript` : ''}`);
     const multi = p.units.filter(u => u.sessions > 1), one = p.units.length - multi.length;
     if (multi.length) {
       out.push('  lane | stage                          sessions    actual  one plain session (range)        saved   peak context Norn / plain');

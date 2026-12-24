@@ -104,8 +104,9 @@ test('drop removes the hand-off tail a shell heredoc writes (the trace keeps 400
 test('a run that resumes its predecessor\'s session is out of priced_ratio: its CLI cost covers the whole session', () => {
   const dir = mkTmp('savings-ratio-'), runs = chain(dir);
   runs[1].data.session_id = runs[0].data.session_id; runs[1].end.cost_usd = 1 + 0.22308;   // the CLI's figure: RUN-1's $1 again + its own
-  const p = savingsOf([{ project: 'p', items: runs }], { now: NOW, projectsDir: path.join(dir, 'none') }).projects[0];
+  const s = savingsOf([{ project: 'p', items: runs }], { now: NOW, projectsDir: path.join(dir, 'none') }), p = s.projects[0];
   assert.equal(p.cli_usd, 2); close(p.priced_ratio, (0.24408 + 0.13048) / 2, 'RUN-1 and RUN-3 against their $1 each');
+  assert.match(formatSavings(s), /The work cost \$0\.60 in 3 runs\.[^]*priced \/ CLI cost: 0\.187, both over the runs with a CLI cost of their own \(the price table is an estimate; the CLI's own figure \$2\.00\)/);
 });
 
 test('a run with no transcript counts in unmeasured', () => {

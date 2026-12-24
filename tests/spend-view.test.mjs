@@ -348,6 +348,8 @@ test('Spend: the Saved chip opens the table per lane and stage, largest saving f
     assert.match(wi[0], /^What if \(not a saving Norn made\): one plain session per lane would have cost \$741 to \$1472 more; one for the whole project \$900 to \$2100 more \(compacting at 570k to 967k\)\.$/);
     assert.match(text(v), /Counted, not priced: 28 auto-resumes after a hand-off · resumes refused 1 cap · 2 sent back by the slop check/);
     assert.match(text(v), /not measured \(2\): no transcript/);
+    // beside "The work cost $130.10 in 97 runs" a ratio over other runs reads as wrong: 1.000 stood next to two sums 4 % apart
+    assert.match(text(v), /0\.993 priced \/ CLI cost, both over the runs with a CLI cost of their own · the CLI's own figure \$131\.00/);
     assert.match(v, /<details class="spend-method"><summary>How this is estimated<\/summary><p class="small">saved = the cost of the same work/);
     for (const s of ['about', ' to ']) assert.ok(text(v).includes(s), s);
   } finally { await f.done(); }
