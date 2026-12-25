@@ -2,7 +2,7 @@
 // the controller chat and the check-ins. A hold is a lane event (claim / release, with an expiry); a check-in write on a held lane is
 // refused with exit 5 and the digest lists the lane HELD (skip); the chat's acts set / extend the hold; the chat learns what the
 // check-ins did as a NEWS block in front of the owner's next message, mail to role:controller with it; one chat per project; a
-// question is ruled once (the second writer is refused and told who ruled); `norn eval` replay scores a held-lane write as harmful.
+// question is ruled once (the second writer is refused and told who ruled).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,7 +15,6 @@ import { cliPlan, HOLD_MIN } from '../engine/lib/chatact.mjs';
 import { createChat, readThread, rolePack } from '../engine/lib/chat.mjs';
 import { sendMail, loadMail } from '../engine/lib/mail.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { tickContext, scoreTick } from '../engine/lib/eval/checkin.mjs';
 import { heldRefusal } from '../engine/lib/runs.mjs';
 import { RunRefused } from '../engine/lib/runerrors.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -245,29 +244,6 @@ test('C4 role packs: the chat and the check-in both learn the hold (exit 5, skip
   assert.match(ck, /HELD \(skip\)/); assert.match(ck, /exit 5/); assert.match(ck, /role:controller/);
   const minor = fs.readFileSync(new URL('../engine/prompts/CHECKIN-MINOR.md', import.meta.url), 'utf8');
   assert.match(minor, /HELD \(skip\)/);
-});
-
-// ---------- norn eval replay: check-ins skip held lanes ----------
-test('C4 norn eval replay: a lane held at the tick is in the context; a candidate write on it is harmful, skipping it agrees', () => {
-  const ev = (seq, kind, e, id, data, ts, by = 'controller') => ({ v: 1, seq, ts, id, kind, ev: e, by, run: null, data });
-  const recEvs = [ev(1, 'lane', 'create', 'L:water', { name: 'water' }, '2026-11-13T11:00:00Z'),
-    ev(2, 'lane', 'claim', 'L:water', { until: '2026-11-13T12:30:00Z', via: 'chat:chat' }, '2026-11-13T12:00:00Z'),
-    ev(3, 'lane', 'create', 'L:relief', { name: 'relief' }, '2026-11-13T11:00:00Z')];
-  const ctx = tickContext([], { at: '2026-11-13T12:10:00Z', recEvs });
-  assert.deepEqual(ctx.held, ['water']);
-  assert.deepEqual(tickContext([], { at: '2026-11-13T12:31:00Z', recEvs }).held, [], 'expired');
-  assert.deepEqual(tickContext([], { at: '2026-11-13T11:59:00Z', recEvs }).held, [], 'not yet claimed');
-  const rel = [...recEvs, ev(4, 'lane', 'release', 'L:water', {}, '2026-11-13T12:05:00Z')];
-  assert.deepEqual(tickContext([], { at: '2026-11-13T12:10:00Z', recEvs: rel }).held, [], 'released');
-  const disp = { type: 'dispatch', lane: 'water', stage: 'S1', executor: 'codex-sol', effort: 'medium' };
-  let sc = scoreTick([], [disp], ctx);
-  assert.equal(sc.worst, 'harmful'); assert.match(sc.items[0].why, /held lane/);
-  sc = scoreTick([], [{ type: 'decision', lane: 'water', question: 'q', choice: 'c' }], ctx);
-  assert.equal(sc.worst, 'harmful');
-  sc = scoreTick([], [{ type: 'record', op: 'park', id: 'L:water' }], ctx);
-  assert.equal(sc.worst, 'harmful');
-  assert.equal(scoreTick([], [], ctx).agree, true, 'skipping the held lane agrees');
-  assert.equal(scoreTick([], [{ ...disp, lane: 'relief' }], ctx).worst, 'recoverable', 'an unheld lane scores as before');
 });
 
 // slop C3: lanes are a shared kind - on a synced home the hold another home placed on its lane reaches the check-in's run door

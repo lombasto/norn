@@ -405,7 +405,7 @@ export function heldRefusal(state, lane, caller, now = Date.now()) {
   const h = holdOf(loadShared(state, 'lane').items[laneId(lane, state)], now);
   if (h) throw new RunRefused(holdMessage(h), HELD_EXIT);
 }
-// META-CHECKIN-GUARDS R1 guard A (checkinguards.busyRefusal, the replay grader's too): a check-in's new run (start or --queue) on a
+// META-CHECKIN-GUARDS R1 guard A (checkinguards.busyRefusal): a check-in's new run (start or --queue) on a
 // worktree with a live writer is refused (exit 6) unless chained behind that worktree's runs (--after run:RUN-n:...); noted on the
 // check-in's run. A fill of a queued run is the launcher's, not the check-in's.
 export function busyDoor(o) {

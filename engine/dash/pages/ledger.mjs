@@ -10,12 +10,12 @@ import { SUB_CAP } from '../subviews.mjs';
 
 // RM-26: the mark "below floor" - a decision a check-in recorded while its run's model / effort was below the check-in floor
 // (records.mjs made_under.below_floor); RM-b-106 S12: the mark "not judged" - one on a model nobody judged (made_under.judged 'none': not
-// Claude's, no replay score then). The model is in the title and the drawer's "made under" line (a phone shows no title). Else unmarked.
+// Claude's). The model is in the title and the drawer's "made under" line (a phone shows no title). Else unmarked.
 const underWords = m => `${m.model}${m.executor ? ` on ${m.executor}` : ''}, effort ${m.effort ?? 'default'}`;
-const JUDGED_WORDS = { none: ' · not judged: no replay score when it was recorded', replay: ' · judged by a replay score', floor: ' · at or above the check-in floor' };
+const JUDGED_WORDS = { none: ' · not judged: the check-in floor ranks Claude models only', floor: ' · at or above the check-in floor' };
 export const decMark = r => { const m = r.data?.made_under;
   return m?.below_floor ? ` <span class="chip warn below-floor" title="${esc(`made under ${m.model}, effort ${m.effort ?? 'default'}`)}">below floor</span>`
-    : m?.judged === 'none' ? ` <span class="chip warn not-judged" title="${esc(`made under ${underWords(m)}: no replay score when it was recorded`)}">not judged</span>` : ''; };
+    : m?.judged === 'none' ? ` <span class="chip warn not-judged" title="${esc(`made under ${underWords(m)}: the check-in floor ranks Claude models only`)}">not judged</span>` : ''; };
 const underLine = m => esc(underWords(m) + (m.below_floor ? ' · below the check-in floor' : JUDGED_WORDS[m.judged] ?? ''));
 
 // the views live in this module (one per page: the acts flip them, a stream repaint keeps them)
