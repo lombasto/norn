@@ -25,14 +25,14 @@ const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf
  * a state with run RUN-1 whose worktree is on feat/x with one junk file (K15 BLOCK) past main. The check runs the real tools; these
  * tests are not about them, so the run's project (pdir) switches every installed one off (noToolRules, DEC-a-810): nothing is installed
  */
-function fixture({ policy = {} } = {}) {
+function fixture({ policy = {}, stage = 'S1' } = {}) {
   const root = mkTmp('meta-done-slop-'), state = path.join(root, 'state'), wt = path.join(root, 'wt'), pdir = noToolRules(path.join(root, 'project'));
   fs.mkdirSync(path.join(state, 'runs'), { recursive: true }); fs.mkdirSync(wt);
   git(wt, 'init', '-q', '-b', 'main'); git(wt, 'config', 'user.email', 't@t'); git(wt, 'config', 'user.name', 't'); git(wt, 'config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(wt, 'a.txt'), 'a\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'a');
   git(wt, 'checkout', '-q', '-b', 'feat/x');
   fs.writeFileSync(path.join(wt, 'a.txt.orig'), 'left by a merge\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'oops');
-  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', worktree: wt, policy: { ...policy, slop: { ...policy.slop, project_dir: pdir } } }));
+  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', stage, worktree: wt, policy: { ...policy, slop: { ...policy.slop, project_dir: pdir } } }));
   return { root, state, wt, pdir };
 }
 const norn = ({ root, state, wt, ans }, ...a) => spawnSync(process.execPath, [NORN, ...a], { cwd: wt, encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '', ...(ans ? { FAKE_RESULT: ans } : {}) }, windowsHide: true });
@@ -78,6 +78,19 @@ test('norn done with findings of the second voice: refused with the BLOCKs in on
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.existsSync(result(fx.state)), true);
   assert.deepEqual(slopAnswers(fx.state).map(a => [a.fp, a.branch, a.run]), [[ports, 'feat/x', 'RUN-1']]);
   assert.deepEqual(slopChecks(fx.state).map(c => c.voice_reads), [1, undefined], 'read once; the last DONE reads the check stored at its head');
+});
+
+test('norn done of a landing run: it wrote none of the code, so the second voice does not read it and none of its open findings refuses it', () => {
+  const voice = voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' }), fx = fixture({ stage: 'resolve', policy: { slop: { voice } } }), line = 'export const wait = 45000;';
+  git(fx.wt, 'rm', '-q', 'a.txt.orig'); fs.writeFileSync(path.join(fx.wt, 'b.mjs'), `${line}\n`); git(fx.wt, 'add', '-A'); git(fx.wt, 'commit', '-q', '-m', 'b');
+  const was = process.env.FAKE_RESULT; fx.ans = path.join(fx.root, 'answer.json');
+  fs.writeFileSync(fx.ans, JSON.stringify({ findings: [{ rule: 'M6', file: 'b.mjs', quote: line, why: 'a number nobody can set' }] }));
+  process.env.FAKE_RESULT = fx.ans;
+  try { assert.equal(endCheck({ repo: fx.wt, state: fx.state, projectDir: fx.pdir, voice, lane: 'x', run: 'RUN-0' }).asks.length, 1, 'the run that wrote it left it open'); } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; }
+  fs.writeFileSync(path.join(fx.wt, 'c.txt'), 'the merge\n'); git(fx.wt, 'add', '-A'); git(fx.wt, 'commit', '-q', '-m', 'merge');
+  const r = done(fx);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(slopChecks(fx.state).map(c => [c.run, c.voice_reads, c.findings.filter(f => f.voice).length]), [['RUN-0', 1, 1], ['RUN-1', undefined, 1]], 'not read again; the pull request still lists it');
 });
 
 test('norn done: stopped and handoff are never refused; slop off for the project = no check', () => {

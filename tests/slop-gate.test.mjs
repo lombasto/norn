@@ -204,7 +204,7 @@ test('D1 run end: a red Done check and a BLOCK go back as ONE resume carrying bo
   assert.equal((txt.match(/^resumed session /gm) || []).length, 1, 'one resume');
 });
 
-test('the second voice at the run end: a DONE that left its findings open gets ONE resume with them; the resumed run is not read, and nothing holds the branch', async () => {
+test('the second voice at the run end: a DONE that left its findings open gets ONE resume with them; the resumed run is not read, nothing holds the branch, and a landing is handed nothing', async () => {
   const state = mkTmp('meta-slopgate-voice-'), root = path.dirname(path.dirname(state));
   const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md'), ans = path.join(root, 'answer.json');
   fs.mkdirSync(repo);
@@ -218,14 +218,16 @@ test('the second voice at the run end: a DONE that left its findings open gets O
   const voice = { executor: 'fake', family: 'fake', mode: 'read-only', model: 'fake', effort: 'low', cap: 15 }, was = process.env.FAKE_RO_RESULT;
   process.env.FAKE_RO_RESULT = ans;
   try {
-    const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-      policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { voice, project_dir: noToolRules(path.join(root, 'proj')) } }, budget: {} }).run;
-    const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
-    await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
+    const start = (stage = null) => startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', stage, worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
+      policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { voice, project_dir: noToolRules(path.join(root, 'proj')) } }, budget: {} }).run, ends = id => waitFor(() => settled(loadState(state).items[id]), { what: `${id} ends` });
+    const id = start(), next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
+    await ends(next);
     assert.equal(loadState(state).items[id].resume.slop, 1);
     assert.match(fs.readFileSync(notes, 'utf8'), /The second voice, another model, read your diff\. 1 finding\(s\)[^]*M6 `b\.mjs:1`[^]*norn slop answer <id> --why/);
     assert.equal(loadState(state).items[next].resume, undefined, 'left again: no second resume');
     assert.deepEqual([slopChecks(state).map(c => c.voice_reads ?? 0), slopHolds(state)], [[1], {}], 'one read; the resumed run ended at the same head');
+    const land = start('resolve'); await ends(land);
+    assert.equal(loadState(state).items[land].resume, undefined, 'the finding is still open, but a landing wrote none of the code');
   } finally { if (was === undefined) delete process.env.FAKE_RO_RESULT; else process.env.FAKE_RO_RESULT = was; }
 });
 

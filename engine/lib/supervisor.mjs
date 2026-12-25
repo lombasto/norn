@@ -684,10 +684,10 @@ function slopRuns() { return !(spec.kind === 'checkin' || spec.role === 'helper'
 function slopEnd(outcome) {
   if (!slopRuns()) return [];
   // RM-43: the model rules read a DONE once (mostly at its `norn done`), on the voice route the launch picked (policy.slop.voice), with the
-  // brief's lines; any other end hands its findings to nobody, so it spends no read
+  // brief's lines; any other end, and a landing's, hands their findings to nobody, so it spends no read
   let brief = null;
   try { brief = spec.brief ? fs.readFileSync(spec.brief, 'utf8') : null; } catch (e) { logLine(`slop: brief unreadable (${e.code}): the model rules read without it`); }
-  const projectDir = spec.policy?.slop?.project_dir, voice = outcome === 'done' ? spec.policy?.slop?.voice ?? null : false;
+  const projectDir = spec.policy?.slop?.project_dir, voice = outcome === 'done' && !isLandingStage(spec.stage) ? spec.policy?.slop?.voice ?? null : false;
   const check = () => {
     let c;
     // SloppaChoppa 2 S2: endCheck reads the check `norn done` stored at this head and rule set instead of running it twice
@@ -710,7 +710,7 @@ function slopEnd(outcome) {
   slopLast = c;
   // SloppaChoppa 2 S1c (SPEC 3.5, Q3 yes): what the rules' fix lists cover is fixed by code and committed on the lane branch (nothing
   // pushed), the new head checked; only the rest goes to the resume. Not again at a head whose fix was reverted (a resume's end).
-  const all = x => [...x.open, ...(outcome === 'done' ? x.asks : [])];
+  const all = x => [...x.open, ...x.asks];
   if (!c.open.length || revertedAt(state, c.branch, c.check.head)) return all(c);
   let f = null;
   try { f = autofixCommit({ repo: spec.worktree, base: c.check.base, open: c.open, rules: projectSlop({ projectDir }).rules, tool: makeTool(), off: fixOff(state) }); }
@@ -733,7 +733,7 @@ async function unfixEnd(dodHere) {
   if (!was.ok) { back(slopFix.to); logLine(`dod: red on the unfixed head ${slopFix.from.slice(0, 7)} too: the autofix stays`); return null; }
   try {
     const k = slopFix.check;
-    hostWrite(state, { ...k, type: 'check', blocks: k.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow) });
+    hostWrite(state, { ...k, type: 'check', voice_reads: 0, blocks: k.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow) });   // stored again, not read again
     const { off } = hostWrite(state, { type: 'outcome', branch: slopFix.branch, lane: spec.lane, run, head: slopFix.from, fix: slopFix.to, action: 'reverted', findings: slopFix.fixed });
     logLine(`slop: autofix reverted: the Done check is red on ${slopFix.to.slice(0, 7)} and green on ${slopFix.from.slice(0, 7)}; the branch is back there${off.length ? `; autofix OFF for ${off.join(', ')}` : ''}`);
   } catch (e) { logLine(`slop: the revert was not recorded: ${e.message.split('\n')[0]}`); }

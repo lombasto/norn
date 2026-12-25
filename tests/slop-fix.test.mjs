@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { loadRules } from '../engine/lib/slop/check.mjs';
 import { checkBranch } from '../engine/lib/slop/runend.mjs';
 import { planFixes, applyFixes, fixSubject } from '../engine/lib/slop/fix.mjs';
-import { hostWrite, slopChecks, slopHolds, slopOutcomes, fixOff } from '../engine/lib/slop/host.mjs';
+import { hostWrite, slopChecks, slopHolds, slopOutcomes, fixOff, voiceReadsToday } from '../engine/lib/slop/host.mjs';
 import { digestRow } from '../engine/lib/slop/daily.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
@@ -101,7 +101,7 @@ test('demotion: two reverts in the last ten fixes of a class switch it off, said
 // the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script, a .cjs:
 // under `norn tests run` the cache's read recorder rides NODE_OPTIONS (--import), and node's ESM loader then refuses a .txt script (exit 1);
 // a script names a built-in as node:fs, else K20 (bare import) adds a second BLOCK finding to the resume
-async function runEnd(chk) {
+async function runEnd(chk, voice) {
   const state = mkTmp('meta-slopfix-run-'), root = path.dirname(path.dirname(state));
   const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md');
   fs.mkdirSync(repo); init(repo); commit(repo, { 'a.txt': 'a\n' }, 'a');
@@ -109,7 +109,7 @@ async function runEnd(chk) {
   const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.cjs': chk }, 'b');
   fs.writeFileSync(brief, 'mode: done\nScope: **\nTests: `node chk.cjs`\nDone: the check is green\n');   // the Ready lines it is queued with: the Done check reads the brief again (RM-a-117)
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    dod: { ready: { scope: ['**'], tests: '`node chk.cjs`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
+    dod: { ready: { scope: ['**'], tests: '`node chk.cjs`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { voice, project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
   return { state, wt, notes, head, id };
 }
 
@@ -140,4 +140,16 @@ test('run end: a fix that turns the Done check red is undone and its findings go
   assert.equal(read(wt, 'b.txt'), 'keep  \n');
   assert.deepEqual(slopOutcomes(state).map(o => [o.rule, o.action]), [['K1', 'autofix'], ['K1', 'reverted'], ['K1', 'resume']], 'the resume\'s end does not fix the same head again');
   assert.match(fs.readFileSync(notes, 'utf8'), /Norn's slop check found 1 BLOCK finding\(s\)[^]*- K1 `b\.txt:1`/);
+});
+
+test('run end: the check stored again when a fix is undone does not count the second voice\'s read twice', async () => {
+  const ans = path.join(mkTmp('meta-slopfix-ans-'), 'answer.json'), was = process.env.FAKE_RO_RESULT;
+  fs.writeFileSync(ans, JSON.stringify({ findings: [] })); process.env.FAKE_RO_RESULT = ans;   // the worker and the voice are both the fake executor: read-only, the voice alone answers from the file
+  try {
+    const { state, head, id } = await runEnd("process.exit(require('node:fs').readFileSync('b.txt', 'utf8') === 'keep  \\n' ? 0 : 1)\n", { executor: 'fake', family: 'fake', mode: 'read-only', model: 'fake', effort: 'low', cap: 15 });
+    const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
+    await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
+    assert.ok(slopChecks(state).filter(c => c.head === head).length > 1, 'checked, then stored again');
+    assert.equal(voiceReadsToday(state), 1);
+  } finally { if (was === undefined) delete process.env.FAKE_RO_RESULT; else process.env.FAKE_RO_RESULT = was; }
 });

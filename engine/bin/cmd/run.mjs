@@ -431,7 +431,7 @@ export async function doneSlop(state, run, out, err, { parts = null, rust = {} }
   }
   let c, brief = null;
   try { brief = spec.brief ? fs.readFileSync(spec.brief, 'utf8') : null; } catch { /* the model rules read without it, as at the run end */ }
-  try { c = endCheck({ repo: spec.worktree, state, projectDir: pd, voice: spec.policy?.slop?.voice ?? null, brief, lane: spec.lane, run, after: spec.slopOf ?? spec.dodOf ?? null }); }
+  try { c = endCheck({ repo: spec.worktree, state, projectDir: pd, voice: isLandingStage(spec.stage) ? false : spec.policy?.slop?.voice ?? null, brief, lane: spec.lane, run, after: spec.slopOf ?? spec.dodOf ?? null }); }
   catch (e) { err(`slop: could not check (${e.message.split('\n')[0]}): the run end checks the branch again`); return false; }
   const list = c ? [...c.open, ...c.asks] : [];
   if (!list.length) return false;
