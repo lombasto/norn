@@ -313,7 +313,7 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     body =fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
-  const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [] });
+  const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [], asks: [] });
   const stateDir = mkTmp('meta-slop-measure-dlv-');
   record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: dir, branch: 'feat/ok', tip: head, delivers: 'work' } }, { views: false });
   const [r] = openPrs({ repo: dir, wt, stateDir, branches: ['feat/ok'], git: ghGit, gh, door });
