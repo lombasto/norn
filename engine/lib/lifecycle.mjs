@@ -234,6 +234,15 @@ function foldSources(mine) {
   }
   return out.map(x => { const buf = fs.readFileSync(x.path); return { ...x, path: fwd(x.path), text: buf.toString('utf8'), sha256: sha(buf) }; });
 }
+/** step 3 of a fold: the open items that link the folded lane link lane K too (their link to it and every record that names it stay) -> { linked: [id], links_refused: [why] }.
+ *  An item of another home takes no second link while one of this home waits there (records.mjs): the queued runs have moved by now, so the fold goes on and says so */
+function linkKept(state, items, K, by) {
+  const linked = [], links_refused = [];
+  for (const [id, it] of items) if (it.state === 'open' && !it.links.includes(`lane:${K}`)) {
+    try { setLink(state, id, `lane:${K}`, true, by); linked.push(id); } catch (e) { if (!(e instanceof RecordError)) throw e; links_refused.push(e.message); }
+  }
+  return { linked, links_refused };
+}
 /**
  * steps 1 to 5 of a fold of lane B (f.lane) into f.into by role `by` -> the action's args, each step's before (the runs moved, the links
  * added, the lane's state before) for undoFold. Refuses (RunRefused) before any write when a queued run of B cannot move; the fold file
@@ -267,9 +276,7 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
     record(state, { kind: 'run', ev: 'withdraw', id: r.id, by, data: { intent: { kind: 'superseded', run: next }, why: reason, next } });   // lane-state S4b: every stop says its intent
     moved.push({ from: r.id, to: next, stage: spec.stage ?? null });
   }
-  // step 3: the items that link lane:B link lane:K too (lane:B and every record that names B stay)
-  const linked = items.filter(([, it]) => it.state === 'open' && !it.links.includes(`lane:${K}`)).map(([id]) => id);
-  for (const id of linked) setLink(state, id, `lane:${K}`, true, by);
+  const { linked, links_refused } = linkKept(state, items, K, by);
   // step 5: B archived when it has no commits of its own, else parked (the tick archives it by today's rule once they are on main).
   // The archive guard (records.mjs archiveGuard) holds a lane whose ended run no scan has read, and a pending fold is applied the tick
   // its run ended: the fold hands the guard the worktree it just read from git (onMain) - only when git answered. A guard that still
@@ -280,7 +287,7 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   if (!f.commits.length && was !== 'archived') try { record(state, { kind: 'lane', ev: 'archive', id: lid, by, data: { why: reason, rule: 'fold' } }, { onMain: f.read ? [f.worktree] : [] }); after = 'archived'; } catch (e) { if (!(e instanceof RecordError)) throw e; refusedWhy = e.message; }
   if (!after && (was ?? 'active') === 'active') { record(state, { kind: 'lane', ev: 'park', id: lid, by: ckRole(by), data: { why: reason } }); after = 'parked'; }
   return { lane: B, into: K, since_run, file: fwd(file), sources: sources.map(({ text: _t, ...s }) => s), moved, linked, lane_before: was, lane_after: after,
-    ...(refusedWhy ? { archive_refused: refusedWhy.slice(0, 300) } : {}), branch: f.branch, tip: f.tip, commits_n: f.commits.length, commits: f.commits.slice(0, 20), keep_worktree: f.keepWt };
+    ...(links_refused.length ? { links_refused } : {}), ...(refusedWhy ? { archive_refused: refusedWhy.slice(0, 300) } : {}), branch: f.branch, tip: f.tip, commits_n: f.commits.length, commits: f.commits.slice(0, 20), keep_worktree: f.keepWt };
 }
 /** SPEC 4A.4 undo of an applied fold (its args a): B unarchived or unparked, the moved runs that have not started withdrawn and B's own
  *  queued again from their kept specs, the links the fold added taken off; the prompt line goes with the undone action, the fold file stays
@@ -303,12 +310,16 @@ export function undoFold(state, a, { col, by }) {
     out.push(`${m.from} queued again on lane ${a.lane} as ${next}`);
   }
   const R = loadRoadmap(state);
-  for (const id of a.linked || []) if (R.items[id]?.links.includes(`lane:${a.into}`)) setLink(state, id, `lane:${a.into}`, false, by);
+  for (const id of a.linked || []) {
+    const it = R.items[id], waits = it?.pending?.find(e => e.ev === 'link');
+    if (it?.links.includes(`lane:${a.into}`)) setLink(state, id, `lane:${a.into}`, false, by);
+    else if (waits) out.push(`${id}: its link to lane ${a.into} waits for home ${waits.primary} and stays - take it off once that home has answered`);   // a link that no item holds yet cannot be taken off (records.mjs)
+  }
   if (a.tip && a.keep_worktree && git1(a.keep_worktree, ['merge-base', '--is-ancestor', a.tip, 'HEAD']) !== null)
     out.push(`a run on lane ${a.into} already merged ${a.branch ?? a.lane}: the merge commit stays; lane ${a.lane} continues from its own branch`);
   return out;
 }
-/** the tick's step: each pending fold whose live run has ended is applied by the role that ruled it -> [{ col, lane, into } | { col, refused }] */
+/** the tick's step: each pending fold whose live run has ended is applied by the role that ruled it -> [{ col, lane, into, links_refused? } | { col, refused }] */
 export function foldPass(state, { project = {}, now = new Date() } = {}) {
   const out = [], cfg = project.deliverables || {};
   for (const p of pendingFolds(casesOf(state))) {
@@ -317,7 +328,7 @@ export function foldPass(state, { project = {}, now = new Date() } = {}) {
     try {
       const args = applyFold(state, { col: p.col, by: p.by, why: p.why ?? `the pending fold of ${p.col}`, facts: f, now });
       caseAction(state, p.col, 'fold', { by: p.by, auto: false, args: { ...args, pending_of: p.i, ...(p.dec ? { dec: p.dec } : {}) }, why: p.why ?? undefined });
-      out.push({ col: p.col, lane: p.lane, into: p.into });
+      out.push({ col: p.col, lane: p.lane, into: p.into, ...(args.links_refused ? { links_refused: args.links_refused } : {}) });
     } catch (e) { if (!(e instanceof RunRefused) && !(e instanceof RecordError)) throw e; out.push({ col: p.col, refused: e.message }); }
   }
   return out;

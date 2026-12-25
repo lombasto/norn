@@ -263,7 +263,7 @@ function collideFold(state, col, flags, project, out) {
   }
   const a = applyFold(state, { col: col.id, by: flags.as, why: flags.why, facts: f });
   caseAction(state, col.id, 'fold', { by: flags.as, auto: false, args: { ...a, ...(dec ? { dec } : {}) }, why: flags.why });
-  out(`${col.id}: fold - lane ${lane} is folded into lane ${into}: ${a.file} (${a.sources.length} source${a.sources.length === 1 ? '' : 's'}, sha256 checked); ${a.moved.length} queued run${a.moved.length === 1 ? '' : 's'} moved${a.moved.length ? ` (${a.moved.map(m => `${m.from} -> ${m.to}`).join(', ')})` : ''}; lane ${lane} ${a.lane_after ?? a.lane_before}${a.commits_n ? `; ${a.commits_n} commit${a.commits_n === 1 ? '' : 's'} on ${a.branch} for lane ${into} to merge` : ''}${dec ? ` (${dec})` : ''}`);
+  out(`${col.id}: fold - lane ${lane} is folded into lane ${into}: ${a.file} (${a.sources.length} source${a.sources.length === 1 ? '' : 's'}, sha256 checked); ${a.moved.length} queued run${a.moved.length === 1 ? '' : 's'} moved${a.moved.length ? ` (${a.moved.map(m => `${m.from} -> ${m.to}`).join(', ')})` : ''}; lane ${lane} ${a.lane_after ?? a.lane_before}${a.commits_n ? `; ${a.commits_n} commit${a.commits_n === 1 ? '' : 's'} on ${a.branch} for lane ${into} to merge` : ''}${a.links_refused ? `; not linked to lane ${into}: ${a.links_refused.join('; ')}` : ''}${dec ? ` (${dec})` : ''}`);
   return 0;
 }
 

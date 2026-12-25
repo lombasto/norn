@@ -154,6 +154,21 @@ test('fold in a project of two homes: this home\'s items of the folded lane foll
   const R = loadRoadmap(f.state);
   assert.deepEqual([own, theirs].map(id => [R.items[id].links, R.items[id].pending?.length ?? 0]), [[['lane:web-runs', 'lane:web-nav'], 0], [['lane:a/web-runs'], 0]]);
 });
+// an item of another home takes one link of this home at a time, until that home answers. The fold moved the queued runs and stopped at the second one: no case
+// action, no lane state, and every later try stopped there too
+test('fold: an item of the other home whose last link still waits there does not stop the fold half-way; the fold says which item it could not link, its undo which link stays', () => {
+  const f = fixture(), home = (s, id) => { fs.mkdirSync(s, { recursive: true }); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify({ id, bare_home: 'a' })); };
+  const a = path.join(f.t, 'home-a'), to = path.join(f.state, 'homes', 'a'); home(a, 'a'); home(f.state, 'b'); f.nav(); const { queued } = f.runs(); f.hold();
+  const th = record(a, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'Web' } }).id;
+  const [free, busy] = ['runs', 'runs page'].map(title => record(a, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title, parent: th, links: ['lane:b/web-runs'] } }).id);
+  fs.mkdirSync(to, { recursive: true }); for (const x of ['home.json', 'roadmap.jsonl']) fs.copyFileSync(path.join(a, x), path.join(to, x));
+  record(f.state, { kind: 'item', ev: 'link', id: busy, by: 'controller', data: { links: ['lane:b/third'] } });
+  const col = f.case('item');
+  ok(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'one lane']), new RegExp(`folded into lane web-nav: .*; not linked to lane web-nav: ${busy} already has a pending link from home b`));
+  const [act] = f.acts(col), next = act.args.moved[0].to;
+  assert.deepEqual([act.action, act.args.linked, act.args.links_refused.length, f.items()[queued].state, f.items()[next].data.lane, f.lane$('web-runs').state], ['fold', [free], 1, 'withdrawn', 'web-nav', act.args.lane_after]);
+  ok(f.norn(['undo', col, '--as', 'controller', '--why', 'two lanes after all']), new RegExp(`${free}: its link to lane web-nav waits for home a and stays`));
+});
 
 test('fold: a lane with commits is the controller\'s and is parked, not archived; the prompt line names its commits and ends once a run on the kept lane ended DONE', () => {
   const f = fixture(), nav = f.nav(); f.hold();   // a started moved run that ends DONE would end the prompt line before the test reads it
