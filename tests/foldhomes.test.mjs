@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, fold, foldHomes, loadState, loadShared, readEvents, recordsFile, refreshViews, homeOf, RecordError, SHARED_KINDS, KINDS } from '../engine/lib/records.mjs';
+import { record, fold, foldHomes, loadState, loadShared, readEvents, recordsFile, refreshViews, homeOf, laneHere, RecordError, SHARED_KINDS, KINDS } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadMail, sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
 import { relayPass } from '../engine/lib/sync.mjs';
@@ -295,6 +295,27 @@ test('a question home a asked about a lane only b has holds that lane: nothing c
   assert.deepEqual(of(8).slice(0, 2), ['old', true], 'answered: finished, and its day has come');
 });
 
+// 1 December: home a parked its lane model-limits and home b made its own of that name, to go on there. Two questions of home a's check-in for b's next stage read as asked on a's parked copy: b's lane,
+// which waited for the owner's answer, stood as idle
+test('a lane that home b took over under its name: what home a writes on it from then on is about b\'s lane, on both homes; what a wrote before, and on a lane it took up again, is about its own', () => {
+  const { a, b, R, ask, meet } = twinLanes(), park = name => R(a, 'lane', 'park', 'controller', { why: 'given to home b' }, `L:a/${name}`), q = {};
+  for (const name of ['gift', 'loan']) { R(a, 'lane', 'create', 'controller', { name }); q[`${name}, before`] = ask(a, `${name}, before?`, name); park(name); q[`${name}, parked`] = ask(a, `${name}, parked?`, name); }
+  meet(); for (const name of ['gift', 'loan']) { R(b, 'lane', 'create', 'controller', { name }); q[`${name}, after`] = ask(a, `${name}, after?`, name); }
+  R(a, 'lane', 'archive', 'owner', { why: 'b builds it' }, 'L:a/gift'); R(a, 'lane', 'unpark', 'controller', { why: 'a goes on' }, 'L:a/loan'); meet();
+  const on = d => { const { items } = loadState(d); return Object.fromEntries(Object.entries(q).map(([k, id]) => [k, laneHere(items[id], homeOf(d), items)])); };
+  assert.deepEqual(on(b), { 'gift, before': 'a/gift', 'gift, parked': 'a/gift', 'gift, after': 'gift', 'loan, before': 'a/loan', 'loan, parked': 'a/loan', 'loan, after': 'a/loan' });
+  assert.deepEqual(on(a), { 'gift, before': 'gift', 'gift, parked': 'gift', 'gift, after': 'b/gift', 'loan, before': 'loan', 'loan, parked': 'loan', 'loan, after': 'loan' });
+  assert.deepEqual(laneRows(laneWorld(b)).filter(l => l.name === 'gift').map(l => [l.st.group, l.ask]), [['needs', q['gift, after']]]);
+});
+
+// two decisions of 20 November named a lane of home a that has no record; home b made its own of that name 15 days later. And the page writes a changed slop rule on the name slop-rules, a real lane on home a alone
+test('a record on a lane its home does not have is about the other home\'s only if that lane was there within a day, and only from a check-in or a controller', () => {
+  const { a, b, R, meet } = twinLanes(), dec = (d, by, lane) => R(d, 'decision', 'create', by, { lane, question: `on ${lane}`, choice: 'x', why: 'w' }), late = (d, name, now) => record(d, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }, { now: clock(now), views: false });
+  const soon = dec(a, 'checkin', 'soon'), old = dec(a, 'checkin', 'old'), page = dec(b, 'dashboard', 'rules'); R(a, 'lane', 'create', 'controller', { name: 'rules' }); const own = dec(b, 'checkin', 'rules');
+  late(b, 'soon', '2026-11-20T20:00:00Z'); late(b, 'old', '2026-12-05T10:00:00Z'); meet();
+  const { items } = loadState(b); assert.deepEqual([soon, old, page, own].map(id => laneHere(items[id], homeOf(b), items)), ['soon', 'a/old', 'rules', 'a/rules']);
+});
+
 test('the record list, the controller\'s tools, the generated lists, STATUS.md and the digest name the lane of a question or a decision the same, and a filter by lane finds that lane\'s alone', async () => {
   const { a, b, q, R, meet } = twinLanes(), lanes = { [q.theirs]: 'a/gen', [q.solo]: 'solo', [q.ours]: 'gen' }, far = '2027-11-20T10:00:00Z';
   R(a, 'question', 'say', 'owner', { text: 'what is a basin?', via: 'dashboard' }, q.theirs);
@@ -358,6 +379,11 @@ test('a run\'s question is posted though home a\'s lane of the same name asked t
   theirs(); assert.deepEqual(asks(), [title]);
   theirs({ file: 'C:/a/notes/gen/NOTES.md', section: 'Owner rulings needed', line: line + 40 }); assert.deepEqual(asks(), [title], 'another line');
   theirs({ file: 'C:/a/notes/gen/NOTES.md', section: 'Owner rulings needed', line }); assert.deepEqual(asks(), [], 'the same note, copied');
+  // home a asked it on a lane that it gave away afterwards: the lane goes on here with its questions, wherever the line stands by now
+  R(a, 'lane', 'create', 'controller', { name: 'gift' }); R(a, 'question', 'create', 'controller', { ...qData, title: 'gift: Where does the landed list live?', lane: 'gift', origin: { file: 'C:/a/notes/gift/NOTES.md', section: 'Owner rulings needed', line: line + 40 } });
+  const on = R(b, 'run', 'start', 'launcher', { kind: 'worker', executor: 'claude', lane: 'gift', stage: 'S2', notes: 'C:/b/notes/gift/NOTES.md' }), again = () => { meet(); return runAsks(loadState(b).items, on, { files: { 'NOTES.md': notes }, dir: 'C:/b/notes/gift', home: homeOf(b) }).map(x => x.data.title); };
+  R(b, 'run', 'end', 'launcher', { exit: 0, outcome: 'done' }, on); R(a, 'lane', 'park', 'controller', { why: 'given to home b' }, 'L:a/gift'); R(b, 'lane', 'create', 'controller', { name: 'gift' });
+  assert.deepEqual(again(), []); R(a, 'lane', 'unpark', 'controller', { why: 'a goes on' }, 'L:a/gift'); assert.deepEqual(again(), ['gift: Where does the landed list live?'], 'two lanes again');
 });
 
 test('a stage queued behind an answer: answered here, it waits for home a to write it, and asks you no more', () => {

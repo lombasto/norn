@@ -232,8 +232,7 @@ export const KINDS = {
 export const COLLIDE_KINDS = ['item', 'lead', 'goal', 'territory', 'resource', 'order', 'stale', 'any'];
 export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold', 'ring'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold; work-order W2: a ring release
 export const HOME_RE = /^[a-z][a-z0-9]{0,7}$/;
-// a lane is <name> (this home's) or <home>/<name> (another home's, or a home's own in an address)
-const LANE_REF = '(?:[a-z][a-z0-9]{0,15}/)?[A-Za-z0-9][A-Za-z0-9_.-]*';
+const LANE_REF = '(?:[a-z][a-z0-9]{0,15}/)?[A-Za-z0-9][A-Za-z0-9_.-]*';   // a lane is <name> (this home's) or <home>/<name> (another home's, or a home's own in an address)
 export const ITEM_LINK_RE = new RegExp(`^(?:dir:${NID('DIR')}|dec:${NID('DEC')}|q:${NID('Q')}|run:${NID('RUN')}|dlv:${NID('DLV')}`
   + `|lane:${LANE_REF}|branch:[A-Za-z0-9][A-Za-z0-9._/-]*|sha:[0-9a-f]{7,40}|doc:\\S.*)$`);
 export const HORIZONS = ['now', 'next', 'later'];
@@ -314,8 +313,7 @@ export function homeOf(stateDir) {
   const j = idFile(stateDir, 'home.json', HOME_RE);
   return j ? { id: j.id, bare_home: typeof j.bare_home === 'string' ? j.bare_home : null } : null;
 }
-// The prefix of a state dir's new ids: its home id, else none (a solo dir)
-export const idPrefix = stateDir => homeOf(stateDir)?.id ?? null;
+export const idPrefix = stateDir => homeOf(stateDir)?.id ?? null;   // the prefix of a state dir's new ids: its home id, else none (a solo dir)
 // A lane as typed (x = this home's lane, b/x = home b's) -> its id / mail address; In = the home id given (saves the read in a loop)
 const laneRef = (name, h) => (h && !String(name).includes('/') ? `${h}/${name}` : String(name));
 export const laneIdIn = (name, h) => 'L:' + laneRef(name, h);
@@ -324,17 +322,20 @@ export const laneAddrIn = (name, h) => 'lane:' + laneRef(name, h);
 /** a lane id -> the name as typed in this state dir (this home's lanes bare, another home's b/x) */
 export const laneNameIn = (id, h) => { const n = String(id).replace(/^L:/, ''); return h && n.startsWith(h + '/') ? n.slice(h.length + 1) : n; };
 export const laneName = (id, stateDir) => laneNameIn(id, homeOf(stateDir)?.id);
-/** the lane a question or a decision names, as this home types it. Each home writes its own lanes bare: the lane x of a question of home a is a/x here, never this home's own x. The other home's
- * lanes it can only write bare too (3.8), so where the asking home has no lane x it is the one of the home that has. it: with no id (not written yet), this home's; home: homeOf's | null (a solo dir) */
+/** the lane a question or a decision names, as this home types it. Each home writes its own lanes bare: the lane x of a question of home a is a/x here, not this home's own x. The other home's lanes
+ *  it can only write bare too (3.8), so x is the other home's once its own is given away, and where it has none: for a check-in or a controller (the pages write names that are no lane, slop-rules)
+ *  and a lane made within a day (a name comes back). it: with no id (not written yet), this home's; home: homeOf's | null (a solo dir) */
 export function laneHere(it, home, items) {
-  const l = it.data?.lane, by = (it.id && homeOfId(it.id, home?.bare_home)) ?? home?.id, has = h => items[laneIdIn(l, h)];
+  const l = it.data?.lane, by = (it.id && homeOfId(it.id, home?.bare_home)) ?? home?.id, at = it.created ? Date.parse(it.created) : Infinity;
   if (!home || typeof l !== 'string') return l;
   if (!lanesOn.has(items)) lanesOn.set(items, new Set(Object.keys(items).filter(k => k.startsWith('L:')).map(k => homePart(k.slice(2)))));
-  return laneNameIn(laneIdIn(l, has(by) ? by : [home.id, ...lanesOn.get(items)].find(has) ?? by), home.id);
+  const own = items[laneIdIn(l, by)], means = x => x && (own ? gaveAway(own, x) && Date.parse(x.created) <= at : (!it.by || CK.includes(it.by)) && Date.parse(x.created) <= at + 864e5);
+  return laneNameIn(laneIdIn(l, [home.id, ...lanesOn.get(items)].find(h => means(items[laneIdIn(l, h)])) ?? by), home.id);
 }
 const lanesOn = new WeakMap();   // a fold's items -> the homes with a lane in them
-// a role's mail address: role:checkin, or role:checkin@a in a home
-export const roleAddrIn = (role, h) => `role:${role}${h ? '@' + h : ''}`;
+/** lane x's home gave it to the home of lane y, which has its name: x was put aside before y was made and never taken up again */
+export const gaveAway = (x, y) => { const aside = x?.history.slice(x.history.findLastIndex(h => ['create', 'unpark', 'unarchive'].includes(h.ev)) + 1).find(h => ['park', 'archive'].includes(h.ev)); return !!aside && Date.parse(aside.ts) <= Date.parse(y?.created); };
+export const roleAddrIn = (role, h) => `role:${role}${h ? '@' + h : ''}`;   // a role's mail address: role:checkin, or role:checkin@a in a home
 export const roleAddr = (role, stateDir) => roleAddrIn(role, homeOf(stateDir)?.id);
 // The next number of a kind: a home counts its own prefix (the bare home also its bare ids), so RM-47 and RM-a-47 never both
 // exist; a solo dir: 1 + the max over every id of the kind
@@ -692,8 +693,7 @@ const list = (v, name, { req = false } = {}) => {
   if (!Array.isArray(v)) bad(`${name} must be a list`);
   if (req && !v.length) bad(`${name} needs at least one entry`);
 };
-// usage-context S7a: one model's row of a run's split (harness/claude.mjs modelSplit)
-const MODEL_ROW = ['usd', 'input', 'cache_read', 'cache_create', 'output', 'thinking'];
+const MODEL_ROW = ['usd', 'input', 'cache_read', 'cache_create', 'output', 'thinking'];   // usage-context S7a: one model's row of a run's split (harness/claude.mjs modelSplit)
 // RM-a-58: --paths = the repo paths a DEC / DIR governs (declinks.mjs): relative, forward slashes, never outside the repo
 const repoPaths = v => { list(v, 'paths'); for (const p of v || []) if (typeof p !== 'string' || !p || /^[\\/]|^[A-Za-z]:|\\|(^|\/)\.\.(\/|$)/.test(p)) bad(`paths: ${JSON.stringify(p)} is not a repo-relative path (forward slashes, no .. or drive)`); };
 const oneOf = (v, name, allowed, req = true) => {
