@@ -8,7 +8,6 @@ import path from 'node:path';
 import { loadState, laneIdIn } from '../../lib/records.mjs';
 import { lanesState } from '../../lib/lanestate.mjs';
 import { prime, forget, readText } from '../../lib/fsnap.mjs';
-import { pageTargets, targetsFiles } from '../../lib/codetargets.mjs';
 import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, fixerAt, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
@@ -41,7 +40,7 @@ export default cx => {
     return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error, scanned: c.iso };
   }
   async function guardOf(p, { ask = false } = {}) {
-    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), ...targetsFiles(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
+    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
     const ig = insForGuard(p, ask), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => cx.use('tests').testedView(p.state), null), advice = await cx.use('spend').adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
@@ -57,7 +56,6 @@ export default cx => {
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
     let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; /* no baseline kept (none yet, or unreadable): this scan writes one below */ }
-    const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
     const refused = !world ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
       const on = new Set(lanesState(world).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
       // lanesState leaves the archived lanes out: their records say it (124 refusals of runs that had ended done came back as open the moment their lane was archived)
@@ -75,7 +73,7 @@ export default cx => {
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
     const hist = await logRows(slopLogs(p.state).slice(0, 1)).then(([checks]) => slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length,
       left: () => new Set([...leftWithBranch(p.state, { checks, facts: world })].map(fp => 'S-' + fp)) })).catch(() => null);
-    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, targets };
+    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist };
   }
   // Fix all sent and not done yet: every order a Send wrote (data.fixall) holds its findings while it is in force (lib/inforce.mjs). Those
   // rows are marked sent (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the fixer runs it
@@ -238,8 +236,8 @@ export default cx => {
     },
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
-    // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
-    // targets), one stat each - a change is the stream's `derived` part guard (the Slop page)
-    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), ...targetsFiles(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
+    // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs), one
+    // stat each - a change is the stream's `derived` part guard (the Slop page)
+    sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
   };
 };

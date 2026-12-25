@@ -2637,14 +2637,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/slop-page.test.mjs",
-   "wall_ms": 146,
-   "cases_ms": 14,
-   "outside_ms": 132,
-   "cases": 2,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/slop-pr.test.mjs",
    "wall_ms": 2081,
    "cases_ms": 1848,

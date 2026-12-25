@@ -207,14 +207,6 @@ function lintersCard(L, px) {
     ${t.could_not_run.length ? `<ul class="small lint-cnr">${t.could_not_run.map(c => `<li>${chip('bad', 'could not run')} <span class="mono">${esc(c.rule)}</span>${c.branch ? ` on ${esc(c.branch)}` : ''}: ${proseLine(c.why, px)}</li>`).join('')}</ul>` : ''}</li>`;
   return `<section class="card" id="slop-linters"><h2>Linters <span class="mute small">the pinned tools the rules run, by level</span></h2><ul class="lint-tools">${L.tools.map(tool).join('')}</ul></section>`;
 }
-// RM-a-65: the top refactoring targets `norn code targets` stored (guardOf's targets part: T.list, already cut to TARGET_LIMITS.page);
-// each copies as the brief a lane runs (the copy-path act, pages/inbox-acts.mjs). It proposes; nothing here edits. Nothing stored: no card.
-function targetsCard(T) {
-  if (!T?.list?.length) return '';
-  const row = t => `<li class="tgt"><div class="tgthead"><b>${esc(t.title)}</b> <button class="ghost" data-act="copy-path" data-copy="${esc(t.text)}" aria-label="Copy as brief" title="Copy as brief">⧉</button></div>
-    <div class="small mute">${chip('idle', t.kind)} fix first ${t.rank === null || t.rank === undefined ? 'n/a' : esc(t.rank)} · Scope: <span class="mono">${esc(t.scope.join(', '))}</span></div></li>`;
-  return `<section class="card" id="slop-targets"><h2>Refactor targets <span class="mute small">ranked by fix first, from <span class="mono">norn code targets</span> of ${fmtDate(T.at)} at ${esc(T.stamp?.graph ?? 'n/a')}${T.rank_na ? ` · fix first n/a: ${esc(T.rank_na)}` : ''}${T.older ? ' · older than the code index, so lines may have moved: run it again' : ''}</span></h2><ol class="tgts">${T.list.map(row).join('')}</ol></section>`;
-}
 // META-UX-BUILD S2: the sub-view pattern (subviews.mjs): To fix / Per type / Rules / By age, the chosen part; the lead holds only what
 // is acted on (the errors, Fix all, the sent line, the fixer's cards). d = the summary (guardparts.mjs) + d[d.sub] once its part is here.
 // META-UX-BUILD S5 (DIR-64): the tab is Slop (the route /api/guard stays). ui-spend-slop: no banner, no counter row, no footer.
@@ -226,7 +218,7 @@ export function slopPage(d, ctx) {
   const sentLine = sentL.length ? `<div class="small" id="slop-sent">${sentL.map(fixerWords).join(' · ')}. The engine starts the fixer by code; its card is where you apply. ${offer ? 'Fix all offers only the rest.' : 'Nothing else to send.'}</div>` : '';
   const cards = fxSection((d.fixcards || []).map(c => [c, d.project, px]), 'slop-fixcards', 'card');
   const P = d[d.sub];
-  const body = !P ? '' : d.sub === 'fix' ? `<div id="slop-rows">${slopFix(P, d, labels, px)}</div>${targetsCard(d.targets)}`
+  const body = !P ? '' : d.sub === 'fix' ? `<div id="slop-rows">${slopFix(P, d, labels, px)}</div>`
     : d.sub === 'types' ? slopTypes(P, total, fresh)
     : d.sub === 'rules' ? `<section class="card" id="slop-ledger-card"><h2>The rule ledger <span class="mute small">every must / never rule by how it is enforced</span></h2>${P.ledger ? `${stack([['prose', 'prose only'], ['repeated', 'repeated'], ['enforced', 'enforced'], ['retired', 'retired']].map(([key, label]) => ({ key: 'rl-' + key, label, value: P.ledger[key] ?? 0 })), { id: 'slop-ledger' })}
     <div class="small">${chip(P.ledger.prose ? 'warn' : 'ok', `${P.ledger.prose ?? 0} prose only`)} rules that no hook, test or gate enforces · <button class="lnk" id="slop-docs-rules" ${goAttrs({ tab: 'docs', sub: 'rules' })}>every rule (Docs › Rules)</button> · <button class="lnk" ${goAttrs({ tab: 'context', sub: 'checks' })}>the file checks, audits and said-again cards (Context › checks)</button></div>` : '<p class="small mute">The rule ledger is not scanned yet.</p>'}
