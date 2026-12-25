@@ -9,7 +9,7 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, laneHere, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
 import { idNum } from '../../lib/nid.mjs';
 import { listMail } from '../../lib/mail.mjs';
 import { heldEntry } from '../../lib/livestate.mjs';
@@ -42,7 +42,6 @@ import { breachWords } from '../../lib/speedfix.mjs';
 import { leadOf } from '../speedwatch.mjs';
 import { unshaped, shapeWaits, UNSHAPED_WORDS } from '../../lib/runasks.mjs';
 import { asksOwner } from '../../lib/qshown.mjs';
-import { laneHere } from '../../lib/lanestate.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
@@ -132,7 +131,7 @@ export default cx => {
   }
   const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
   async function inbox(p) {
-    const s = await stAsync(p), qs = questionsOf(s.items), out = [], home = homeIdOf(p.state), laneOf = q => laneHere(q, home);
+    const s = await stAsync(p), qs = questionsOf(s.items), out = [], home = homeIdOf(p.state), laneOf = i => laneHere(i, home, s.items);
     // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
     if (await existsA(recordsFile(p.state, 'proposal'))) {   // its own file (adopt.jsonl): not in the loadState fold
       const P = proposalOf(p.state);
@@ -152,9 +151,9 @@ export default cx => {
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
     const ans = lazy(() => answerParts(p, s)), roots = lazy(() => cx.use('controller').rootsOf(p));   // pictures-view S1: roots once per answer (show-roots R1: once per fold, async)   // inbox-live S2: read once per project, and only when a message waits
-    const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
+    const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items, laneOf).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
-    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), home?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
+    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
     // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
     // AS4 (RM-b-122): a run's ruling with no options is the controller's to shape first (runasks.mjs shapeWaits): no row, so no count

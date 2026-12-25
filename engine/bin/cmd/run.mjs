@@ -396,7 +396,7 @@ function doneChecklist(spec, stated, run, out) {
 // the lane has on record), never a second reading. stopped / handoff print the same words and write the result: a run stopping on a blocker must stop.
 // AS4 (RM-b-122): a ruling with no options is refused the same way: the owner would get a bare text box (a follow-up or a reminder is no choice)
 function doneAsks(state, run, outcome, out) {
-  const miss = runAsks(loadState(state).items, run).filter(({ a, opts }) => a.kind === 'ruling' && (!opts.length || (opts.length >= 2 && !a.no_rec && !opts.some(x => x.rec))));
+  const miss = runAsks(loadState(state).items, run, { home: homeOf(state) }).filter(({ a, opts }) => a.kind === 'ruling' && (!opts.length || (opts.length >= 2 && !a.no_rec && !opts.some(x => x.rec))));
   if (!miss.length) return false;
   const words = w => (w.length > 80 ? `${w.slice(0, 79)}~` : w), refuse = outcome === 'done';
   for (const { a, opts: o, name } of miss) { const m = o.filter(x => x.marked).length;

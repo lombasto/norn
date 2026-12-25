@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
-import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
-import { laneWorld, lanesState, laneHere, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
+import { loadState, homeOf, laneHere } from './records.mjs';
+import { laneWorld, lanesState, heldReplies, heldReplyLine, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
@@ -247,8 +247,8 @@ function runCountsSection(o, B, items, now, staleMs) {
 function recordLines(st, items, dirs, state, now) {
   const day = 24 * 3600000, home = homeOf(state);
   const recs = [
-    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${laneHere(i, home) ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
-    ...heldReplies(st.items, now.getTime(), home?.bare_home).map(heldReplyLine),
+    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${laneHere(i, home, st.items) ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
+    ...heldReplies(st.items, now.getTime(), home).map(heldReplyLine),
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.park?.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.role !== 'helper')

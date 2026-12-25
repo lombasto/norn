@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { atomicWrite } from './atomic.mjs';
 import { asksOwner } from './qshown.mjs';
 import { unanswered } from './qthread.mjs';
-import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, pickRefusal, holdOf, laneId, laneName } from './records.mjs';
+import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, pickRefusal, holdOf, homeOf, laneHere, laneId, laneName } from './records.mjs';
 import { NID, idNum } from './nid.mjs';
 import { ConfigError, metaRoot, fwd, loadMachine, loadProject, expandVars } from './config.mjs';
 import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
@@ -328,21 +328,23 @@ function status(a, ctx) {
   const text = tail(path.join(ctx.state, 'STATUS.md'), 10000).split('\n').slice(0, 60).join('\n');
   return { text, data: { line: r.out } };
 }
+// the lane a record of the fold names, as this home types it
+const lanesOf = ctx => { const home = homeOf(ctx.state), { items } = st(ctx); return i => laneHere(i, home, items); };
 function inbox(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
   const s = st(ctx);
-  const lh = ctxLanes(ctx), why = i => controllerTodo(i, lh, ctx.state, s);
+  const lh = ctxLanes(ctx), why = i => controllerTodo(i, lh, ctx.state, s), laneOf = lanesOf(ctx);
   const items = Object.values(s.items).filter(i => why(i) && lastSeq(i) > (i.kind === 'run' ? a.since_runs_seq ?? -1 : a.since_seq ?? -1)).sort(order)
-    .map(i => ({ id: i.id, kind: i.kind, state: i.state, why: why(i), lane: i.data.lane ?? null, title: title(i) }));
+    .map(i => ({ id: i.id, kind: i.kind, state: i.state, why: why(i), lane: laneOf(i) ?? null, title: title(i) }));
   const cursor = { seq: s.seq, runs_seq: s.runs_seq };
   return { text: items.map(i => `${i.id}  ${i.why}  ${i.lane ?? '-'}  ${i.title}`).join('\n') + `\ncursor: since_seq=${cursor.seq} since_runs_seq=${cursor.runs_seq}`, data: { items, cursor } };
 }
 function records(a, ctx) {
-  const kind = a.kind && kindNamed(a.kind);
+  const kind = a.kind && kindNamed(a.kind), laneOf = lanesOf(ctx);
   let rows = Object.values(st(ctx).items).filter(i => (!kind || i.kind === kind) && (!a.state || i.state === a.state) && (!a.id || i.id === a.id)
-    && (!a.lane || i.data.lane === a.lane || i.id === laneId(a.lane, ctx.state))).sort(order);
-  rows = rows.slice(-(a.limit ?? 50)).map(({ history, ...i }) => (a.id ? { ...i, history } : i));
-  return { text: rows.map(i => `${i.id}  ${i.state}  ${i.data.lane ?? ''}  ${title(i)}`).join('\n') || '(none)', data: { rows } };
+    && (!a.lane || laneOf(i) === a.lane || i.id === laneId(a.lane, ctx.state))).sort(order);
+  rows = rows.slice(-(a.limit ?? 50)).map(({ history, ...i }) => ({ ...i, ...(i.data.lane ? { lane: laneOf(i) } : {}), ...(a.id ? { history } : {}) }));
+  return { text: rows.map(i => `${i.id}  ${i.state}  ${i.lane ?? ''}  ${title(i)}`).join('\n') || '(none)', data: { rows } };
 }
 function answer(a, ctx) {
   guard(ctx, a.text, 'norn_answer', a.q);
@@ -867,7 +869,7 @@ function gated(t, a, ctx) {
 // ---------- META-CONTROLLER C4 (SPEC sec. 2 item 1): a controller's act on a lane sets or extends its hold ----------
 // the lane an act writes on (null = none / not a lane act); norn_cli lane claim / release are the hold itself
 function actLane(name, a, ctx) {
-  const ofId = id => (!id ? null : String(id).startsWith('L:') ? laneName(id, ctx.state) : st(ctx).items[id]?.data?.lane ?? null);
+  const ofId = id => (!id ? null : String(id).startsWith('L:') ? laneName(id, ctx.state) : lanesOf(ctx)(st(ctx).items[id] ?? {}) ?? null);
   if (['norn_run', 'norn_decision_add', 'norn_question_add'].includes(name)) return a.lane ?? null;
   if (name === 'norn_stop') return ofId(a.run);
   if (name === 'norn_answer') return ofId(a.q);

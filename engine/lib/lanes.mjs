@@ -4,10 +4,10 @@
 // helpers (stripsOf, sortLanes). Pure over the caller's world.
 import { queueOf, DEFAULT_PRIORITY } from './queueorder.mjs';
 import { doerOf } from './crew.mjs';
-import { laneNameIn } from './records.mjs';
+import { laneNameIn, laneHere } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { runWord } from './map.mjs';
-import { lanesState, laneHere, stateLine, factWords } from './lanestate.mjs';
+import { lanesState, stateLine, factWords } from './lanestate.mjs';
 import { asksOwner } from './qshown.mjs';
 import { LIVE, runEndMs } from './runchain.mjs';
 import { BOOKKEEPING, hasRun } from './runcount.mjs';
@@ -85,4 +85,4 @@ function stripsOf(items, world) {
           link, of: link === 'handoff' ? p.id : link ? first.id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
 }
 // a lane's open question (the strip's "!" bead): the newest question that names the lane (laneHere) and still waits for its answer
-const asksOf = (items, world) => { const o = {}; for (const q of items) if (q.kind === 'question' && q.data?.lane && asksOwner(world, q)) { const l = laneHere(q, world.home); if (!o[l] || runNum(q.id) > runNum(o[l])) o[l] = q.id; } return o; };
+const asksOf = (items, world) => { const o = {}; for (const q of items) if (q.kind === 'question' && q.data?.lane && asksOwner(world, q)) { const l = laneHere(q, world.home, world.items); if (!o[l] || runNum(q.id) > runNum(o[l])) o[l] = q.id; } return o; };

@@ -270,7 +270,7 @@ export function createDashboard(o) {
   // the records fold outside a request (the feed head asks every poll): the store's memoised fold
   const stCached = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
   // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold - safe because an append folds a NEW object (never edited)
-  const ixs = new WeakMap(), ixOf = p => { const s = st(p); let x = ixs.get(s); if (!x) ixs.set(s, x = laneIndex(s.items)); return x; };
+  const ixs = new WeakMap(), ixOf = p => { const s = st(p); let x = ixs.get(s); if (!x) ixs.set(s, x = laneIndex(s.items, homeIdOf(p.state))); return x; };
   const statSig = f => fs.promises.stat(f).then(x => x.mtimeMs + ':' + x.size, () => '-');
   /** the fold: the store's memo (loadStateAsync primes only the small files no store holds); lands in the request snapshot */
   async function stAsync(p) {

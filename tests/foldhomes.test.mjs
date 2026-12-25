@@ -6,15 +6,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, fold, foldHomes, loadState, loadShared, readEvents, recordsFile, RecordError, SHARED_KINDS, KINDS } from '../engine/lib/records.mjs';
+import { record, fold, foldHomes, loadState, loadShared, readEvents, recordsFile, refreshViews, homeOf, RecordError, SHARED_KINDS, KINDS } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadMail, sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
 import { relayPass } from '../engine/lib/sync.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
 import { qShown, asksOwner } from '../engine/lib/qshown.mjs';
-import { controllerTodo } from '../engine/lib/mcp.mjs';
-import { laneWorld } from '../engine/lib/lanestate.mjs';
+import { controllerTodo, handle, context } from '../engine/lib/mcp.mjs';
+import { laneWorld, lanesState, tickArchives, stateLine } from '../engine/lib/lanestate.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
+import { laneIndex } from '../engine/lib/laneindex.mjs';
+import { laneAsks } from '../engine/lib/laneout.mjs';
+import { laneDriver } from '../engine/lib/purpose.mjs';
+import { runAsks } from '../engine/lib/runasks.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -216,8 +220,8 @@ test('T4: a refusal of an answer to a still-open question reads open again on b 
 test('T7: norn rec list and rec show print the words on the answering home; --json carries shown; the owning home prints open', () => {
   const { a, b, q, ans } = waitingPair();
   const row = r => r.out.find(l => l.startsWith(q + ' '));
-  assert.equal(row(cli(b, 'rec', 'list')), `${q}  answered here (b), waiting for home a  gen  Which basin?`);
-  assert.equal(row(cli(b, 'rec', 'list', '--open')), `${q}  answered here (b), waiting for home a  gen  Which basin?`, 'still unresolved: listed by --open');
+  assert.equal(row(cli(b, 'rec', 'list')), `${q}  answered here (b), waiting for home a  a/gen  Which basin?`);
+  assert.equal(row(cli(b, 'rec', 'list', '--open')), `${q}  answered here (b), waiting for home a  a/gen  Which basin?`, 'still unresolved: listed by --open');
   assert.equal(row(cli(a, 'rec', 'list')), `${q}  open  gen  Which basin?`);
   const sh = cli(b, 'rec', 'show', q);
   assert.equal(sh.code, 0);
@@ -241,28 +245,139 @@ test('T2: the count: a waiting question leaves to_act on the answering home and 
 });
 
 // 24 December: S3 and S4 had never been built: the digest told the check-in of the question as open, its lane stood under "Needs you", and every idle lane here still waited for the answer.
-// Each home writes its own lane bare, so home a's gen is a/gen on home b, never b's own lane of that name (44 of the 175 lanes home a's questions name have such a twin on the other PC)
-test('S3/S4: a waiting question is no row of the digest on the answering home and holds no lane there, neither its own nor the idle ones; before the answer it is a/gen that asks, not b\'s own lane gen', () => {
-  const { a, b, q } = waitingPair(), asked = homeDir('b'); copy(a, 'a', asked);
-  for (const d of [b, asked]) record(d, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } }, { views: false });
+// Each home writes its own lane bare, so home a's gen is a/gen on home b, never b's own lane of that name (44 of home a's 175 questions, on 12 of the 77 lanes they name, have such a twin on the other PC)
+test('S3/S4: a waiting question is no row of the digest on the answering home and holds no lane there; before the answer it is a/gen that asks, not b\'s own lane gen, and only a question of b\'s own controller holds b\'s idle lanes', () => {
+  const { a, b, q } = waitingPair(), asked = homeDir('b');
+  for (const d of [a, b, asked]) record(d, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } }, { views: false });
+  for (const d of [b, asked]) copy(a, 'a', d);
   const of = d => { const w = laneWorld(d); return { digest: tryDigest(d, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.map(r => [r.id, r.lane]), needs: w.needs, rows: laneRows(w).map(l => [l.name, l.st.group, l.ask, l.st.halt?.id ?? null]).sort() }; };
-  assert.deepEqual(of(a), { digest: [[q, 'gen']], needs: { gen: [q] }, rows: [] }, 'the owning home, until it commits');
-  assert.deepEqual(of(asked), { digest: [[q, 'a/gen']], needs: { 'a/gen': [q] }, rows: [['gen', 'waiting', null, q]] }, 'not answered: nothing runs here, so the idle lane waits for it');
-  assert.deepEqual(of(b), { digest: [], needs: {}, rows: [['gen', 'waiting', null, null]] }, 'answered here');
-  // with a record of a's lane the question is that lane's own: it holds no other
-  record(a, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'gen' } }, { views: false }); for (const d of [b, asked]) copy(a, 'a', d);
-  assert.deepEqual([of(asked).rows, of(b).rows], [[['a/gen', 'needs', q, null], ['gen', 'waiting', null, null]], [['a/gen', 'away', null, null], ['gen', 'waiting', null, null]]]);
+  assert.deepEqual(of(a), { digest: [[q, 'gen']], needs: { gen: [q] }, rows: [['gen', 'needs', q, null]] }, 'the owning home, until it commits');
+  assert.deepEqual(of(asked), { digest: [[q, 'a/gen']], needs: { 'a/gen': [q] }, rows: [['a/gen', 'needs', q, null], ['gen', 'waiting', null, null]] }, 'not answered');
+  assert.deepEqual(of(b), { digest: [], needs: {}, rows: [['a/gen', 'away', null, null], ['gen', 'waiting', null, null]] }, 'answered here');
+  // on no lane of either home: home a's controller moves no lane of b, so its question holds none here; b's own does
+  const free = (d, title) => record(d, { kind: 'question', ev: 'create', by: 'controller', data: { ...qData, title, lane: 'next' } }, { now: () => new Date(), views: false }).id, idle = () => of(asked).rows.find(r => r[0] === 'gen')[3];
+  free(a, 'What runs next on a?'); copy(a, 'a', asked);
+  assert.equal(idle(), null);
+  assert.equal(free(asked, 'What runs next?'), 'Q-b-1'); assert.equal(idle(), 'Q-b-1');
+});
+
+// 25 December: every reader worked out for itself which lane a question is about, most by the bare name. The opened Lanes row, the record lists, the generated lists and the controller's tools said of b's own gen what
+// home a asks about its gen. And a home can write the other's lanes only bare: a question home a's check-in had asked about a lane only b has was no lane's here, and that lane read as finished, for the tick to
+// archive, with the question open (two of the live ones)
+function twinLanes() {
+  const a = homeDir('a'), b = homeDir('b'), at = clock('2026-11-20T10:00:00Z'), R = (d, kind, ev, by, data, id) => record(d, { kind, ev, by, data, ...(id ? { id } : {}) }, { now: at, views: false }).id;
+  const ask = (d, title, lane) => R(d, 'question', 'create', 'checkin', { ...qData, title, lane });
+  for (const [d, name] of [[a, 'gen'], [b, 'gen'], [b, 'solo']]) R(d, 'lane', 'create', 'controller', { name });
+  const q = { theirs: ask(a, 'Which basin?', 'gen'), solo: ask(a, 'Does solo go on?', 'solo'), ours: ask(b, 'Which valve?', 'gen') }, meet = () => { copy(a, 'a', b); copy(b, 'b', a); };
+  meet();
+  return { a, b, q, R, ask, meet };
+}
+
+test('two homes with a lane of one name: the closed and the opened Lanes row, the reason a lane exists and what it needs are of the same questions, on both homes', () => {
+  const { a, b, q } = twinLanes(), want = { a: { gen: q.theirs, 'b/gen': q.ours, 'b/solo': q.solo }, b: { gen: q.ours, solo: q.solo, 'a/gen': q.theirs } };
+  for (const [h, d] of [['a', a], ['b', b]]) {
+    const w = laneWorld(d), ix = laneIndex(w.items, homeOf(d)), of = f => Object.fromEntries(laneRows(w).map(l => [l.name, f(l.name, l)]));
+    assert.deepEqual(of((n, l) => l.ask), want[h], `home ${h}: the closed row`);
+    assert.deepEqual(of(n => laneAsks(ix, n).map(x => x.id).join()), want[h], `home ${h}: the opened row`);
+    assert.deepEqual(of(n => laneDriver(n, { items: w.items, ix }).sources.map(s => s.id).join()), want[h], `home ${h}: why the lane exists`);
+    assert.deepEqual(w.needs, Object.fromEntries(Object.entries(want[h]).map(([n, id]) => [n, [id]])), `home ${h}: what it needs`);
+  }
+});
+
+test('a question home a asked about a lane only b has holds that lane: nothing calls it finished and the tick does not archive it', () => {
+  const { b, q, R } = twinLanes(), run = R(b, 'run', 'start', 'launcher', { kind: 'worker', executor: 'claude', lane: 'solo', stage: 'S1' });
+  R(b, 'run', 'end', 'launcher', { exit: 0, outcome: 'done', head: 'c1', branch: 'norn/b/solo' }, run);
+  const of = days => { const now = Date.parse('2026-11-20T12:00:00Z') + days * 864e5, at = new Date(now).toISOString(), git = { at, github: null, branches: [], worktrees: [], runs: { [run]: { own: 1, on_main: 'yes', how: 'merge', took: { pr: 5, at: '2026-11-20T11:00:00Z' }, reachable: true } } };
+    const s = lanesState({ ...laneWorld(b, { now, live: {}, roadmap: {} }), git }, { all: true }).find(x => x.lane === 'solo'); return [s.group, tickArchives(s, now), stateLine(s)]; };
+  const open = of(8);
+  assert.deepEqual(open.slice(0, 2), ['needs', false], open[2]); assert.ok(open[2].includes(q.solo), open[2]);
+  R(b, 'question', 'answer', 'owner', { choice: 'b', text: 'no', via: 'dashboard' }, q.solo);
+  assert.deepEqual(of(8).slice(0, 2), ['old', true], 'answered: finished, and its day has come');
+});
+
+test('the record list, the controller\'s tools, the generated lists, STATUS.md and the digest name the lane of a question or a decision the same, and a filter by lane finds that lane\'s alone', async () => {
+  const { a, b, q, R, meet } = twinLanes(), lanes = { [q.theirs]: 'a/gen', [q.solo]: 'solo', [q.ours]: 'gen' }, far = '2027-11-20T10:00:00Z';
+  R(a, 'question', 'say', 'owner', { text: 'what is a basin?', via: 'dashboard' }, q.theirs);
+  R(a, 'lane', 'claim', 'controller', { until: far, why: 'edits', via: 'chat:chat' }, 'L:a/gen');
+  const dec = R(a, 'decision', 'create', 'controller', { lane: 'gen', question: 'the colour', choice: 'blue', why: 'w' }); meet();
+  const list = (...f) => Object.fromEntries(cli(b, 'rec', 'list', ...f).out.map(l => l.split('  ')).map(x => [x[0], x[2]]));
+  assert.deepEqual(list('--kind', 'Q'), lanes);
+  assert.deepEqual([list('--kind', 'Q', '--lane', 'gen'), list('--lane', 'a/gen')], [{ [q.ours]: 'gen' }, { [q.theirs]: 'a/gen', [dec]: 'a/gen', 'L:a/gen': '' }]);
+  assert.deepEqual(JSON.parse(cli(b, 'rec', 'list', '--kind', 'Q', '--json').out.join('\n')).map(i => [i.id, i.lane]).sort(), Object.entries(lanes).sort());
+  const ctx = context({ state: b, project: null, profile: 'controller', client: 'test', env: {}, cli: (...x) => main(...x) }), tool = async (name, args = {}) => (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, ctx)).result;
+  const box = await tool('norn_inbox'), all = await tool('norn_records', { kind: 'question' }), own = await tool('norn_records', { kind: 'question', lane: 'gen' });
+  assert.deepEqual(Object.fromEntries(box.structuredContent.items.filter(i => i.kind === 'question').map(i => [i.id, i.lane])), lanes);
+  assert.deepEqual([Object.fromEntries(all.structuredContent.rows.map(i => [i.id, i.lane])), own.structuredContent.rows.map(i => i.id)], [lanes, [q.ours]]);
+  assert.ok(all.content[0].text.includes(`${q.theirs}  open  a/gen  Which basin?`), all.content[0].text);
+  refreshViews(b); const md = f => fs.readFileSync(path.join(b, 'views', f), 'utf8');
+  assert.deepEqual([...md('OWNER-QUESTIONS.md').matchAll(/### (\S+) .*\nlane (\S+) /g)].map(m => [m[1], m[2]]).sort(), Object.entries(lanes).sort());
+  assert.match(md('DECISIONS-LOG.md'), new RegExp(`\\| ${dec} \\| in-force \\| [^|]+ \\| a/gen \\|`));
+  const now = new Date('2026-11-20T11:00:00Z'), said = buildStatus({ state: b, now, budget: {} }).text.split(/\r?\n/).filter(l => l.startsWith(`- ${q.theirs} `));
+  assert.deepEqual(said.map(l => l.replace(/:.*/, '')), [`- ${q.theirs} open a/gen`, `- ${q.theirs} HELD REPLY a/gen`], 'one lane, one name in STATUS.md');
+  const row = tryDigest(b, { name: 'demo' }, { now: now.getTime(), dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.find(r => r.id === q.theirs);
+  assert.deepEqual([row.lane, row.held_reply?.who], ['a/gen', 'the controller chat']);
+});
+
+test('a decision on b\'s own lane is no answer to home a\'s question on its lane of that name, neither refused at the write nor hinted later; b\'s answer by name goes through and home a commits it', () => {
+  const { a, b, q, R, ask, meet } = twinLanes(), pick = { lane: 'gen', question: 'the colour', choice: 'OWNER PICK: blue', why: 'w' }, decide = data => R(b, 'decision', 'create', 'controller', { ...pick, ...data });
+  const hints = () => tryDigest(b, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] }).sections.questions.filter(r => r.answered_by).map(r => [r.id, r.answered_by]);
+  R(b, 'question', 'withdraw', 'controller', { why: 'moot' }, q.ours);
+  assert.equal(decide({}), 'DEC-b-1'); assert.deepEqual(hints(), []);
+  // the same lane: b's own question on it, and home a's on b's lane solo
+  const hue = ask(b, 'Which hue?', 'gen');
+  for (const [lane, id] of [['gen', hue], ['solo', q.solo]]) assert.throws(() => decide({ lane }), e => e instanceof RecordError && e.message.startsWith(`${id} is open on lane ${lane} - pass --answers ${id}`), lane);
+  // an earlier decision of b on solo is none that could answer it: the numbers of two homes' logs say nothing about which came first
+  assert.deepEqual(hints(), []);
+  // the owner's words on home a's question, given on b, whose controller can write that lane only bare
+  decide({ choice: 'b: B', answers: q.theirs, owner_words: 'b please' });
+  assert.equal(loadState(b).waits[q.theirs]?.choice, 'b'); meet();
+  const r = relayPass(a, { now: clock('2026-11-20T11:00:00Z') });
+  assert.deepEqual([r.refused, loadState(a).items[q.theirs].state], [[], 'answered']);
+  // another lane is another lane
+  const other = decide({ lane: 'solo', not_an_answer: true, choice: 'x', owner_words: 'red' });
+  assert.throws(() => R(b, 'question', 'answer', 'owner', { from: other }, hue), e => e instanceof RecordError && e.message === `${other} is on lane solo, ${hue} on lane gen: not its answer`);
+});
+
+test('a hold on b\'s own lane keeps b\'s check-in from that lane alone, not from home a\'s question on its lane of that name; the chat\'s act there holds no lane of b', async () => {
+  const { a, b, q, R, meet } = twinLanes(), reply = id => R(b, 'question', 'reply', 'checkin', { text: 'a pool' }, id), held = lane => e => e instanceof RecordError && e.message.startsWith(`L:${lane} is held by`), far = '2027-11-20T10:00:00Z';
+  R(b, 'lane', 'claim', 'controller', { until: far, why: 'edits' }, 'L:b/gen');
+  assert.throws(() => reply(q.ours), held('b/gen')); reply(q.theirs);
+  R(b, 'lane', 'release', 'controller', { why: 'done' }, 'L:b/gen'); R(a, 'lane', 'claim', 'controller', { until: far, why: 'edits' }, 'L:a/gen'); meet();
+  reply(q.ours); assert.throws(() => reply(q.theirs), held('a/gen'));
+  const chat = context({ state: b, project: null, profile: 'chat', client: 'chat', env: {}, cli: (...x) => main(...x), approvalMs: 60000, pollMs: 10, notifyFn: () => {} }), claims = () => loadState(b).items['L:b/gen'].history.filter(h => h.ev === 'claim').length, had = claims();
+  const drop = async id => { const r = (await handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'norn_record_event', arguments: { id, event: 'withdraw', fields: { why: 'moot' } } } }, chat)).result; assert.ok(!r.isError, r.content[0].text); };
+  await drop(q.theirs); assert.equal(claims(), had);
+  await drop(q.ours); assert.equal(claims(), had + 1, 'its own lane is held while the chat works on it');
+});
+
+test('a run\'s question is posted though home a\'s lane of the same name asked those words once; a lane b took over with its notes does not ask the same line of them again', () => {
+  const { a, b, R, meet } = twinLanes(), notes = '# NOTES\n\n## Owner rulings needed\n\n1. Where does the landed list live?\n   - (a) on the page (recommended)\n   - (b) in the header\n';
+  const run = R(b, 'run', 'start', 'launcher', { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1', notes: 'C:/b/notes/gen/NOTES.md' }); R(b, 'run', 'end', 'launcher', { exit: 0, outcome: 'done' }, run);
+  const asks = () => runAsks(loadState(b).items, run, { files: { 'NOTES.md': notes }, dir: 'C:/b/notes/gen', home: homeOf(b) }).map(x => x.data.title), title = 'gen: Where does the landed list live?', line = notes.split('\n').findIndex(l => l.startsWith('1. ')) + 1;
+  const theirs = origin => { const id = R(a, 'question', 'create', 'controller', { ...qData, title, ...(origin ? { origin } : {}) }); R(a, 'question', 'withdraw', 'controller', { why: 'moot' }, id); meet(); };
+  theirs(); assert.deepEqual(asks(), [title]);
+  theirs({ file: 'C:/a/notes/gen/NOTES.md', section: 'Owner rulings needed', line: line + 40 }); assert.deepEqual(asks(), [title], 'another line');
+  theirs({ file: 'C:/a/notes/gen/NOTES.md', section: 'Owner rulings needed', line }); assert.deepEqual(asks(), [], 'the same note, copied');
+});
+
+test('a stage queued behind an answer: answered here, it waits for home a to write it, and asks you no more', () => {
+  const { b, q, ans } = waitingPair(), asked = homeDir('b'); copy(path.join(b, 'homes', 'a'), 'a', asked);
+  const line = d => { record(d, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'next' } }, { views: false });
+    const run = record(d, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'next', stage: 'S1', after: [{ kind: 'q', id: q, state: 'answered' }] } }, { views: false }).id;
+    const w = laneWorld(d); w.queue = { at: ans.ts, rows: { [run]: { ready: false, terms: [`after q:${q}:answered unmet`] } } }; const s = lanesState(w, { all: true }).find(x => x.lane === 'next'); return [s.reason, s.who]; };
+  assert.deepEqual(line(asked), [`Queued: RUN-b-1 (stage S1), waits for the answer to ${q}`, 'you or the controller']);
+  assert.deepEqual(line(b), [`Queued: RUN-b-1 (stage S1), waits for home a to write your answer to ${q}`, 'home a']);
 });
 
 test('T9: QUESTIONS.md lists a waiting question under Open without counting it, with its line; norn status prints the short words, never STALE', () => {
   const { a, b, q, ans } = waitingPair(), vb = loadState(b), va = loadState(a);
-  const md = renderQuestions(vb);
+  const md = renderQuestions(vb, i => i.data.lane);
   assert.match(md, /## Open \(0\)/);
   const block = md.slice(md.indexOf('## Open'), md.indexOf('## Answered, not applied'));
   assert.ok(block.includes(`### ${q} · Which basin?`), 'still listed under Open');
   assert.ok(block.includes(`answered here ${ans.ts}: (b); waiting for home a`), 'with the long line');
-  assert.match(renderQuestions(va), /## Open \(1\)/, 'the owning home counts it');
-  assert.doesNotMatch(renderQuestions(va), /waiting for home/);
+  assert.match(renderQuestions(va, i => i.data.lane), /## Open \(1\)/, 'the owning home counts it');
+  assert.doesNotMatch(renderQuestions(va, i => i.data.lane), /waiting for home/);
   const now = new Date('2026-12-01T12:00:00Z'), line = d => buildStatus({ state: d, now, budget: {} }).text.split(/\r?\n/).find(l => l.startsWith(`- ${q} `));
   assert.equal(line(b), `- ${q} answered here (b), waiting for home a a/gen: Which basin?`);
   assert.equal(line(a), `- ${q} open STALE gen: Which basin?`, 'the owning home: open, stale after a day');

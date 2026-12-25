@@ -16,7 +16,7 @@ import { checkinBelow, checkinJudged, replayScoresOf, claudeRank } from './floor
 import { running } from './procs.mjs';
 import { NID, idNum, idHome } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
-import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
+import { unanswered, seenFresh, closingOf } from './qthread.mjs';
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
 // tick archiving a lane by its rules - only the lane archive allows it
@@ -324,6 +324,15 @@ export const laneAddrIn = (name, h) => 'lane:' + laneRef(name, h);
 /** a lane id -> the name as typed in this state dir (this home's lanes bare, another home's b/x) */
 export const laneNameIn = (id, h) => { const n = String(id).replace(/^L:/, ''); return h && n.startsWith(h + '/') ? n.slice(h.length + 1) : n; };
 export const laneName = (id, stateDir) => laneNameIn(id, homeOf(stateDir)?.id);
+/** the lane a question or a decision names, as this home types it. Each home writes its own lanes bare: the lane x of a question of home a is a/x here, never this home's own x. The other home's
+ * lanes it can only write bare too (3.8), so where the asking home has no lane x it is the one of the home that has. it: with no id (not written yet), this home's; home: homeOf's | null (a solo dir) */
+export function laneHere(it, home, items) {
+  const l = it.data?.lane, by = it.id ? homeOfId(it.id, home?.bare_home) : home?.id, has = h => items[laneIdIn(l, h)];
+  if (!home || typeof l !== 'string') return l;
+  if (!lanesOn.has(items)) lanesOn.set(items, new Set(Object.keys(items).filter(k => k.startsWith('L:')).map(k => homePart(k.slice(2)))));
+  return laneNameIn(laneIdIn(l, has(by) ? by : [home.id, ...lanesOn.get(items)].find(has) ?? by), home.id);
+}
+const lanesOn = new WeakMap();   // a fold's items -> the homes with a lane in them
 // a role's mail address: role:checkin, or role:checkin@a in a home
 export const roleAddrIn = (role, h) => `role:${role}${h ? '@' + h : ''}`;
 export const roleAddr = (role, stateDir) => roleAddrIn(role, homeOf(stateDir)?.id);
@@ -654,7 +663,8 @@ export function withLockAsync(file, work, opts = {}) {
 
 // Refresh takes the same locks as an append, in the same order (records, then hashes). Read only after acquiring records.lock:
 // neither a request's cached fold nor a store awaiting its next poll can undo a later commit. Runs are not part of these views.
-const freshViews = (stateDir, paths) => recordViewSet(stateDir, plainRead(() => loadShared(stateDir, 'question')), paths);
+const viewSet = (stateDir, st, paths = {}) => { const h = homeOf(stateDir); return recordViewSet(stateDir, st, paths, i => laneHere(i, h, st.items)); };
+const freshViews = (stateDir, paths) => viewSet(stateDir, plainRead(() => loadShared(stateDir, 'question')), paths);
 export function refreshViews(stateDir, paths = {}, role) {
   fs.mkdirSync(stateDir, { recursive: true });
   return withLock(lockOf(recordsFile(stateDir)), () => snap.run(newSnap(), () => writeViewSet(freshViews(stateDir, paths), role)));
@@ -840,7 +850,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       if (d.from !== undefined) {   // META-Q-RECONCILE R1: the owner's words taken from a decision on the Q's lane
         const dec = st.items[d.from];
         if (!dec || dec.kind !== 'decision') fail(`from ${d.from} is not a decision`);
-        if (dec.data.lane !== target.data.lane) fail(`${d.from} is on lane ${dec.data.lane}, ${target.id} on lane ${target.data.lane}: not its answer`);
+        const [x, y] = [dec, target].map(i => laneHere(i, home, st.items));   // or one word for two lanes: a home rules on the other's question under the bare name, the only one it can write
+        if (x !== y && dec.data.lane !== target.data.lane) fail(`${d.from} is on lane ${x}, ${target.id} on lane ${y}: not its answer`);
       }
       const keys = (target.data.options || []).map(o => o.key);
       if (d.choice !== undefined && d.choice !== '' && keys.length && !keys.includes(d.choice)) fail(`choice must be one of ${keys.join(' | ')}`);
@@ -1080,19 +1091,8 @@ export const holdWho = h => (h.holder === 'chat' ? 'the controller chat' : h.hol
 export const hhmm = t => new Date(Date.parse(t)).toISOString().slice(11, 16) + 'Z';
 export const holdMessage = h => `${h.id} is held by ${holdWho(h)} until ${hhmm(h.until)}${h.why ? ` (${h.why})` : ''} - a check-in skips a held lane `
   + '(exit 5) and leaves it to the holder; to reach the holder: norn mail send --to role:controller';
-/** held-reply S1 (DIR-b-39): the live hold on a record's lane (its data.lane as typed: this home's x, another's b/x) | null.
- * bare = the home of an id without one (home.json bare_home) */
-export const holdOnLane = (items, it, now = Date.now(), bare = null) =>
-  (typeof it?.data?.lane === 'string' ? holdOf(items[laneIdIn(it.data.lane, homeOfId(it.id, bare))], now) : null);
-/** held-reply S1: every open question whose owner's typed words wait while its lane is held - a check-in skips a held lane, so only
- * its holder answers: { id, lane, who, until, since = the oldest waiting message, min = minutes it waits }, oldest first */
-export const heldReplies = (items, now = Date.now(), bare = null) => Object.values(items).filter(i => i.kind === 'question' && i.state === 'open')
-  .map(q => { const w = unanswered(q), h = w.length ? holdOnLane(items, q, now, bare) : null;
-    return h && { id: q.id, lane: q.data.lane, who: holdWho(h), until: h.until, since: w[0].ts, min: Math.max(0, Math.floor((now - Date.parse(w[0].ts)) / 60000)) }; })
-  .filter(Boolean).sort((a, b) => a.since.localeCompare(b.since));
-/** the line of one held reply for its holder (STATUS.md, the digest): question id, lane, who holds it, minutes waiting, the command */
-export const heldReplyLine = r => `- ${r.id} HELD REPLY ${r.lane}: held by ${r.who} until ${hhmm(r.until)}; the owner's words wait ${r.min} min - a check-in skips a `
-  + `held lane, so the holder replies: norn rec reply ${r.id} --text T`;
+/** held-reply S1 (DIR-b-39): the live hold on the lane a record names (laneHere) | null */
+export const holdOnLane = (items, it, now = Date.now(), home = null) => { const l = laneHere(it, home, items); return typeof l === 'string' ? holdOf(items[laneIdIn(l, home?.id)], now) : null; };
 // inbox-thread S3: the seen lease (policy.inbox.seen_min's default) and the refusal of a second answerer, worded like a held lane's
 export const SEEN_MIN = 10;
 const seenWho = s => (s.who === 'controller' ? 'the controller' : `a check-in${s.run ? ` (${s.run})` : ''}`);
@@ -1333,7 +1333,7 @@ export function record(stateDir, evIn, { beside, ...opts } = {}) {
       if (beside && r.out) { const f = beside.path(r.out.id); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, beside.text); }
       const fd = fs.openSync(c.file, 'a');
       try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); wrote(c.file); }
-      if (r.views) { const v = writeViewSet(recordViewSet(stateDir, r.st, opts.views || {})); if (opts.onViews) opts.onViews(v); }
+      if (r.views) { const v = writeViewSet(viewSet(stateDir, r.st, opts.views || {})); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
     try { for (const e of runLaneReopens(stateDir, out)) record(stateDir, e, { ...opts, run: e.data.run }); }
@@ -1355,7 +1355,7 @@ export async function recordAsync(stateDir, evIn, { beside, ...opts } = {}) {
       if (beside && r.out) { const f = beside.path(r.out.id); await fp.mkdir(path.dirname(f), { recursive: true }); await fp.writeFile(f, beside.text); }
       const fh = await fp.open(c.file, 'a');
       try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); wrote(c.file); }
-      if (r.views) { const v = await writeViewSetAsync(recordViewSet(stateDir, r.st, opts.views || {}), 'dashboard'); if (opts.onViews) opts.onViews(v); }
+      if (r.views) { const v = await writeViewSetAsync(viewSet(stateDir, r.st, opts.views || {}), 'dashboard'); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
     try { for (const e of runLaneReopens(stateDir, out)) await recordAsync(stateDir, e, { ...opts, run: e.data.run }); }
@@ -1403,7 +1403,7 @@ function recordCtx(stateDir, evIn, opts) {
     const push = e => {
       if (e.by === 'checkin') {
         // the clock is read only for a lane that was ever claimed (a caller's clock may count its calls: the golden views)
-        const ln = laneOfEvent(e, st, ids.home?.id), l = ln ? laneItems()[laneIdIn(ln, ids.home?.id)] : null, h = l?.history.some(x => x.ev === 'claim') ? holdOf(l, now().getTime()) : null;
+        const it = st.items[e.id], ln = laneOfEvent(e, st, ids.home?.id), l = ln ? laneItems()[laneIdIn(it?.data?.lane === ln ? laneHere(it, ids.home, laneItems()) : ln, ids.home?.id)] : null, h = l?.history.some(x => x.ev === 'claim') ? holdOf(l, now().getTime()) : null;
         if (h) throw new RecordError(holdMessage(h), HELD_EXIT);
       }
       // SPEC 3.8: each home's check-ins (and controller) act only on its own lanes
@@ -1449,7 +1449,7 @@ function recordCtx(stateDir, evIn, opts) {
     const caller = ev.by;
     let reply;   // inbox-thread S2: a decision's closing note for the Q it answers - its own reply event in that thread, not DEC data
     if (kind === 'decision' && ev.ev === 'create' && caller !== 'migration') {
-      const { reply: r, ...d } = ev.data || {}, g = ownerPickGuard(st.items, d);
+      const { reply: r, ...d } = ev.data || {}, g = ownerPickGuard(st.items, d, i => laneHere(i, home, st.items));
       reply = r;
       if (reply !== undefined && !d.answers) bad('--reply needs --answers Q-n: the reply is written in that question\'s thread');
       // NORN-WATCH S3 + META-CHECKIN-GUARDS R1 guard B (checkinguards.ownerOnlyRefusal, the grader's too): an open owner_only Q is
@@ -1467,7 +1467,7 @@ function recordCtx(stateDir, evIn, opts) {
     if (pend.has(primary)) continue;   // pending: what the event implies (the apply, the lane park) is the primary's relay to write
     const closeQ = (qid, from) => {   // the answer (from the DEC) + the apply when the caller may apply
       const a = push(answerFrom(st, { kind: 'question', ev: 'answer', id: qid, by: caller, data: { from } }));
-      if (KINDS.question.events.apply.roles.includes(caller)) {
+      if (!pend.has(a) && KINDS.question.events.apply.roles.includes(caller)) {   // pending: its home writes what the answer implies
         push({ kind: 'question', ev: 'apply', id: qid, by: caller, data: { refs: [from] } });
         unparkFor(qid, caller);
       }

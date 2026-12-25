@@ -15,7 +15,7 @@
 //            the fold is pending and foldPass (the tick) applies it when that run ends. No branch, worktree, source file or run is touched.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, homeOfId, RecordError, laneId, reopens } from './records.mjs';
+import { loadState, record, readEvents, recordsFile, fold, homeOf, laneNameIn, laneHere, homeOfId, RecordError, laneId, reopens } from './records.mjs';
 import { idNum as runNum } from './nid.mjs';
 import { makeGit, landedTip } from './dlvgit.mjs';
 import { lastEv } from './dlvmerge.mjs';
@@ -250,11 +250,11 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   }
   // step 2 first: the copy, checked, before anything moves
   const st = loadState(state), R = loadRoadmap(state), items = Object.entries(R.items).filter(([, it]) => (it.links || []).includes(`lane:${B}`));
-  const dir = notesDirOf(state, K, f.runs), file = path.join(dir, `FOLDED-${B}.md`), sources = foldSources(mine);
+  const dir = notesDirOf(state, K, f.runs), file = path.join(dir, `FOLDED-${B}.md`), sources = foldSources(mine), home = homeOf(state), onB = Object.values(st.items).filter(i => laneHere(i, home, st.items) === B);
   const head = sources.find(s => s.kind === 'brief')?.text.split(/\r?\n/).find(l => /^#\s/.test(l));
   const text = foldedText({ lane: B, into: K, col, at: now.toISOString(), by, why, objective: head ? briefObjective(head) : null, branch: f.branch, tip: f.tip, commits: f.commits,
-    questions: Object.values(st.items).filter(i => i.kind === 'question' && i.state === 'open' && i.data?.lane === B).map(i => `${i.id} ${i.data.title}`),
-    decisions: Object.values(st.items).filter(i => i.kind === 'decision' && i.data?.lane === B).map(i => `${i.id} ${i.data.question ?? ''} -> ${i.data.choice ?? '?'}`),
+    questions: onB.filter(i => i.kind === 'question' && i.state === 'open').map(i => `${i.id} ${i.data.title}`),
+    decisions: onB.filter(i => i.kind === 'decision').map(i => `${i.id} ${i.data.question ?? ''} -> ${i.data.choice ?? '?'}`),
     links: items.map(([id, it]) => `${id} ${it.title ?? ''} (${it.state})`), sources });
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(file, text);

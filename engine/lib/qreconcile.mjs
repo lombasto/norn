@@ -34,31 +34,31 @@ export function choiceKeyOf(q, dec) {
   return m ? keys.find(k => k.toLowerCase() === m[1].toLowerCase()) : undefined;
 }
 
-const firstSeq = i => i.history?.[0]?.seq ?? 0;
 const markedNot = (dec, qid) => dec.data?.not_an_answer === true || (dec.history || []).some(h => h.ev === 'notanswer' && h.data?.q === qid);
 
-/** write-time check of a decision create (data d): the first open Q on its lane it would leave open, else null */
-export function ownerPickGuard(items, d) {
+/** write-time check of a decision create (data d): the first open Q on its lane it would leave open, else null. laneOf: a record -> the lane it names (records.mjs laneHere: two homes may each have a lane of one name) */
+export function ownerPickGuard(items, d, laneOf) {
   if (!d || d.not_an_answer === true || !carriesOwnerPick(d)) return null;
-  const open = Object.values(items).filter(i => i.kind === 'question' && i.state === 'open' && i.data.lane === d.lane && i.id !== d.answers)
-    .sort((a, b) => firstSeq(a) - firstSeq(b));
-  return d.answers && items[d.answers]?.kind === 'question' ? null : open[0] || null;
+  if (d.answers && items[d.answers]?.kind === 'question') return null;
+  const lane = laneOf({ data: d });
+  return Object.values(items).find(i => i.kind === 'question' && i.state === 'open' && laneOf(i) === lane) ?? null;
 }
 
-/** [{ q, dec, words, why }]: each open Q with a later decision on its lane that may hold its answer (the earliest such DEC) */
-export function possibleAnswers(itemsIn) {
-  const items = Array.isArray(itemsIn) ? itemsIn : Object.values(itemsIn);
-  const decs = items.filter(i => i.kind === 'decision' && i.state === 'in-force').sort((a, b) => firstSeq(a) - firstSeq(b));
+/** [{ q, dec, words, why }]: each open Q with a later decision on its lane (laneOf) that may hold its answer (the earliest such DEC). Later: after it among the items, which stand as they were made; the
+ *  seqs of two homes' logs do not compare */
+export function possibleAnswers(itemsIn, laneOf) {
+  const items = Array.isArray(itemsIn) ? itemsIn : Object.values(itemsIn), nth = new Map(items.map((i, n) => [i, n]));
+  const decs = items.filter(i => i.kind === 'decision' && i.state === 'in-force');
   const out = [];
-  for (const q of items.filter(i => i.kind === 'question' && i.state === 'open').sort((a, b) => firstSeq(a) - firstSeq(b))) {
-    const ev = evidencePaths(q);
+  for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) {
+    const ev = evidencePaths(q), lane = laneOf(q);
     for (const dec of decs) {
-      if (dec.data.lane !== q.data.lane || firstSeq(dec) <= firstSeq(q) || markedNot(dec, q.id)) continue;
+      if (nth.get(dec) < nth.get(q) || laneOf(dec) !== lane || markedNot(dec, q.id)) continue;
       if (dec.data.answers && dec.data.answers !== q.id) continue;
       const words = ownerWordsOf(dec), text = decText(dec.data);
       const why = words ? 'owner words' : OWNER_PICK_RE.test(text) ? 'OWNER PICK' : ev.find(p => text.includes(p)) ? `evidence ${ev.find(p => text.includes(p))}` : null;
       if (!why) continue;
-      out.push({ q: q.id, dec: dec.id, words, why, lane: q.data.lane });
+      out.push({ q: q.id, dec: dec.id, words, why, lane });
       break;
     }
   }

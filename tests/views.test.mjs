@@ -13,6 +13,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const GOLD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'golden');
 const tmp = () => mkTmp('meta-views-');
+const laneOf = i => i.data.lane;   // a solo dir: its lanes go by the bare word
 
 test('view publication: no path from views back to records, including through trigger evaluation', () => {
   const files = new Set(['engine/lib/views.mjs']);
@@ -126,14 +127,14 @@ test('queue view: a recent end carries the time the run ended; what is recorded 
 
 test('golden views: questions, decisions, directives', () => {
   const st = history(tmp());
-  golden('OWNER-QUESTIONS.md', renderQuestions(st));
-  golden('DECISIONS-LOG.md', renderDecisions(st));
+  golden('OWNER-QUESTIONS.md', renderQuestions(st, laneOf));
+  golden('DECISIONS-LOG.md', renderDecisions(st, laneOf));
   golden('DIRECTIVES.md', renderDirectives(st));
 });
 
 test('every view starts with the GENERATED header and renders the same bytes twice', () => {
   const st = history(tmp());
-  for (const f of [renderQuestions, renderDecisions, renderDirectives]) {
+  for (const f of [s => renderQuestions(s, laneOf), s => renderDecisions(s, laneOf), renderDirectives]) {
     assert.ok(f(st).startsWith(HEADER + '\n'));
     assert.equal(f(st), f(history(tmp())));
   }
@@ -141,7 +142,7 @@ test('every view starts with the GENERATED header and renders the same bytes twi
 
 test('questions view = fold, 0 inference: the Open section lists exactly the open Q of the fold', () => {
   const st = history(tmp());
-  const text = renderQuestions(st);
+  const text = renderQuestions(st, laneOf);
   const section = (name) => (text.split(/^## /m).find(s => s.startsWith(name)) || '').match(/^### (Q-\d+)/gm)?.map(s => s.slice(4)) || [];
   const byState = s => Object.values(st.items).filter(i => i.kind === 'question' && i.state === s).map(i => i.id);
   assert.deepEqual(section('Open'), byState('open'));
@@ -155,7 +156,7 @@ test('record() regenerates the views; a hand-edited view is refused, not overwri
   const opts = { views: undefined, onViews: v => results.push(v) };
   history(d, opts);
   const qv = path.join(d, 'views', VIEW_FILES.questions);
-  assert.equal(fs.readFileSync(qv, 'utf8'), renderQuestions(loadState(d)));
+  assert.equal(fs.readFileSync(qv, 'utf8'), renderQuestions(loadState(d), laneOf));
   assert.deepEqual(results.at(-1).refused, []);
   const generated = fs.readFileSync(qv, 'utf8');
   fs.writeFileSync(qv, generated.replace('Still open', 'Hand edited'));
