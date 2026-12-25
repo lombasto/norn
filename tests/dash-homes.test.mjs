@@ -201,18 +201,19 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
   } finally { await f.done(); }
 });
 
-// 24 December: every idle lane here stood under "waits for this answer" until b had written it, minutes to days after the owner had given it
-test('a question of b\'s controller that every idle lane here waits for: answered here, it is no row of Needs you, holds no lane and is not counted', { timeout: 120000 }, async () => {
+// 24 December: every idle lane here stood under "waits for this answer" to a question of b's controller, which moves b's lanes only - and until b had written the answer, minutes to days after the owner had given it
+test('a question of b\'s controller about what runs next holds no idle lane here, one of this home\'s controller does; b\'s counts until it is answered here', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
     const S = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(S, e, { views: false });
     R({ kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } }); R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'free' } });
-    const q = record(B, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'What runs next', lane: 'ops', options: [{ key: 'a', text: 'this' }, { key: 'b', text: 'that' }] } }, { views: false, now: () => new Date(Date.now() + 5e3) }).id;
+    const ask = S1 => record(S1, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'What runs next', lane: 'ops', options: [{ key: 'a', text: 'this' }, { key: 'b', text: 'that' }] } }, { views: false, now: () => new Date(Date.now() + 5e3) }).id, q = ask(B);
     fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(S, 'homes', 'b', 'records.jsonl'));
-    const said = async () => { const { lanes } = (await f.get('/api/lanes?project=kestrel')).data, { questions } = (await f.get('/api/strip?project=kestrel')).data.strip; return { held: lanes.filter(l => l.st.halt?.id === q).map(l => l.name), row: renderTab('lanes', { lanes }, { now: Date.now(), project: 'kestrel' }).includes('What runs next'), questions }; };
-    const was = await said(); assert.ok(was.row && was.held.includes('free'), JSON.stringify(was));
+    const said = async (id = q) => { const { lanes } = (await f.get('/api/lanes?project=kestrel')).data, { questions } = (await f.get('/api/strip?project=kestrel')).data.strip; return { held: lanes.filter(l => l.st.halt?.id === id).map(l => l.name), row: renderTab('lanes', { lanes }, { now: Date.now(), project: 'kestrel' }).includes('What runs next'), questions }; };
+    const was = await said(); assert.deepEqual([was.held, was.row], [[], false]);
     assert.equal((await f.post('/api/answer', { project: 'kestrel', id: q, choice: 'a', text: '(a) this' })).status, 200);
     assert.deepEqual(await said(), { held: [], row: false, questions: was.questions - 1 });
+    const own = await said(ask(S)); assert.ok(own.row && own.held.includes('free') && own.questions === was.questions, JSON.stringify(own));
   } finally { await f.done(); }
 });
 
