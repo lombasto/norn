@@ -64,7 +64,7 @@ export function testDirOf(cmd, tmpRoots = tempRoots(), { win = process.platform 
  * THE evidence rule (pure). p: { pid, ppid, name, created (ms), cmd, threads, cpu }; f: { now, dir (the test dir its command line names, or null),
  * limit (Norn's own helper's: strays.mjs helperLimit, or null), dirGone, parentDead, owner (what live run owns it, or null), hours (default
  * DERELICT_HOURS) } -> { kill, why }. Kill only when ALL hold: it names a test dir or is that helper and never ran, no live run owns it, it is older than
- * `hours` (the helper: past its limit), and its parent is dead or its dir deleted. A helper at work is never one, whatever a wrong clock says of its age and its parent.
+ * `hours` (the helper: past its limit), and its parent is dead or its dir deleted. A helper of a real run (it names no test dir) that has run once is never one, whatever a wrong clock says of its age and its parent.
  */
 export function derelictVerdict(p, f) {
   const hours = +((f.hours ?? DERELICT_HOURS) + (f.limit ?? 0) / 3600e3).toFixed(2);

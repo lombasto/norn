@@ -202,6 +202,9 @@ test('a list of the running programs that gave no answer is asked for again at t
   for (const n of ['a', 'b', 'c', 'd', 'e']) { for (const [ev, data, days] of [['create', { name: n }, 9], ['archive', { why: 'over' }, 2]]) record(S, { kind: 'lane', ev, id: `L:${n}`, by: 'migration', data }, { views: false, now: () => new Date(T0 - days * DAY) }); put(path.join(S, 'tmp', n), 'x.txt'); }
   const r = cleanPass(loadProject(pf, { meta: fwd(base) }), { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, apply: true, by: 'tick', machine: { procs: () => answers[asked++] } });
   const blind = 'the running programs could not be listed'; assert.deepEqual([r.rows.map(x => [x.act, x.why]), asked], [[['left', blind], ['left', blind], ['gone', null], ['gone', null], ['gone', null]], 3]);
+  for (const n of ['c', 'd', 'e']) put(path.join(S, 'tmp', n), 'x.txt');
+  let mute = 0; const never = cleanPass(loadProject(pf, { meta: fwd(base) }), { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, apply: true, by: 'tick', machine: { procs: () => { mute++; return []; } } });
+  assert.deepEqual([never.rows.map(x => x.act), mute], [['left', 'left', 'left', 'left', 'left'], 3], 'each ask waits up to 30 s: a list that never comes is asked for three times, and the pass goes on to its other steps');
 });
 
 test('a lane\'s folder on a drive that is not plugged in keeps git\'s entry; it goes when the drive is back', () => {
