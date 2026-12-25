@@ -78,6 +78,13 @@ test('norn tests check: no test file changed says so; a changed test file that r
   const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
   assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], [first, ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
   assert.equal(norn('check').status, 2, 'check needs --base');
+  r = norn('check', '--base', 'gone'); assert.deepEqual([r.status, r.stderr.trim().split('\n').length], [2, 1], r.stderr); assert.match(r.stderr, /^error: check: --base gone is no commit here$/m);
+  assert.deepEqual(leftBy(st), adv, 'a check that did not run leaves the last one\'s result');
+  // a lane that takes main in, not committed: its own commit is under test against main; main merged into it is what a merge run's check has, whose base is HEAD
+  g('checkout', '-q', '-b', 'lane', 'HEAD~1'); fs.writeFileSync(path.join(repo, 'tests', 'z.test.mjs'), "import test from 'node:test';\ntest('z', () => {});\n"); g('add', '-A'); g('commit', '-q', '-m', 'z');
+  g('merge', '-q', '--no-commit', '--no-ff', 'main');
+  const left = base => { norn('check', '--base', base); const x = leftBy(st); return [x.base, x.head, !!x.merge]; }, [main, lane] = ['main', 'lane'].map(x => g('rev-parse', '--short=12', x));
+  assert.deepEqual([left('main'), left('HEAD')], [[main, lane, false], [lane, main, true]]);
   for (const gone of ['measure', 'lean', 'gate', 'mutation']) assert.match(norn(gone).stderr, new RegExp(`unknown verb ${gone}`));
 });
 

@@ -201,10 +201,11 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   // Every check leaves its result for the Tests page, one that found no suite or no changed test file too: the page says when it ran, and shows the findings of the last one only.
   // A MERGE run checks before it commits, so HEAD is still the main it merges into: the commit under test is the one that comes in
   const commit = ref => { try { return git(top, ['rev-parse', '-q', '--verify', '--short=12', ref]); } catch { return null; /* no such commit: no merge is open, or the repository has none yet */ } };
-  const incoming = commit('MERGE_HEAD'), checked = { base: f.base && (commit(f.base) ?? f.base), head: incoming ?? commit('HEAD'), ...(incoming ? { merge: true } : {}) };
+  const head = commit('HEAD'), base = f.base && commit(f.base), incoming = base && base === head ? commit('MERGE_HEAD') : null, checked = { base: base ?? f.base, head: incoming ?? head, ...(incoming ? { merge: true } : {}) };
   const suite = SUITES[kind], leave = (files, list, more) => writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), ...checked, files, list, ...more });
   if (!suite) { leave([], [], { suite: false }); print({ list: [], suite: false }, [`tests check: ${NO_SUITE(repo)}`]); return 0; }
   if (!f.base) { err('error: check needs --base REF'); return 2; }
+  if (!base) { err(`error: check: --base ${f.base} is no commit here`); return 2; }
   const changed = suite.changed(repo, f.base);
   if (!changed.length) { leave([], []); print({ list: [] }, ['tests check: no test file changed']); return 0; }
   const read = x => fs.readFileSync(path.join(repo, x), 'utf8');
