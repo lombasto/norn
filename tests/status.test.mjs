@@ -620,6 +620,8 @@ test('STATUS has one model line, under 200 chars, naming the week\'s top 3 keys 
   assert.equal(top.length, 3); assert.ok(!top.some(x => x.startsWith('Sonnet')));
   assert.match(top[0], / high \$10\.04$/, 'Opus high: its two sessions (50M cache reads + 2k output), not their end.usage');
   assert.equal(lines[0], `- top keys this week, this project: ${top.join(', ')} (norn usage --project demo --week --by model for the rest)`, 'the same cells as that command prints; without --project it counts every project, as the spend above does');
+  const bare = buildStatus({ state: fx.state, budget: B, projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) }).text;
+  assert.ok(bare.includes(`(norn usage --state "${fx.state}" --week --by model for the rest)`), 'a state folder of no project goes by its path, quoted: it may hold a space');
   const sec = s.text.slice(s.text.indexOf('## Usage'));
   assert.ok(sec.includes(lines[0]), 'in ## Usage');
 });
