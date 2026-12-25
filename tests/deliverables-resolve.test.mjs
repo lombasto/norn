@@ -33,7 +33,7 @@ function buildFixture(repo) {
   g(repo, 'config', 'commit.gpgsign', 'false');
   commit(repo, 'README.md', 'r\n', 'init');
   const tips = {};
-  for (const [b, files] of [['feat/c', [['README.md', 'c\n']]], ['feat/d', [['docs/d.md', 'd\n']]], ['feat/n', [['crates/x/src/lib.rs', 'fn n() {}\n'], ['README.md', 'n\n']]]]) {
+  for (const [b, files] of [['feat/c', [['README.md', 'c\n'], ['src/c.mjs', 'export const c = 1;\n'], ['src/new.mjs', 'export const n = 1;\n']]], ['feat/d', [['docs/d.md', 'd\n']]], ['feat/n', [['crates/x/src/lib.rs', 'fn n() {}\n'], ['README.md', 'n\n']]]]) {
     g(repo, 'checkout', '-q', '-b', b, 'main');
     for (const [f, t] of files) tips[b] = commit(repo, f, t, `${b}: ${f}`);
     g(repo, 'update-ref', `refs/remotes/origin/${b}`, tips[b]);
@@ -141,7 +141,9 @@ test('resolve: refuses native (door work), clean + current, merged; writes a rea
   for (const s of ['DLV-1', 'feat/c', 'README.md', 'git merge', 'no force-push', 'norn done', r.notes]) assert.ok(brief.includes(s), s);
   assert.match(brief, /^Tests: none - the branch changed no test file$/m, 'no index: it was not asked');
   const changed = brief.match(/^Scope: (.*)$/m)[1].split(', '), asked = impact => { fs.mkdirSync(path.join(state, 'tests'), { recursive: true }); fs.writeFileSync(path.join(state, 'tests', 'impact.json'), JSON.stringify(impact)); return fs.readFileSync(resolveDeliverable(state, 'DLV-1', { project: p, nowMs: NOW, executor: 'fake' }).brief, 'utf8').match(/^Tests: (.*)$/m)[1]; };
-  assert.equal(asked({ sources: {}, uncovered: [changed[0]] }), 'none - the branch changed no test file, and the tests index names none for its files');
+  assert.deepEqual(changed, ['README.md', 'src/c.mjs', 'src/new.mjs']);
+  assert.equal(asked({ sources: {}, uncovered: changed.slice(1) }), 'none - the branch changed no test file, and the tests index names none for its files');
+  assert.equal(asked({ sources: {}, uncovered: ['src/c.mjs'] }), 'none - the branch changed no test file', 'it knows one of the two code files: a test may cover the other');
   assert.equal(asked({ sources: {}, uncovered: ['other.mjs'] }), 'none - the branch changed no test file', 'the index does not know these files: it says nothing of them');
   assert.deepEqual(r.run.slice(0, 6), ['run', '--executor', 'fake', '--lane', 'c', '--brief']);
   for (const k of ['--worktree', '--notes', '--stage', '--queue']) assert.ok(r.run.includes(k), k);

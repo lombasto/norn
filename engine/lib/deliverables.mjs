@@ -939,7 +939,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
     `6. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
     `NOTES ${notes}: what conflicted, how each path was resolved, the tests run. End with \`norn done\` (or \`--outcome stopped --why "<why>"\`): a resolve run never hands off - what you cannot finish, abort the merge and end stopped.`, '',
     `Scope: ${scope.join(', ')}`,
-    `Tests: ${tests.length ? tests.join(', ') : `none - the branch changed no test file${mapped.rows.some(r => r.known) ? ', and the tests index names none for its files' : ''}`}`,
+    `Tests: ${tests.length ? tests.join(', ') : `none - the branch changed no test file${mapped.rows.some(r => r.known) && mapped.rows.every(r => r.known || classify(r.file) !== 'code') ? ', and the tests index names none for its files' : ''}`}`,
     `Done: ${M} merged into the branch ${B} with no conflict markers left, the covering tests green, the merge commit pushed.`, ''].join('\n');
   fs.writeFileSync(brief, text);
   const run = ['run', '--executor', executor, '--lane', lane, '--brief', brief, '--worktree', wt.path, '--notes', notes, '--stage', 'resolve', '--queue'];
