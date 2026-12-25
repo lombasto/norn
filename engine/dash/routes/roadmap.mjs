@@ -3,7 +3,7 @@
 // store poll, its part of the state stream's sig, and its share (the tree other pages read: cx.use('roadmap').treeOf). It imports neither
 // server.mjs nor another route module: what another page has comes through cx.use, so no import ring forms.
 import { loadRoadmap, heldLinks, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
-import { recordAsync, RecordError, homeOf as homeIdOf } from '../../lib/records.mjs';
+import { recordAsync, RecordError } from '../../lib/records.mjs';
 import { syncWork } from '../syncwork.mjs';
 import { sha } from '../../lib/views.mjs';
 
