@@ -272,7 +272,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const ref of importRefs(T(r), r.path, home)) {
       if (!ref.exists) { add(9, 'high', r, ref.line, `imports @${ref.target}, which does not exist`, 'fix the import path or delete the line'); continue; }
       const t = byPath.get(lc(ref.abs));
-      if (under(r.path, root) && loose(ref.abs) && !loose(r.path)) add(9, 'medium', r, ref.line, `imports @${ref.target}, which git does not hold: a new lane worktree, CI and other clones load nothing from this line`, `put ${ref.target} in git, or move its rules that still apply into ${r.name}`, { also: [ref.abs] });
+      if (under(r.path, root) && loose(ref.abs) && !loose(r.path)) add(9, 'medium', r, ref.line, `imports @${ref.target}, which git does not hold: a new lane worktree, CI and other clones load nothing from this line`, path.basename(ref.abs) === 'CLAUDE.local.md' ? `move the rules that all need into ${r.name} and delete this line: Claude Code loads CLAUDE.local.md by itself` : `put ${ref.target} in git, or move its rules that still apply into ${r.name}`, { also: [ref.abs] });
       if (depth + 1 > 4) add(9, 'medium', r, ref.line, `@${ref.target} is ${depth + 1} hops deep (Claude Code stops at 5)`, 'import the file straight from the root file', { also: [ref.abs] });
       if (root && !under(ref.abs, root) && !under(ref.abs, home)) add(9, 'low', r, ref.line, `@${ref.target} points outside the repo`, 'keep imported files inside the repository', { also: [ref.abs] });
       if (t?.tokens) add(9, 'info', r, ref.line, `@${ref.target} adds ~${t.tokens} tokens to every session that loads ${r.name}`, 'counted on the importer', { also: [ref.abs] });

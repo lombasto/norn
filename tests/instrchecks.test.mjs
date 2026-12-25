@@ -163,6 +163,9 @@ test('checks 6 and 11: of a CLAUDE.md in git and an AGENTS.md that is not, the s
   w(path.join(repo, 'CLAUDE.md'), '@AGENTS.md\n'); w(path.join(repo, 'CLAUDE.local.md'), '@AGENTS.md\n');
   assert.deepEqual(by(f(), 9).filter(x => x.severity !== 'count').map(x => [path.basename(x.places[0].file), x.severity, x.why, x.fix.action]),
     [['CLAUDE.md', 'medium', 'imports @AGENTS.md, which git does not hold: a new lane worktree, CI and other clones load nothing from this line', 'put AGENTS.md in git, or move its rules that still apply into CLAUDE.md']]);
+  // a CLAUDE.local.md is private: "put it in git" was the advice here, and check 7 asked to take it out again (25 December)
+  w(path.join(repo, 'CLAUDE.md'), '@CLAUDE.local.md\n\nBe short.\n'); w(path.join(repo, '.gitignore'), '/AGENTS.md\nCLAUDE.local.md\n');
+  assert.deepEqual(by(f(), 9).filter(x => x.severity !== 'count').map(x => x.fix.action), ['move the rules that all need into CLAUDE.md and delete this line: Claude Code loads CLAUDE.local.md by itself']);
   fs.rmSync(path.join(repo, 'CLAUDE.local.md')); w(path.join(repo, 'CLAUDE.md'), '# CLAUDE.md\n');
   fs.rmSync(path.join(repo, 'AGENTS.md'));   // the advice followed: check 12 asked for the file back, in a project whose git ignores it
   assert.deepEqual([...by(f(), 11), ...by(f(), 12)], []);
