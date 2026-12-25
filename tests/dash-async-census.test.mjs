@@ -131,9 +131,9 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
 });
 
 // guard-speed S1 (RM-b-82): warm GET /api/guard - the header, the summary and each part (S2b: a part is required) - with the logs it reads (slop checks and
-// ratings, scope refusals) grown since the answer before, a slop meter and a finding an ended fixer run declined: 0 event-log reads (the
+// ratings, scope refusals) grown since the answer before and a finding an ended fixer run declined: 0 event-log reads (the
 // speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
-// each read whole on every change), meter.json and the fixer's briefs read sync
+// each read whole on every change), the fixer's briefs read sync
 test('no warmed Guard part reads an event log or makes a sync fs call while its logs grow', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, out = [], at = () => new Date().toISOString();
   const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
@@ -143,7 +143,7 @@ test('no warmed Guard part reads an event log or makes a sync fs call while its 
   const logs = async () => (await f.get('/api/speed')).data.census['/api/guard']?.log_reads ?? [];
   try {
     grow(0);
-    fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: { [at().slice(0, 10)]: { loc: 1, meter: { score: 10, band: 'clean', groups: {}, top: [] } } } }));
+    fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: { [at().slice(0, 10)]: { loc: 1 } } }));
     // a Fix all directive on one finding and its ended fixer run that declined it (brief, sigs, notes: fixer-declines.test.mjs's shape)
     for (let i = 0; i < 1200 && (await f.get('/api/guard?project=kestrel&part=summary')).data.pending; i++) await new Promise(ok => setTimeout(ok, 100));   // the instruction scan's rows
     const row = (await f.get('/api/guard?project=kestrel&part=fix&limit=500')).data.fix.batches.flatMap(b => b.rows).find(r => r.places?.[0]?.file && (r.kind ?? 'drafts') !== 'count');

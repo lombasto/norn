@@ -169,7 +169,7 @@ test('the census counts every GET of the Context and Docs pages', () => {
 });
 
 // W9D7: the Slop page (the Guard, the fixer's POSTs: Fix all, its result and declines, an audit hunk, a second-voice thumb), the Tests
-// page and the code viewer (the file, its history and blame, the Code page, Code > Map); slop's share carries the strip's meter
+// page and the code viewer (the file, its history and blame, the Code page, Code > Map)
 const SLOP_KEYS = ['GET /api/guard', 'POST /api/audit', 'POST /api/fixall', 'POST /api/fixdecline', 'POST /api/fixresult', 'POST /api/slop/rate', 'POST /api/slop/rules'], TESTS_KEYS = ['GET /api/tests'];
 const CODE_KEYS = ['GET /api/code', 'GET /api/source', 'GET /api/source/blame', 'GET /api/source/history', 'GET /code-map/'];
 test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and routes/code.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
@@ -181,7 +181,6 @@ test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and r
     for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
   }
-  assert.equal(typeof ROUTES.find(x => x.name === 'slop').mod.default({ o: {}, projects: [], use: () => ({}) }).share?.meterView, 'function', 'the strip reads the meter through cx.use(\'slop\')');
 });
 
 test('the census counts every GET of the Slop, Tests and Code pages (the source viewer and Code > Map aside: they need a repo file, a code graph)', () => {

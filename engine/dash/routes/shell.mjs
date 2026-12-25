@@ -22,7 +22,6 @@ import { memo, heldEntry } from '../../lib/livestate.mjs';
 import { SHARE_KEY, CEILING, shareOf } from '../../lib/share.mjs';
 import { parsePause, stopsCheckins } from '../../lib/pausemode.mjs';
 import { prime, statA, readdirA } from '../../lib/fsnap.mjs';
-import { slopDir } from '../../lib/slop/host.mjs';
 import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
@@ -103,8 +102,6 @@ export default cx => {
     // n running: every run the Runs page lists as running, whatever executor or slot it takes (the caps are the head count's) - a check-in and a helper are not
     const m = policyOf(ps[0]), running = ps.reduce((n, p) => n + runsOf(st(p)).filter(r => r.state === 'running' && r.data.kind !== 'checkin' && r.data.role !== 'helper').length, 0);
     let needs = 0; for (const p of ps) needs += needsYou(await cx.use('inbox').inbox(p));
-    const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
-    if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
     const names = await homeNamesOf(), heads = await headcountOf(names), strip = await stripOf(ps, heads);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs, running, home_names: names,
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
@@ -112,7 +109,7 @@ export default cx => {
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      setup: ps.length === 1 ? cx.use('context').setupOf(ps[0]) : null, slop: meterP ? cx.use('slop').meterView(meterP, { full: false }) : null, speed: (await cx.speed.ready, cx.speed.strip()), version: cx.ver };
+      setup: ps.length === 1 ? cx.use('context').setupOf(ps[0]) : null, speed: (await cx.speed.ready, cx.speed.strip()), version: cx.ver };
   }
   // end statusStrip
   // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on

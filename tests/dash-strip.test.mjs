@@ -191,7 +191,6 @@ test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a c
   for (const file of ['collide', 'mail', 'guard']) assert.equal(keysOf('rec', { file }).includes('strip'), false, `${file}: the strip reads no ${file}.jsonl`);
   assert.deepEqual(keysOf('derived', { parts: ['ledger', 'docs'] }), ['ledger', 'docs'], 'one key per part, no strip for parts it does not read');
   assert.deepEqual(keysOf('derived', { parts: ['reading'] }), ['strip', 'reading'], 'the usage reading is the strip\'s');
-  assert.deepEqual(keysOf('derived', { parts: ['guard'] }), ['strip', 'guard'], 'the Guard\'s logs are the strip\'s meter (guard.jsonl\'s alarms are not)');
   assert.deepEqual(refetchFor('docs', keysOf('derived', { parts: ['ledger', 'account', 'dlv', 'plan', 'branches', 'roadmap', 'guard'] })).page, false, 'Docs reads none of the churning parts');
 });
 

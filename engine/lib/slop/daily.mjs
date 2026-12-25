@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { locReport, weekAgo, againstWords, num, delta } from './loc.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
-import { hostWrite, slopReport, slopDir, openHolds, findingLine, meterSeries, slopChecks, breakChecks, slopLandings, slopSeries } from './host.mjs';
+import { hostWrite, slopReport, slopDir, openHolds, findingLine, slopChecks, breakChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
@@ -19,7 +19,6 @@ import { readText } from '../fsnap.mjs';
 import { landedUnchecked, landedWords } from './landed.mjs';
 import { mainTip, projectSlop } from './runend.mjs';
 import { readEvents, recordsFile } from '../records.mjs';
-import { meterOf, meterInput, meterPoint, meterDelta, loadMeter } from './meter.mjs';
 import { loadRegister, drift, renderDrift, follow, applyFollow, sourceFiles, filesUnder } from './register.mjs';
 import { recommend, homesOfView, renderHomes } from './homes.mjs';
 import { insViewFile } from '../ctxitems.mjs';
@@ -42,7 +41,7 @@ export function blindSpots(checks, now = Date.now()) {
 const blindWords = b => [b?.voice.k ? `second voice: could not run ${b.voice.k} of ${b.n} (${b.voice.whys.map(([w, n]) => `${n} ${w}`).join(', ')})` : '', b?.rust.k ? `Rust unchecked: ${b.rust.k} of ${b.n} run ends touched *.rs with no clippy log` : ''].filter(Boolean);
 
 /** the report from a LOC report + a sweep: { markdown, line }; then: weekAgo's point */
-export function renderDaily(loc, sw, { day, then = null, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, structure, register = null, homes = null, blind = null, ranks = null } = {}) {
+export function renderDaily(loc, sw, { day, then = null, holds = [], waivers = 0, landed = [], resumes = 0, growth = null, structure, register = null, homes = null, blind = null, ranks = null } = {}) {
   const L = [`# SloppaChoppa daily ${day}`, '', `Lines of code (non-blank, git) at ${loc.ref} ${loc.head.slice(0, 7)}; ${againstWords(then)}.`, '',
     '| class | lines | 7 d |', '|---|---:|---:|', ...CLASSES.map(c => `| ${c} | ${num(loc.totals[c])} | ${delta(loc.totals[c], then?.totals[c] ?? 0)} |`),
     `| apart (not in the totals) | ${APART.map(c => `${c} ${num(loc.apart[c])}`).join(', ')} | |`, '', '## Areas', '',
@@ -59,13 +58,6 @@ export function renderDaily(loc, sw, { day, then = null, holds = [], waivers = 0
   // RM-44 B: the landings on main since the last report that no stored check names (an admin merge, a direct push), with their findings
   if (landed.length) L.push('', `## Landed unchecked: ${landed.length}`, '');
   for (const l of landed) L.push(`- ${l.sha.slice(0, 7)} ${l.subject.slice(0, 100)}: ${landedWords(l, { full: true })}`, ...l.findings.map(f => `  - ${f.level} ${findingLine(f)}`));
-  // slop-meter S1: the meter's score and band, its groups worst first and the 10 worst offenders (meter = meterOf's result + delta, or { error })
-  if (meter) L.push('', meter.error ? `## Meter: could not run`
-    : `## Meter: ${meter.score} ${meter.band}${meter.delta === null ? '' : ` (${meter.delta >= 0 ? '+' : ''}${meter.delta} in 7 d)`}`, '', meter.error ? meter.error : `At ${(meter.sha || '').slice(0, 7)}, meter.json ${meter.hash}.`, '');
-  if (meter && !meter.error) {
-    L.push('| group | score |', '|---|---:|', ...Object.entries(meter.groups).sort((a, b) => b[1] - a[1]).map(([g, s]) => `| ${g} | ${s} |`), '', 'The 10 worst offenders (points of the total):', '');
-    meter.top.forEach((o, i) => L.push(`${i + 1}. ${o.pts} ${o.signal} \`${o.file}${o.line ? ':' + o.line : ''}\` ${o.what}`));
-  }
   // S4 (SPEC 4.1 d-f, 4.4 U2): the week's top merges by growth, each area's share, the hotspots, fan-in / fan-out (growthOf's result, or { error })
   if (growth) L.push('', ...renderGrowth(growth));
   // RM-42 S2: the standing numbers (functions over a cap, the excess, the files over the file cap) and their change in 7 d (renderStructure's input, or { error })
@@ -78,8 +70,8 @@ export function renderDaily(loc, sw, { day, then = null, holds = [], waivers = 0
   // what the gate could not see in 7 d (blindSpots' result): a part only when its k > 0
   const bw = blindWords(blind);
   if (bw.length) L.push('', '## What the gate could not see in 7 d', '', ...bw.map(w => `- ${w}`));
-  const c = then ? delta(loc.totals.code, then.totals.code) : '', mw = !meter ? '' : meter.error ? 'meter could not run; ' : `meter ${Math.round(meter.score)} ${meter.band}; `;
-  const line = `slop ${day}: ${mw}code ${num(loc.totals.code)}${c ? ` ${c} in 7 d` : ''}, tests ${num(loc.totals.tests)}; big landings ${big.length}; branches: `
+  const c = then ? delta(loc.totals.code, then.totals.code) : '';
+  const line = `slop ${day}: code ${num(loc.totals.code)}${c ? ` ${c} in 7 d` : ''}, tests ${num(loc.totals.tests)}; big landings ${big.length}; branches: `
     + `${sw.real.length} real (${sw.real.filter(r => r.conflicts).length} conflict), ${sw.empty.length} empty; worktrees: ${sw.dead.length} dead, ${sw.at_risk.length} AT RISK; `
     + `${sw.remote_merged.length} remote merged; slop resumes ${resumes} in 7 d`
     + (landed.length ? `; LANDED UNCHECKED ${landed.length}: ${landed.map(l => `${l.sha.slice(0, 7)} (${landedWords(l)})`).join(', ')}` : '')
@@ -154,16 +146,10 @@ export function dailyReport({ repo, state, now = Date.now(), own = null, main = 
   const holds = openHolds(state, { now }).map(h => ({ branch: h.branch, open: h.blocks.length, rules: [...new Set(h.blocks.map(b => b.rule))].join(' ') }));
   const tip = mainTip(repo, { main, remote });
   const landed = landedUnchecked({ repo, state, to: tip, since: slopReport(state)?.main ?? null, own, projectDir, rules, ...(tool ? { tool } : {}) });
-  // slop-meter S1: the meter at the head the lines were counted at; a meter that throws is said in the report and the line, and the
-  // rest of the report is still written (the point then carries no meter)
-  const past = meterSeries(state).filter(p => p.day < day);
-  let meter;
-  try { const { texts, git } = meterInput(home, { ref: loc.head, now }), m = meterOf(texts, git, loadMeter(), { prev: past.at(-1)?.band ?? null }); meter = { ...m, delta: meterDelta(past, day, m.score) }; }
-  catch (e) { meter = { error: String(e.message).split('\n')[0].slice(0, 300) }; }
   const { growth, structure, fills } = measureWeek({ home, state, loc, then, day, now, tool: tool || runTool });
-  const { markdown, line } = renderDaily(loc, sw, { day, then, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), meter, growth, structure, register: registerDrift({ repo, state, projectDir, tip, now }), homes: homesNow(state, now), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
+  const { markdown, line } = renderDaily(loc, sw, { day, then, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), growth, structure, register: registerDrift({ repo, state, projectDir, tip, now }), homes: homesNow(state, now), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
   const point = { loc: { totals: loc.totals, apart: loc.apart, areas: loc.areas }, sweep: { real: sw.real.length, conflicts: sw.real.filter(r => r.conflicts).length,
-    empty: sw.empty.length, unrelated: sw.unrelated.length, dead: sw.dead.length, at_risk: sw.at_risk.length, remote_merged: sw.remote_merged.length }, ...(meter.error ? {} : { meter: meterPoint(meter) }), ...(structure.error ? {} : { structure: structure.now }) };
+    empty: sw.empty.length, unrelated: sw.unrelated.length, dead: sw.dead.length, at_risk: sw.at_risk.length, remote_merged: sw.remote_merged.length }, ...(structure.error ? {} : { structure: structure.now }) };
   const fill = Object.fromEntries(loc.series.filter(p => p.day !== day).map(p => [p.day, { loc: { totals: p.totals, areas: p.areas }, filled: true, ...(fills[p.day] ? { structure: fills[p.day] } : {}) }]));
   return { line, ...hostWrite(state, { type: 'daily', day, report: markdown, line, point, fill, main: tip }) };
 }

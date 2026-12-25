@@ -2629,14 +2629,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/slop-meter.test.mjs",
-   "wall_ms": 2722,
-   "cases_ms": 804,
-   "outside_ms": 1918,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/slop-off.test.mjs",
    "wall_ms": 7582,
    "cases_ms": 5301,

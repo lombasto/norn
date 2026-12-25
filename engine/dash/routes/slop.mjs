@@ -1,9 +1,8 @@
 // The Slop page's routes (PLAN-W9 3.4, stage D7): the Guard (GET /api/guard: a query over the advisory records, SloppaChoppa's open
 // blocks, the second voice, the scope refusals; its chips, a sub-view's part - Rules with the rule table (slop-rules-ui S1) -, the Fix all sheet) and the fixer's POSTs (Fix all and
 // its rest, Curate this file, a result card's Apply / Discard, a decline's accept / re-scope, an audit hunk, a second-voice thumb).
-// The meter the strip shows (meterView) is written here and shared (cx.use('slop')). The instruction scan is Context's, the doc list
-// Docs', the tests view Tests' (cx.use). server.mjs loads it with every module of the folder. It imports neither server.mjs nor
-// another route module.
+// The instruction scan is Context's, the doc list Docs', the tests view Tests' (cx.use). server.mjs loads it with every module of the
+// folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, laneIdIn } from '../../lib/records.mjs';
@@ -14,14 +13,12 @@ import { keepSection } from '../../lib/instructions.mjs';
 import { auditsView, acceptText, auditFiles } from '../../lib/audit.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, fixerAt, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, fixDeclines, fixInputs, DECLINE_LANE } from '../../lib/fixer.mjs';
 import { testsFiles } from '../../lib/testscli.mjs';
-import { projectHome } from '../../lib/monorepo.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { openHolds, leftWithBranch, slopFiles, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
+import { openHolds, leftWithBranch, slopFiles, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
 import { logRows, keep } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
-import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { copyAtMainA } from '../../lib/slop/runend.mjs';
 import { lintersFiles, lintersView } from '../../lib/slop/linters.mjs';
@@ -43,18 +40,6 @@ export default cx => {
     const c = ask ? cx.use('context').insAsk(p) : cx.use('context').insCache(p);
     return { v: c.v ?? (c.error ? { error: c.error } : null), pending: !c.v && !c.error, scanned: c.iso };
   }
-  let bands = null;   // meter.json's bands: an engine file, read once (it was read sync in every answer)
-  // slop-meter S1: the meter as the daily report stored it (series.json: a file read, never a scan) - the score, the band, the change in
-  // 7 days; full: + the groups, 30 days of the total and the 10 worst offenders, each with its absolute path (the Docs reader's path: key)
-  function meterView(p, { full = true } = {}) {
-    const s = meterSeries(p.state), last = s.at(-1);
-    if (!last) return null;
-    const head = { day: last.day, score: last.score, band: last.band, delta: meterDelta(s.slice(0, -1), last.day, last.score) };
-    if (!full) return head;
-    const home = projectHome(p), since = new Date(Date.parse(last.day + 'T00:00:00Z') - 29 * 864e5).toISOString().slice(0, 10);
-    return { ...head, bands: (bands ??= loadMeter().bands), groups: last.groups || {}, trend: s.filter(x => x.day >= since).map(x => ({ day: x.day, score: x.score })),
-      top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
-  }
   async function guardOf(p, { ask = false } = {}) {
     await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), ...targetsFiles(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
@@ -72,7 +57,6 @@ export default cx => {
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
     let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; /* no baseline kept (none yet, or unreadable): this scan writes one below */ }
-    const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
     const refused = !world ? [] : await partA('scope', async () => { const all = await refusedOf(p), since = Date.now() - REFUSAL_DAYS * 86400000;
       const on = new Set(lanesState(world).filter(s => ['idle', 'finished', 'waits-you'].includes(s.state) && s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.tone === 'green')).map(s => s.lane));   // the lanes whose state says their work is on main
@@ -91,7 +75,7 @@ export default cx => {
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
     const hist = await logRows(slopLogs(p.state).slice(0, 1)).then(([checks]) => slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length,
       left: () => new Set([...leftWithBranch(p.state, { checks, facts: world })].map(fp => 'S-' + fp)) })).catch(() => null);
-    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, meter, targets };
+    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist, targets };
   }
   // Fix all sent and not done yet: every order a Send wrote (data.fixall) holds its findings while it is in force (lib/inforce.mjs). Those
   // rows are marked sent (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the fixer runs it
@@ -255,8 +239,7 @@ export default cx => {
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
     // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs, the code
-    // targets), one stat each - a change is the stream's `derived` part guard (the Slop page; the strip's meter reads series.json)
+    // targets), one stat each - a change is the stream's `derived` part guard (the Slop page)
     sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state), ...targetsFiles(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
-    share: { meterView },   // the strip's meter (shell.mjs)
   };
 };

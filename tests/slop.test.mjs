@@ -324,11 +324,7 @@ test('daily: the tick starts `norn slop daily` once a day of this PC (19:33 is n
   const md = fs.readFileSync(file, 'utf8');
   assert.match(md, /\| code \| 150 \| \+50 \(\+50\.0 %\) \|/);
   assert.match(md, /\| engine\/lib \| 150 \| \+50 \(\+50\.0 %\) \|/);
-  assert.match(line, /^slop 2026-11-09: meter \d+ (?:Tended|Weedy|Sloppy|Slopified|Full slop); code 150 \+50 \(\+50\.0 %\) in 7 d, tests 10; big landings 0; branches: 0 real/);
-  // slop-meter S1: the day's series point carries the meter, the report its section
-  const pt = slopSeries(state).days['2026-11-09'].meter;
-  assert.ok(Number.isFinite(pt.score) && typeof pt.band === 'string' && Array.isArray(pt.top), JSON.stringify(pt));
-  assert.match(md, /^## Meter: [\d.]+ \w/m);
+  assert.match(line, /^slop 2026-11-09: code 150 \+50 \(\+50\.0 %\) in 7 d, tests 10; big landings 0; branches: 0 real/);
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 3600e3 }), null, "today's report exists");
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 5 * 3600e3 }), 'slop daily: started pid 42', '00:33: the next day');
   const d = digest(state, p, { now, dlv: [] });

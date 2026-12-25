@@ -8,21 +8,20 @@ import { atomicWrite } from '../atomic.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId, record } from '../records.mjs';
 import { checkBranch, projectSlop, copyAtMain } from './runend.mjs';
-import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff, slopChecks, voicePrecision } from './host.mjs';
+import { hostWrite, findingLine, explainLines, explained, fixOff, slopChecks, voicePrecision } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
-import { locReport, formatLoc, mainRef } from './loc.mjs';
-import { meterOf, meterInput, formatMeter, loadMeter } from './meter.mjs';
+import { locReport, formatLoc } from './loc.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { dailyReport } from './daily.mjs';
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 
-export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
+export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
   + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L | none] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
-const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
+  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
+const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
   const spec = [...(FLAGS[verb] || []), 'project', 'state', 'repo'], f = {};
@@ -172,12 +171,6 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
   if (verb === 'sweep') {
     const r = sweep(repoOf(), { state, own });
     out(f.json ? JSON.stringify(r, null, 1) : formatSweep(r));
-    return 0;
-  }
-  if (verb === 'meter') {
-    const home = own ? inDir(repoOf(), own.subdir) : repoOf(), ref = mainRef(home), { texts, git } = meterInput(home, { ref });
-    const m = meterOf(texts, git, loadMeter(), { prev: state ? meterSeries(state).at(-1)?.band ?? null : null });
-    out(f.json ? JSON.stringify(m, null, 1) : formatMeter(m, { ref }));
     return 0;
   }
   if (verb === 'daily') {

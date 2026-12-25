@@ -110,7 +110,6 @@ const UNDECIDED = new Map([
   ['tests/slop-fix.test.mjs', 'reached by stem / graph: slop fix (slop/** imported)'],
   ['tests/slop-gate.test.mjs', 'reached by stem / graph: slop check, merge-brief (slop/**, mergebrief.mjs reached)'],
   ['tests/slop-lint.test.mjs', 'reached by stem / graph: slop check (slop/** imported)'],
-  ['tests/slop-meter.test.mjs', 'reached by stem / graph: the Slop page routes in process (slop/meter.mjs, pages/slop.mjs imported)'],
   ['tests/slop-off.test.mjs', 'reached by stem / graph: slop check, merge-brief, the guard route (slop/** reached)'],
   ['tests/slop-secrets.test.mjs', 'reached by stem / graph: slop check --ci (slop/** imported)'],
   ['tests/slop.test.mjs', 'reached by stem / graph: slop check, rec add waiver, merge-brief (slop/** imported)'],

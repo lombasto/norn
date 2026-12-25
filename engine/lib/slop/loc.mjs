@@ -54,7 +54,7 @@ export function mainRef(repo, { main = 'main', remote = 'origin' } = {}) {
  * that changes nothing there is another project's landing (left out). */
 export function landings(repo, ref, since) {
   const below = gitRun(repo, ['rev-parse', '--show-prefix']).trim() !== '';
-  // ONE git log (the slop meter reads 30 days of landings in its 3 s budget): each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
+  // ONE git log for every landing: each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
   // a merge diffed against its first parent, the root commit against the empty tree (log.showRoot)
   const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${new Date(localMidnight(`${since} 00:00`)).toISOString()}`, ref]).split('\x01').filter(Boolean);
   return log.map(chunk => {

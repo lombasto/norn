@@ -2,7 +2,7 @@
 // the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/ (hostRate the owner's thumbs):
 //   holds.json   { [branch]: { lane, run, base, head, at, blocks } } - a branch whose last check had BLOCK findings; read through openHolds, which leaves out
 //                the ones that are over (branchEnd); a clean check drops an entry, the daily the ended ones
-//   series.json  { days: { YYYY-MM-DD: { loc, sweep, meter?, structure? } } } - the daily points (trends), by this PC's day; a day no daily ran is filled from git
+//   series.json  { days: { YYYY-MM-DD: { loc, sweep, structure? } } } - the daily points (trends), by this PC's day; a day no daily ran is filled from git
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap (null: no JavaScript function to measure)
 //   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
 //   checks.jsonl one line per check { branch, base, head, hash (the rule set), findings (the new ones, every level), voice_reads? (the
@@ -43,8 +43,6 @@ export const slopReport = state => readJ(path.join(slopDir(state), 'report.json'
 export const slopSeries = state => readJ(path.join(slopDir(state), 'series.json'), { days: {} });
 /** S4: the stored landing points, oldest first */
 export const slopLandings = state => jsonLines(readText(landingsFile(state)));
-/** slop-meter S1: the days that carry a meter, oldest first: [{ day, ...point.meter }] (the band's hysteresis, the strip, the gauge) */
-export const meterSeries = state => Object.entries(slopSeries(state).days).filter(([, p]) => p?.meter).sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, p]) => ({ day, ...p.meter }));
 
 /** the blocks no active waiver covers */
 export const unwaived = (state, blocks, { now = Date.now() } = {}) => { const ws = activeWaivers(state, now); return blocks.filter(b => !ws.some(w => covers(w, b))); };
@@ -166,7 +164,7 @@ function writeLandings(state, points, rebuild) {
  * The one host write. payload.type:
  *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed? } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
- *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, meter?, structure? }), fill? ({ day: point } from git: a day with no point gets
+ *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, structure? }), fill? ({ day: point } from git: a day with no point gets
  *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files; the holds that are over leave holds.json
  *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
  *         these points (RM-42 S2: the stored points measured again from git, each with its moves)
