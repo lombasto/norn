@@ -1,21 +1,24 @@
 // One chop at a time (engine/lib/slop/chop.mjs): what the finders call a target, whose turn it is, what holds the next one, the brief, and the
-// start - by the daily report, by hand (`norn slop chop`), refused, skipped - and rule G4, which refuses a chop that does not shrink the code.
-// Temp repos and state dirs only; the code graph and the CLI that queues a run are stand-ins, so no run is ever started.
+// start - by the daily report, by hand (`norn slop chop`), refused, skipped - and rule G4, which refuses a chop that does not shrink the code,
+// in every check of its branch. Temp repos and state dirs only; the code graph and the CLI that queues a run are stand-ins, so no run is ever started.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
+import { noToolRules } from './helpers/slop.mjs';
 import { emptyRepo, fastImport } from './helpers/git-fast.mjs';
 import { queuedRun, refusedRun } from './helpers/run-result.mjs';
 import { CHOP, CHOP_KINDS, chopTargets, chopsOf, pickChop, chopWait, chopBrief, lookForChop, skipChop, startChop, dailyChop } from '../engine/lib/slop/chop.mjs';
-import { loadRules, slopCheck, fixtureFault } from '../engine/lib/slop/check.mjs';
+import { loadRules, slopCheck, fixtureFault, gitRun } from '../engine/lib/slop/check.mjs';
+import { doorCheck } from '../engine/lib/slop/door.mjs';
+import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { growsCode } from '../engine/lib/slop/growth.mjs';
 import { RANK_FILE } from '../engine/lib/coderank.mjs';
 import { writeSignals } from '../engine/lib/codesignals.mjs';
 import { parseReady } from '../engine/lib/ready.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 
 const NOW = Date.parse('2026-12-25T15:00:00Z'), DAY = 864e5, iso = daysAgo => new Date(NOW - daysAgo * DAY).toISOString();
 const START = { mjs: "spawnSync('git', ['log']);\n", py: "subprocess.run(['git', 'log'], check=True)\n", rs: 'Command::new("git").arg("log");\n' };
@@ -81,7 +84,7 @@ test('what holds the next chop: the limit of the week, none by itself at 0, and 
 });
 
 test('the brief: its Ready lines are whole, it is a chop to the queue, and each kind has its own check and cut', () => {
-  const { rows } = world().look(), texts = rows.map(r => chopBrief(r, 'chop-1-x', { scope: '**', remote: 'origin', main: 'main', notes: 'C:/n/NOTES.md' }));
+  const { rows } = world().look(), texts = rows.map(r => chopBrief(r, 'chop-1-x', { dir: '', remote: 'origin', main: 'main', notes: 'C:/n/NOTES.md' }));
   for (const [i, text] of texts.entries()) {
     const r = parseReady(text), f = path.join(mkTmp('meta-chop-b-'), 'b.md');
     assert.deepEqual([r.missing, r.scope, r.builds_on, r.chop], [[], ['**'], [], rows[i].words]);
@@ -109,10 +112,12 @@ test('the daily look starts the target: its lane, its brief, its queued run; a r
   assert.equal(lookForChop(w.p, w.state, { now: Date.now(), symbolsOf: w.symbolsOf }).target.key, 'lib/a.mjs lib/b.mjs', 'the next look: the turn of the next kind');
 });
 
-test('a monorepo project: the run may cut in the project folder only', () => {
+test('a monorepo project: the run may cut in the project folder only, and its brief starts there; a repo with no remote gives it its own main', () => {
   const w = world({ subdir: 'app' }), look = lookForChop(w.p, w.state, { now: NOW, symbolsOf: w.symbolsOf }), calls = [];
   assert.deepEqual(startChop(w.p, w.state, look, { by: 'owner', cli: a => { calls.push(a); return queuedRun('RUN-1'); } }), { lane: 'chop-1-dead', run: 'RUN-1' });
-  assert.deepEqual(parseReady(fs.readFileSync(calls[0][calls[0].indexOf('--brief') + 1], 'utf8')).scope, ['app/**']);
+  const text = fs.readFileSync(calls[0][calls[0].indexOf('--brief') + 1], 'utf8');
+  assert.deepEqual(parseReady(text).scope, ['app/**']);
+  assert.deepEqual(text.split('## First\n')[1].split('\n').slice(0, 2), ['- `git merge --ff-only main`: cut the main of today.', '- `cd app`: the paths and the commands of this brief start in that folder.']);
 });
 
 test('norn slop chop: shows the next one and what holds it; --start and --skip act on the target the caller read, or on none', () => {
@@ -143,11 +148,27 @@ test('the daily report looks for the next chop, and starts none by itself while 
   assert.deepEqual([code, out.length], [0, 2]); assert.match(out[1], /^chop: next: `lib\/dead\.mjs` never runs: .*; not started: chops start by hand only/);
 });
 
-test('rule G4: it reads the brief of the run, so a branch that is no chop, or whose brief nobody hands over, is none of its business', () => {
+test('rule G4: a branch that is no chop is none of its business; a chop that changes no code has kept its target, a good end', () => {
   const G4 = loadRules().find(r => r.id === 'G4'), fx = G4.fixture.hit, dir = emptyRepo(path.join(mkTmp('meta-chop-g4-'), 'repo'), { autocrlf: false });
-  fastImport(dir, [{ ref: 'main', msg: 'base', files: fx.base }, { ref: 'x', from: 0, msg: 'cut', files: fx.head }]);
-  const found = brief => slopCheck({ repo: dir, base: 'main', head: 'x', rules: [G4], brief }).blocks.map(b => b.msg);
-  assert.deepEqual(found(fx.brief), ['the brief is a chop, and the branch changes the code by +1 net lines: a chop takes out 1 or more']);
-  for (const b of [null, '# x\nScope: **\n', '# x\nChop: none\n']) assert.deepEqual(found(b), []);
+  fastImport(dir, [{ ref: 'main', msg: 'base', files: fx.base }, { ref: 'x', from: 0, msg: 'cut', files: fx.head }, { ref: 'kept', from: 0, msg: 'notes', files: { 'NOTES.md': 'why the code stays\n' } }]);
+  const found = (head, chop) => slopCheck({ repo: dir, base: 'main', head, rules: [G4], chop }).blocks.map(b => b.msg);
+  assert.deepEqual(found('x', true), ['the brief is a chop, and the branch changes the code by +1 net lines: a chop takes out 1 or more']);
+  assert.deepEqual([found('x', false), found('kept', true)], [[], []]);
   assert.equal(fixtureFault(G4), null, 'a patch of its threshold can be tried on its fixture');
+});
+
+test('every check of a chop\'s branch knows it from the records: the run\'s own, one by hand, the merge door\'s after a landing run; another branch is no chop', () => {
+  const w = world(), pd = noToolRules(mkTmp('meta-chop-pd-')), calls = [], out = [];
+  const { lane } = startChop(w.p, w.state, lookForChop(w.p, w.state, { now: NOW, symbolsOf: w.symbolsOf }), { by: 'owner', cli: a => { calls.push(a); return queuedRun('RUN-1'); } });
+  const { worktree: wt, branch } = loadState(w.state).items[`L:${lane}`].data, brief = calls[0][calls[0].indexOf('--brief') + 1], merge = path.join(path.dirname(brief), 'merge.md');
+  const starts = (stage, b) => record(w.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, stage, brief: b } });
+  const grow = f => { fs.writeFileSync(path.join(wt, f), 'export const more = 1;\n'); gitRun(wt, ['add', '-A']); gitRun(wt, ['commit', '-q', '-m', f]); };
+  const door = b => doorCheck({ state: w.state, repo: wt, branch: b, head: 'HEAD', projectDir: pd }), held = c => c.open.filter(f => f.rule === 'G4').length, own = () => endCheck({ repo: wt, state: w.state, projectDir: pd, voice: false, lane, run: 'RUN-1' });
+  starts('S1', brief); grow('lib/more.mjs');
+  assert.equal(held(own()), 1);
+  assert.equal(slopCmd(['check', '--repo', wt], { env: {}, out: l => out.push(l), err: l => out.push(l), where: () => ({ project: { ...w.p, project_dir: pd }, state: w.state }) }), 1);
+  assert.ok(out.some(l => /^BLOCK G4 /.test(l)), out.join('\n'));
+  assert.equal(held(own()), 1, 'the check by hand is the stored one now, and holds the same');
+  fs.writeFileSync(merge, '# land it\nScope: **\n'); starts('MERGE', merge); grow('lib/most.mjs');
+  assert.deepEqual([door(branch), door('feat/other')].map(d => [d.ran, held(d)]), [[true, 1], [true, 0]]);
 });

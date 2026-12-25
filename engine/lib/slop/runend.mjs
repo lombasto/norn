@@ -5,8 +5,12 @@
 import { execFile } from 'node:child_process';
 import { gitRun, slopCheck, effectiveRules, fingerprint, rulesHash, matchAny } from './check.mjs';
 import { loadState, loadShared } from '../records.mjs';
+import { readText } from '../fsnap.mjs';
+import { parseReady } from '../ready.mjs';
+import { isWork } from '../gate.mjs';
+import { isLandingStage } from '../usageguard.mjs';
 import { makeTool } from './tools.mjs';
-import { findingLine, explainLines, hostWrite, slopChecks, storedCheck, unwaived, voiceReadsToday, isAsk, openAsks } from './host.mjs';
+import { findingLine, explainLines, hostWrite, slopChecks, storedCheck, unwaived, voiceReadsToday, isAsk, openAsks, carriedOn } from './host.mjs';
 import { parseRulesCopy, RULES_FILE } from './waivers.mjs';
 import { voiceGate, leadLines, parseHunks } from './voice.mjs';
 import { codeRisk } from '../coderisk.mjs';
@@ -46,26 +50,31 @@ export async function copyAtMainA(repo, { main = 'main', remote = 'origin' } = {
 
 /**
  * The project's side of every check (RM-45 + RM-44): its effective rule set (built-ins + <project folder>/rules/slop/ P-*.json +
- * overrides.json; S4: with no folder, copy - the published copy, parsed) and K22's record resolver (state: the cited ids resolve there).
- * The run end, the doors and the queue all take it from here, so the rule-set hash a stored check carries is the one the door looks for.
+ * overrides.json; S4: with no folder, copy - the published copy, parsed), K22's record resolver (state: the cited ids resolve there) and,
+ * for a check of a branch, what the records know of it beside its diff: the second voice's findings from its last read (carried) and
+ * whether it makes a chop (chop). The run end, the doors, the queue and a hand check all take it from here: the rule-set hash a stored
+ * check carries is the one the door looks for, and no check stands in for one that knew more of the branch.
  */
-export function projectSlop({ state = null, projectDir = null, copy = null } = {}) {
-  return { rules: effectiveRules({ projectDir, copy }), resolve: state ? recordResolver(state) : null };
+export function projectSlop({ state = null, branch = null, projectDir = null, copy = null } = {}) {
+  // K22 cites DEC / DIR / Q (the records) and RM (the roadmap items, a shared kind: every home's). Folded here, not through roadmap.mjs:
+  // that module reaches the merge queue, which reaches this one (a K10 cycle).
+  const items = state && { ...loadState(state).items, ...loadShared(state, 'item').items };
+  return { rules: effectiveRules({ projectDir, copy }), resolve: items && (id => items[id]?.state ?? null), ...(items && branch ? { carried: carriedOn(state, branch), chop: chopOn(items, branch) } : {}) };
 }
-// K22 cites DEC / DIR / Q (the records) and RM (the roadmap items, a shared kind: every home's). Folded here, not through roadmap.mjs:
-// that module reaches the merge queue, which reaches this one (a K10 cycle).
-function recordResolver(state) {
-  const items = { ...loadState(state).items, ...loadShared(state, 'item').items };
-  return id => items[id]?.state ?? null;
+// the brief of the work on a branch says whether it is a chop (`Chop:`, ready.mjs): that of its lane's last run that started, but for a landing's, whose brief is about the merge
+function chopOn(items, branch) {
+  const all = Object.values(items), lane = all.find(x => x.kind === 'lane' && x.data?.branch === branch)?.data.name;
+  const run = lane && all.findLast(({ kind, data: d, history }) => kind === 'run' && d.lane === lane && isWork(d) && d.brief && !isLandingStage(d.stage) && history.some(h => h.ev === 'start'));
+  return !!run && !!parseReady(readText(run.data.brief)).chop;
 }
 
 /** check a checkout's committed branch: { branch, base, result } | null (no lane branch to check). state + projectDir: projectSlop;
- * no projectDir and no rules: the copy at the merge base (S4); brief: the run's brief text; carried: slopCheck's; machine false: skip the machine rules */
-export function checkBranch({ repo, state = null, base = null, head = 'HEAD', rules, tool = makeTool(), projectDir = null, brief = null, carried = [], machine = true } = {}) {
+ * no projectDir and no rules: the copy at the merge base (S4); brief: the run's brief text; machine false: skip the machine rules */
+export function checkBranch({ repo, state = null, base = null, head = 'HEAD', rules, tool = makeTool(), projectDir = null, brief = null, machine = true } = {}) {
   const bb = base ? { branch: branchBase(repo)?.branch ?? null, base } : branchBase(repo);
   if (!bb) return null;
-  const ps = projectSlop({ state, projectDir, copy: projectDir || rules ? null : parseRulesCopy(copyAt(repo, bb.base)) });
-  return { branch: bb.branch, base: bb.base, result: slopCheck({ repo, base: bb.base, head, tool, resolve: ps.resolve, rules: rules || ps.rules, brief, carried, machine, state }) };
+  const ps = projectSlop({ state, branch: bb.branch, projectDir, copy: projectDir || rules ? null : parseRulesCopy(copyAt(repo, bb.base)) });
+  return { branch: bb.branch, base: bb.base, result: slopCheck({ repo, base: bb.base, head, tool, brief, machine, state, ...ps, rules: rules || ps.rules }) };
 }
 
 // no-shim S1 (RM-38, Q-b-150): the diff's first lead (leadLines: a shim-like code line by a model rule's leads, in that rule's files) or
@@ -77,23 +86,16 @@ function diffLead(repo, base, head, rules) {
   return leadLines(hunks.filter(h => m.some(r => matchAny(r.files || ['**'], h.file))), m, matchAny)[0] || null;
 }
 
-// One run, one read: the second voice's findings stay with the branch. A check takes along those of the branch's last routed check (carried),
-// and the quote check drops each whose line is no longer an added line (fixed). A run that was read (or `after`, the run it was started to
-// finish: its open findings, its red Done check) is not read again, so a fix never draws a new list; a read that failed is no read.
-// -> { carried, tool (the check's), gate, t (the tool that counts the reads) }
+// One run, one read: the second voice's findings stay with the branch (projectSlop: carried), and the quote check drops each whose line is
+// no longer an added line (fixed). A run that was read (or `after`, the run it was started to finish: its open findings, its red Done
+// check) is not read again, so a fix never draws a new list; a read that failed is no read.
+// -> { tool (the check's), gate, t (the tool that counts the reads) }; no read: a tool with no voice
 function secondVoice({ repo, state, base, head, branch, rules, voice, run, after, risk, now }) {
-  const checks = slopChecks(state), routed = checks.filter(c => c.branch === branch && c.voice_routed), models = new Set(rules.filter(r => r.kind === 'model').map(r => r.id));
-  const carried = (routed.at(-1)?.findings ?? []).filter(f => f.voice).map(f => ({ rule: f.rule, file: f.file, quote: f.snippet, msg: f.msg }));
-  const read = routed.some(c => c.voice_reads && c.run && [run, after].includes(c.run) && !c.findings.some(f => f.unrun && models.has(f.rule)));
-  const used = voice && !read ? voiceReadsToday(state, now) : 0, gate = voice && !read ? voiceGate({ risk, cap: voice.cap, used, checks, now, lead: diffLead(repo, base, head, rules) }) : null;
-  const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : gate && !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
-  const tool = (rule, ...a) => {
-    if (rule.kind !== 'model') return t(rule, ...a);
-    if (read) return null;
-    if (skip) throw new Error(skip);
-    return t(rule, ...a);
-  };
-  return { carried, tool, gate, t };
+  const checks = slopChecks(state), models = new Set(rules.filter(r => r.kind === 'model').map(r => r.id));
+  if (voice === false || checks.some(c => c.branch === branch && c.voice_reads && c.run && [run, after].includes(c.run) && !c.findings.some(f => f.unrun && models.has(f.rule)))) { const t = makeTool(); return { tool: t, gate: null, t }; }
+  const used = voice ? voiceReadsToday(state, now) : 0, gate = voice ? voiceGate({ risk, cap: voice.cap, used, checks, now, lead: diffLead(repo, base, head, rules) }) : null;
+  const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
+  return { tool: (rule, ...a) => { if (skip && rule.kind === 'model') throw new Error(skip); return t(rule, ...a); }, gate, t };
 }
 
 /** SloppaChoppa 2 S2: a run's branch check, once per (branch, base, head, selected rules) - `norn done` runs it in the worker's session, the run end
@@ -105,18 +107,18 @@ function secondVoice({ repo, state, base, head, branch, rules, voice, run, after
  * (voiceGate's answer, a diff with a lead read first; null = no voice, or this run was read) }. The voice reads only when the gate says read: a
  * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. A run end with no route
  * asks them too (the wrapper: a run end is where they read, so no voice there is a miss, not a design): each is the WARN "could not run:
- * no second voice is routed for this run". voice false = an end nobody is handed a list at (stopped, a hand-off): the model rules are not
- * asked, and what the branch still has open goes to its next DONE. Throws as checkBranch. */
+ * no second voice is routed for this run". voice false = an end nobody is handed a list at (stopped, a hand-off, a landing: it wrote none of
+ * the code): the model rules are not asked, asks is empty, and what the branch still has open goes to its next DONE. Throws as checkBranch. */
 export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, after = null, now = Date.now() }) {
   const bb = branchBase(repo), head = bb && gitRun(repo, ['rev-parse', 'HEAD']).trim();
   if (!bb || bb.base === head) return null;
   const rules = projectSlop({ projectDir }).rules, had = storedCheck(state, { ...bb, head, hash: rulesHash(rules), voice });
   let rk;
   try { rk = codeRisk({ dir: repo, state, base: bb.base, head }); } catch (e) { const w = String(e.stderr || e.message).trim().split('\n')[0]; rk = { pct: null, na: w, line: `risk rank n/a: ${w}` }; }
-  const risk = rk.line;
-  if (had) return { branch: bb.branch, check: had, open: unwaived(state, had.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), asks: openAsks(state, bb.branch, had.findings), result: null, risk, gate: null };
-  const v = voice === false ? { t: makeTool(), gate: null } : secondVoice({ repo, state, ...bb, head, rules, voice, run, after, risk: rk, now });
-  const c = checkBranch({ repo, state, base: bb.base, head, rules, projectDir, tool: v.tool ?? v.t, brief, carried: v.carried }), asks = openAsks(state, c.branch, c.result.findings);
+  const risk = rk.line, asked = fs_ => (voice === false ? [] : openAsks(state, bb.branch, fs_));
+  if (had) return { branch: bb.branch, check: had, open: unwaived(state, had.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), asks: asked(had.findings), result: null, risk, gate: null };
+  const v = secondVoice({ repo, state, ...bb, head, rules, voice, run, after, risk: rk, now });
+  const c = checkBranch({ repo, state, base: bb.base, head, rules, projectDir, tool: v.tool, brief }), asks = asked(c.result.findings);
   // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
   return { branch: c.branch, asks, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: v.t.reads, ...(voice ? { voice_routed: true, asks: asks.map(f => f.fp) } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate: v.gate };
 }

@@ -219,7 +219,7 @@ export function astGrepOut(r, dir, src) {
  * a ruff / clippy rule goes to its language pack's run. A command rule runs once, at check time, in this process (its stdout is the machine's, not a side's: the
  * check keeps only the lines whose source the diff touches). A sarif rule with `scan` runs its pinned scanner (scanRun; o.download: the fetch). A model read (kind `model`: { id, prompt }) is one call on o.voice in
  * its mode, the route voiceRoute picked at the launch. With no route (a door, `norn slop check`, a landing's check, a replay) tool.voice
- * is false and slopCheck does not ask the model rules: none is a finding, the result names them in `unasked` (they read at `norn done`).
+ * is false and slopCheck does not ask the model rules: they keep what the branch has from its last read, and the result names them in `unasked`.
  * o.used: the project's reads today; at the route's cap it throws (no call): an asked rule's "could not run". tool.reads: the calls this
  * tool made (the check record counts them). o.env.
  */

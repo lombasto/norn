@@ -132,14 +132,14 @@ const CUT = {
     : ['Keep one, in a module that all of them can import already, and delete the others. No new layer around it.']),
   fixes: () => ['Take out the cause: a simpler design with less code, that needs none of those special cases. Moving code around or tidying it up is not a chop.'],
 };
-/** the brief of target t for lane; o: { scope (the project's whole tree), main (its remote's main), notes (the lane's notes file) } */
-export function chopBrief(t, lane, { scope, remote, main, notes }) {
-  const list = xs => xs.map(x => `- ${x}`);
-  return [`# ${lane}: ${t.words}`, '', `Scope: ${scope}`, `Chop: ${t.words}`, 'Builds on: none', BRIEF_TESTS,
+/** the brief of target t for lane; o: { dir (the project's folder in the repo, '' = the repo itself: the paths of a target start there), remote (null: the repo has none), main, notes (the lane's notes file) } */
+export function chopBrief(t, lane, { dir, remote, main, notes }) {
+  const list = xs => xs.map(x => `- ${x}`), today = remote ? `\`git fetch ${remote}\`, then \`git merge --ff-only ${remote}/${main}\`` : `\`git merge --ff-only ${main}\``;
+  return [`# ${lane}: ${t.words}`, '', `Scope: ${dir ? `${dir}/**` : '**'}`, `Chop: ${t.words}`, 'Builds on: none', BRIEF_TESTS,
     'Done: the code is smaller than you found it, its tests pass, and your notes say what went; or nothing changed, and your summary says why the code stays.', '',
     'A chop takes one piece of old slop out. Code picked this one; you make the cut, with the whole codebase in view. The code has to shrink: `norn done` refuses a chop that takes out no more lines of code than it puts in (rule G4; tests and docs do not count).', '',
     ...(t.facts.length ? ['## What was found', ...list(t.facts), ''] : []),
-    '## First', ...list([`\`git fetch ${remote}\`, then \`git merge --ff-only ${remote}/${main}\`: cut the main of today.`, ...CHECK[t.kind](t)]), '',
+    '## First', ...list([`${today}: cut the main of today.`, ...(dir ? [`\`cd ${dir}\`: the paths and the commands of this brief start in that folder.`] : []), ...CHECK[t.kind](t)]), '',
     '## The cut', ...list([...CUT[t.kind](t), 'Change every caller, test and line of the docs that goes with it. Leave no alias, no option that nothing sets, no second way to do the same thing.', 'Restyle and rename nothing else. A test goes only with the behaviour it tests; none gets weaker.']), '',
     '## What stays', 'All that a person can see or use: a command, a page, a setting, a wording. If the best cut would take one away, do not make that cut: write it in your notes under `## Owner-only questions`, with 2 to 4 options, one of them marked `(recommended)`.', '',
     '## The end', ...list(['The cut is made: `norn done --summary "<what went, and how many lines>"`.', `The claim is wrong, or the code is right as it is: change nothing and end with \`norn done --summary "kept: <why, in one sentence>"\`. That is a good end: Norn does not pick it again for ${CHOP.quiet_days} days.`]),
@@ -165,13 +165,13 @@ export function skipChop(state, look, { why, by, now = Date.now() }) {
 const slug = t => path.posix.basename(t.key.split(' ')[0]).replace(/^starts:/, '').replace(/\.\w+$/, '').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase().slice(0, 24);
 /** start the target of a look: its lane, its brief, its queued run; the one after it is the next -> { lane, run } | { why }: refused, and it stays the next one */
 export function startChop(p, state, look, { by, cli, now = Date.now() }) {
-  const t = look.target, { main, remote } = deliverableConfig(p), dir = subdirOf(p), lane = `chop-${chopsOf(state).started.length + 1}-${slug(t)}`;
+  const t = look.target, { repo, main, remote } = deliverableConfig(p), lane = `chop-${chopsOf(state).started.length + 1}-${slug(t)}`;
   const no = w => { const why = `${lane}: ${w.split('\n')[0]}`; store(state, look, why); return { why }; };
   try {
     const own = { ...p, state }, { brief, notes } = lanePaths(own, lane);
     newLane(own, { name: lane, by });
     fs.mkdirSync(path.dirname(brief), { recursive: true });
-    fs.writeFileSync(brief, chopBrief(t, lane, { scope: dir ? `${dir}/**` : '**', main, remote, notes: notes?.replace(/\\/g, '/') }));
+    fs.writeFileSync(brief, chopBrief(t, lane, { dir: subdirOf(p), main, remote: gitRun(repo, ['remote']).split('\n').includes(remote) ? remote : null, notes: notes?.replace(/\\/g, '/') }));
     // the class for work that has to see the whole codebase: its row of the policy table (Settings) names the model and the effort
     const r = dispatchRun(cli, ['run', '--queue', '--executor', 'claude', '--class', 'critical_implementation', '--lane', lane, '--stage', 'S1', '--brief', brief, '--priority', 'P2', '--project', p.file, '--state', state, '--as', by], { state });
     if (!r.run) return no(r.reason?.text ?? r.out.split('\n').at(-1));   // the error is the last line (clierr.mjs)

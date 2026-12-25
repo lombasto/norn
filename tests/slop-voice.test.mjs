@@ -17,6 +17,8 @@ import { codeSignals, writeSignals } from '../engine/lib/codesignals.mjs';
 import { SETTINGS, applySettings, sectionOf } from '../engine/lib/policy.mjs';
 import { hostWrite, voiceReadsToday, slopChecks, slopAnswers, handedOf, asksOn } from '../engine/lib/slop/host.mjs';
 import { endCheck } from '../engine/lib/slop/runend.mjs';
+import { doorCheck } from '../engine/lib/slop/door.mjs';
+import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { localMidnight } from '../engine/lib/clock.mjs';
 import { noToolRules } from './helpers/slop.mjs';
@@ -311,7 +313,8 @@ function handed() {
   const says = (...list) => fs.writeFileSync(ans, answer(list.map(([rule, quote]) => ({ rule, file: 'src/a.mjs', quote, why: `${rule} says so` }))));
   const edit = (from, to) => { fs.writeFileSync(src, fs.readFileSync(src, 'utf8').split(from).join(to)); git(repo, 'commit', '-q', '-am', 'edit'); };
   const check = (run, o = {}) => faked(ans, () => endCheck({ repo, state, projectDir: pd, voice: route, lane: 'v', run, ...o }));
-  return { state, route, ans, says, edit, check };
+  const byHand = () => { const out = []; slopCmd(['check', '--repo', repo], { env: {}, out: l => out.push(l), err: l => out.push(l), where: () => ({ project: { project_dir: pd }, state }) }); return out.join('\n'); };
+  return { repo, state, route, ans, says, edit, check, byHand, door: () => doorCheck({ state, repo, branch: 'feat/v', head: 'HEAD', projectDir: pd }) };
 }
 
 test('one run, one read: a finding stays with the branch until it is fixed or answered; the run that finishes this one is not read, the next one is', () => {
@@ -329,7 +332,7 @@ test('one run, one read: a finding stays with the branch until it is fixed or an
   edit('export const a = 2;', 'export const a = 3;');
   const next = check('RUN-3');
   assert.deepEqual([rulesOf(next.asks), next.check.voice_reads], [['M5'], 1], 'the next run is read; what was answered is not asked again');
-  assert.deepEqual(asksOn(state, 'feat/v').map(f => [f.rule, f.answer]), [['M1', 'no file is no error here'], ['M5', null]], 'the pull request lists both');
+  assert.deepEqual(asksOn(state, 'feat/v', next.check.findings).map(f => [f.rule, f.answer]), [['M1', 'no file is no error here'], ['M5', null]], 'the pull request lists both');
   const came = handedOf(slopChecks(state), slopAnswers(state)), row = o => ({ n: 1, fixed: 0, answered: 0, open: 0, ...o });
   assert.deepEqual(Object.fromEntries(came), { M1: row({ answered: 1 }), M5: row({ open: 1 }), M6: row({ fixed: 1 }) });
   assert.throws(() => hostWrite(state, { type: 'answer', branch: 'feat/v', fp: 'f'.repeat(16), why: 'x' }), /no finding f{16} of the second voice on feat\/v/);
@@ -341,7 +344,7 @@ test('an open finding outlives an end that is not read (stopped) and a read that
   assert.deepEqual(rulesOf(check('RUN-1').asks), ['M6']);
   edit('export const a = 1;', 'export const a = 2;');
   const stopped = check('RUN-2', { voice: false });
-  assert.deepEqual([stopped.asks, stopped.result.unasked, stopped.check.voice_routed], [[], MODEL.map(m => m.id), undefined]);
+  assert.deepEqual([stopped.asks, rulesOf(stopped.check.findings.filter(isModel)), stopped.result.unasked, stopped.result.ran.filter(id => MODEL.some(m => m.id === id)), stopped.check.voice_routed], [[], ['M6'], MODEL.map(m => m.id), [], undefined], 'kept in the check, handed to nobody');
   edit('export const a = 2;', 'export const a = 3;');
   const over = check('RUN-3', { voice: { ...route, cap: 1 } });
   assert.deepEqual([rulesOf(over.asks), unrun(over)], [['M6'], MODEL.map(() => 'could not run: daily cap 1 reached')]);
@@ -351,6 +354,43 @@ test('an open finding outlives an end that is not read (stopped) and a read that
   assert.deepEqual([rulesOf(bad.asks), bad.check.voice_reads], [['M6'], 1]); assert.match(unrun(bad)[0], /^could not run: the voice's answer is not the JSON form/);
   says(['M1', GET]); edit('export const a = 4;', 'export const a = 5;');
   assert.deepEqual(rulesOf(check('RUN-4').asks), ['M1', 'M6'], 'a read that failed is no read: the next DONE of the run is read');
+});
+
+test('a check with no voice of its own keeps what the branch has open: one by hand, stored in the place of the run\'s, and the merge door\'s at a new head, for the pull request', () => {
+  const { state, says, edit, check, byHand, door } = handed();
+  says(['M6', WAIT], ['M1', GET]);
+  const one = check('RUN-1'), told = c => c.asks.map(f => [f.rule, f.answer]);
+  assert.match(byHand(), /^WARN M1 [^]*^WARN M6 [^]*M1 M2 M3 M4 M5 M6: read at `norn done`, not here/m);
+  assert.deepEqual([rulesOf(check('RUN-1').asks), slopChecks(state).length], [['M1', 'M6'], 2], 'the DONE after it reads the check by hand');
+  hostWrite(state, { type: 'answer', branch: 'feat/v', fp: one.asks.find(f => f.rule === 'M1').fp, why: 'no file is no error here', run: 'RUN-1' });
+  assert.doesNotMatch(byHand(), /^WARN M1 /m, 'what its author has answered is not said again');
+  edit('export const a = 1;', 'export const a = 2;');
+  const d = door();
+  assert.deepEqual([d.ran, told(d)], [true, [['M1', 'no file is no error here'], ['M6', null]]]);
+  edit(WAIT, 'export const wait = WAIT_MS;');
+  assert.deepEqual(told(door()), [['M1', 'no file is no error here']], 'fixed: the pull request says it no more');
+});
+
+test('a line of more than 200 characters: its finding stays open over a commit that leaves it alone, and is fixed by an edit at its end', () => {
+  const { says, edit, check } = handed(), long = `export const table = [${Array.from({ length: 60 }, (_, i) => 1000 + i).join(', ')}];`;
+  edit(WAIT, long); says(['M6', long]);
+  assert.deepEqual(rulesOf(check('RUN-1').asks), ['M6']);
+  edit('export const a = 1;', 'export const a = 2;');
+  assert.deepEqual(rulesOf(check('RUN-1').asks), ['M6']);
+  edit('1059];', 'LAST];');
+  assert.deepEqual(check('RUN-1').asks, []);
+});
+
+test('a branch set back to a head with an open finding: its author can still answer it', () => {
+  const { repo, state, says, edit, check } = handed();
+  says(['M6', WAIT]);
+  const [{ fp }] = check('RUN-1').asks;
+  edit(WAIT, 'export const wait = WAIT_MS;');
+  assert.deepEqual(check('RUN-1').asks, []);
+  git(repo, 'reset', '-q', '--hard', 'HEAD^');
+  assert.deepEqual(check('RUN-1').asks.map(f => f.fp), [fp]);
+  hostWrite(state, { type: 'answer', branch: 'feat/v', fp, why: 'w', run: 'RUN-1' });
+  assert.deepEqual(check('RUN-1').asks, []);
 });
 
 // RM-a-69 follow-up (secrets-voice): a hunk with a secrets-rule (LS) finding never reaches the voice's model. The key is built at test

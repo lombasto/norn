@@ -191,14 +191,14 @@ Who reads is chosen, never derived from whatever executor the project has:
   routes one that is not.
 
 A daily cap holds the quota: at most `policy.slop.voice_reads_per_day` calls (15 by
-default; Settings, beside the SloppaChoppa switch) per project and UTC day, counted from the stored checks (`voice_reads` on a
+default; Settings, beside the SloppaChoppa switch) per project and day (this PC's), counted from the stored checks (`voice_reads` on a
 check line); over it each model rule is the WARN "could not run: daily cap n reached". The input is ranked and capped
 (`VOICE`, `engine/lib/slop/voice.mjs`): the hunks other rules hit or a rule's `leads` mark, then code, then tests, then the rest listed by name, plus the
 questions, the rule hits and the brief's Scope lines. A docs-only branch is not read; a test-only branch asks only the rules `on`
 `tests`. Every finding must quote an added line of its file verbatim, or the engine drops it; its fingerprint is rule + file +
 quote, so new-only and waivers work as for every rule. At most 10 findings on a branch. Where no voice is routed by design (the
 doors, `norn slop check` and its `--ci` form, a landing's check, a replay, the end of a stopped run or a hand-off) the model rules are
-not asked: no finding, nothing stored; the check's result names them in `unasked`, the CLI prints one row `M1 M2 M3 M4 M5 M6: read at
+not asked, and only keep what the branch has from its last read; the check's result names them in `unasked`, the CLI prints one row `M1 M2 M3 M4 M5 M6: read at
 `norn done`, not here` and its "could not run" list names none of them, and a replay row says "<id> not asked: a replay has no
 second voice". The voice reads in the run's own check at `norn done` (`endCheck`, stored with `voice_routed`), or at the run end of a
 DONE that came without one; a hand `norn slop check` at the same head never stands in for it.
@@ -206,8 +206,9 @@ DONE that came without one; a hand `norn slop check` at the same head never stan
 **Its findings go back to the author** (`secondVoice`, `engine/lib/slop/runend.mjs`). `norn done` refuses a DONE (exit 4) while a
 finding is neither fixed nor answered. The run that wrote the line fixes it and commits, or says in one sentence why the code is right:
 `norn slop answer <id> --why W` (`<state>/slop/answers.jsonl`). A run is read once, and its findings stay with the branch: each later
-check takes them along and drops one whose quoted line is no longer an added line, so a fix never draws a new list. A run started to
-finish another one (its open findings, its red Done check) is not read again. A DONE that left findings open gets one resume with the
+check, a hand one and the merge door's too, takes them along (`projectSlop`) and drops one whose quoted line is no longer an added line, so
+a fix never draws a new list. A run started to finish another one (its open findings, its red Done check) is not read again, and a landing
+(MERGE, resolve) is neither read nor handed a finding: it wrote none of the code. A DONE that left findings open gets one resume with the
 list. Nothing here holds a merge: the text of the pull request lists the findings still in the diff, each with its answer or "Not
 answered." (`doorWarns`). The rule table (`norn slop rules`, Slop › Rules) counts per model rule the findings of 30 days and what came
 of them: fixed, answered, open. Many answers and few fixes say that the rule is often wrong.
@@ -291,7 +292,7 @@ run is a finding at the rule's own level.
 | G1 | WARN | a function this branch adds at complexity `threshold` or more, or takes there from under it; the message names its largest nested block. Complexity only, JavaScript only (the measure run is ESLint's size rules at zero, so G1 is a tool rule: `noToolRules` and `norn slop fixtures` treat it as one). A function moved from another file of the diff pairs with its old self (`pairDiff`) and is not new. | 30 |
 | G2 | BLOCK | a code file that crosses `threshold` non-blank lines, or grows by more than `grew` while over it | 1,500, grew 20 |
 | G3 | WARN | a branch whose net code lines (the size line's code number: tests, docs, config apart) pass `threshold`; one finding, file `*` | 600 |
-| G4 | BLOCK | a chop (its brief has a `Chop:` line, `chop.mjs`) that takes out fewer net code lines than `threshold`; one finding, file `*`. Only `norn done` has the brief: at a door and in `norn slop check` the rule finds nothing | 1 |
+| G4 | BLOCK | a chop (the brief of the branch's lane has a `Chop:` line, `chop.mjs`) that changes the code and takes out fewer net lines of it than `threshold`; one finding, file `*`. Every check on this machine knows it from the records (`projectSlop`); the PR job has none and finds nothing | 1 |
 
 A function or file already over that grows a little is not a finding: the daily keeps the standing numbers per day (`series.json`
 `structure`, Slop > Growth) and counts each landing's moves (new, crossed, grew, file). The size line is a plain line with no WARN word.

@@ -8,7 +8,7 @@ import { atomicWrite } from '../atomic.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId, record } from '../records.mjs';
 import { checkBranch, branchBase, projectSlop, copyAtMain } from './runend.mjs';
-import { hostWrite, findingLine, explainLines, explained, fixOff, slopChecks, slopAnswers, handedOf } from './host.mjs';
+import { hostWrite, findingLine, explainLines, explained, fixOff, slopChecks, slopAnswers, handedOf, openAsks } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
@@ -177,14 +177,15 @@ export function slopCmd(argv, { env = process.env, out, err = console.error, whe
     // A partial CI check must not clear this branch's machine holds.
     if (state && !f.diff && !f.ci) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.result.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
-    // S4: the size line (RM-42 S3: a branch past its lines, a function born over the threshold, a file over the cap are the rules G1-G3, among the findings; G4 needs the brief of a run: `norn done` checks it)
+    // S4: the size line (RM-42 S3: a branch past its lines, a function born over the threshold, a file over the cap are the rules G1-G3, among the findings)
     const open = blocks.filter(b => !b.waived), size = sizeOfNumstat(gitRun(repo, ['diff', '--numstat', '-z', '-M', c.result.base, c.result.head]));
     if (f.json) out(JSON.stringify({ branch: c.branch, ...c.result, blocks, size }, null, 1));
     else {
       // RM-27: each open finding says what / why / what to do - once per rule (the first of its findings), so ten K2s are not ten copies
       const told = new Set();
       for (const b of blocks) { out((b.waived ? `waived (${b.waived}) ` : 'BLOCK ') + findingLine(b)); if (!b.waived && !b.unrun && !told.has(b.rule)) { told.add(b.rule); for (const l of explainLines(b, { projectDir: project?.project_dir })) out(l); } }
-      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), w = warnRows(c.result.findings, told, project?.project_dir, c.result.unasked);
+      const left = state ? openAsks(state, c.branch, c.result.findings) : [];   // what the branch carries from the second voice: only what its author still has to settle is said
+      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), w = warnRows(c.result.findings.filter(x => !x.voice || left.includes(x)), told, project?.project_dir, c.result.unasked);
       for (const l of w.lines) out(l);
       out(`slop check: ${open.length} BLOCK${blocks.length > open.length ? ` (+${blocks.length - open.length} waived)` : ''} on ${c.branch ?? head} ${at}, ${c.result.files.length} file(s); ran: ${c.result.ran.join(' ')}${unrun.length ? `; could not run: ${unrun.join(' ')}` : ''}${w.sum}`);
       out(sizeLine(size));

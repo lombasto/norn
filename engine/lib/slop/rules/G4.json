@@ -5,7 +5,7 @@
   "measure": "chop",
   "title": "a chop that does not shrink the code",
   "explain": {
-    "what": "The run's brief is a chop (it has a line Chop:, one piece of old slop to take out), and the branch does not take out more lines of code than it puts in. Tests, docs and config do not count.",
+    "what": "The branch makes a chop (the brief of its lane has a line Chop:, one piece of old slop to take out), and it changes the code without taking out more lines than it puts in. Tests, docs and config do not count.",
     "why": "A chop is worth its run only when less code is left to read. One that moves the code around, or puts a layer beside the old copies, leaves more than it found.",
     "fix": "Take out what the new code replaces: the old copies, the branches of the callers, the options that nothing sets. If the code has to stay, take the change back and end with norn done --summary \"kept: <why>\"."
   },
@@ -16,7 +16,7 @@
   "threshold": 1,
   "fixture": {
     "hit": {
-      "brief": "# chop-1-a: two copies\nScope: **\nChop: `src/a.mjs` and `src/b.mjs` hold the same function\n",
+      "chop": true,
       "base": {
         "src/a.mjs": "const f = 1;\nconst g = 2;\n",
         "src/b.mjs": "const f = 1;\n"
@@ -28,7 +28,7 @@
       }
     },
     "miss": {
-      "brief": "# chop-1-a: two copies\nScope: **\nChop: `src/a.mjs` and `src/b.mjs` hold the same function\n",
+      "chop": true,
       "base": {
         "src/a.mjs": "const f = 1;\nconst g = 2;\n",
         "src/b.mjs": "const f = 1;\n"

@@ -13,7 +13,6 @@ import { graphAt, symbols, defsByHash, references, callers } from '../codegraph.
 import { CODE, classify, exportsOf, helpers, isJs, isReason, lineAt, lineText, norm, usesOf } from './scan.mjs';
 import { measured, pairDiff, codeLines } from './fnmeasure.mjs';
 import { classOf } from './classes.mjs';
-import { parseReady } from '../ready.mjs';
 
 const SIDE_KEY = { head: 'path', base: 'old' };
 /** the diff's entries a rule reads on one side: [{ e, file (that side's path), text }] */
@@ -532,7 +531,7 @@ const N = new Intl.NumberFormat('en-US');
 const textLines = t => (t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0);   // git numstat's count, so G3 says the size line's number
 const codeEntry = (rule, ctx, e) => e.status !== 'D' && classOf(e.path) === 'code' && ctx.inFiles(rule, e.path);
 // the branch's net lines of code: git numstat's added minus deleted, the size line's code number
-const netCode = (rule, ctx) => ctx.entries.filter(e => classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)).reduce((s, e) => s + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)), 0);
+const codeFiles = (rule, ctx) => ctx.entries.filter(e => classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)), netCode = (rule, ctx) => codeFiles(rule, ctx).reduce((s, e) => s + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)), 0);
 const GROWTH = {
   // G1: a function born at the threshold or climbing to it (base under it), complexity only; every touched JS code file is measured,
   // so a function moved out of another file pairs with its old self there (pairDiff) and is not "born". A giant that grows is in the series.
@@ -559,9 +558,9 @@ const GROWTH = {
     const net = netCode(rule, ctx);
     return net > rule.threshold ? [{ file: '*', line: 0, msg: `the branch adds code +${N.format(net)} net lines (past ${N.format(rule.threshold)}): the size line names its areas`, snippet: 'branch net code lines' }] : [];
   },
-  // G4: a chop (the run's brief has a `Chop:` line) that takes out less than `threshold` net lines of code. A door and a hand check have no brief: this rule is `norn done`'s
+  // G4: a chop (ctx.chop: runend.mjs projectSlop) that changes the code and takes out less than `threshold` net lines of it. One that changes none has kept its target, a good end
   chop: (rule, ctx) => {
-    const net = ctx.brief && parseReady(ctx.brief).chop ? netCode(rule, ctx) : -Infinity;
+    const net = ctx.chop && codeFiles(rule, ctx).length ? netCode(rule, ctx) : -Infinity;
     return net > -rule.threshold ? [{ file: '*', line: 0, msg: `the brief is a chop, and the branch changes the code by ${net > 0 ? '+' : ''}${N.format(net)} net lines: a chop takes out ${N.format(rule.threshold)} or more`, snippet: 'chop that does not shrink the code' }] : [];
   },
 };

@@ -142,22 +142,26 @@ export function withhold(hunks, lines = []) {
   return { hunks: hunks.filter(h => !held(h)), withheld: [...new Set(hunks.filter(held).map(h => h.file))] };
 }
 
+// the call: the hunks LS left, the questions and what stands beside them -> the answer's findings
+function ask(ctx, asked, hunks) {
+  const secrets = secretLines(ctx) || [], safe = withhold(hunks, secrets);   // before any prompt: LS could not run throws here, so nothing is sent
+  const context = [...new Set(asked.flatMap(r => r.context || []))].map(f => ({ file: f, text: ctx.text('head', f) })).filter(c => c.text);
+  // a rule hit on a reported line quotes it in its snippet: withheld as well
+  const { prompt } = voicePrompt({ rules: asked, ...safe, hits: ctx.found.filter(f => f.new && !secrets.some(l => l.file === f.file && l.line === f.line)), brief: ctx.brief, context, match: ctx.match });
+  const raw = ctx.tool({ id: asked.map(r => r.id).join('+'), kind: 'model', prompt }, 'head', { dir: ctx.repo });
+  return raw === null ? [] : parseVoice(raw);
+}
 // the one read of a check, shared by its model rules (as lint's one ESLint run) -> { found: the findings that quote an added line (first the
-// branch's from its last read, ctx.carried), why: the words of a read that could not be made (what is carried stays) | null }
+// branch's from its last read, ctx.carried; with no voice these alone), why: the words of a read that could not be made (what is carried stays) | null }
 function voiceRead(ctx) {
-  const cls = branchClass(ctx.entries.map(e => e.path), ctx.match), asked = ctx.modelRules.filter(r => (r.on || ['code']).includes(cls)), ids = asked.map(r => r.id);
+  const cls = branchClass(ctx.entries.map(e => e.path), ctx.match), asked = ctx.modelRules.filter(r => (r.on || ['code']).includes(cls));
   if (!asked.length) return { found: [], why: null };   // docs only, or a test-only branch with no tests question: no call
   let hunks = [], got = [], why = null;
   try {
     hunks = parseHunks(ctx.diff(asked.flatMap(r => r.files || ['**']), asked.flatMap(r => r.exclude || [])));
-    const secrets = secretLines(ctx) || [], safe = withhold(hunks, secrets);   // before any prompt: LS could not run throws here, so nothing is sent
-    const context = [...new Set(asked.flatMap(r => r.context || []))].map(f => ({ file: f, text: ctx.text('head', f) })).filter(c => c.text);
-    // a rule hit on a reported line quotes it in its snippet: withheld as well
-    const { prompt } = voicePrompt({ rules: asked, ...safe, hits: ctx.found.filter(f => f.new && !secrets.some(l => l.file === f.file && l.line === f.line)), brief: ctx.brief, context, match: ctx.match });
-    const raw = ctx.tool({ id: ids.join('+'), kind: 'model', prompt }, 'head', { dir: ctx.repo });
-    if (raw !== null) got = parseVoice(raw);
+    if (ctx.tool.voice !== false) got = ask(ctx, asked, hunks);
   } catch (e) { why = e.message.split('\n')[0]; }
-  return { found: quoteCheck([...ctx.carried, ...got], { asked: ids, hunks }).kept, why };
+  return { found: quoteCheck([...ctx.carried, ...got], { asked: asked.map(r => r.id), hunks }).kept, why };
 }
 /** the `model` kind: (rule, ctx) -> { head, base: null, unrun } - a kept finding quotes an added line, so it is new by itself */
 export function model(rule, ctx) {

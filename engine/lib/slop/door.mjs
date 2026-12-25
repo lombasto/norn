@@ -8,20 +8,20 @@ import { mainBase, projectSlop } from './runend.mjs';
 
 /**
  * doorCheck({ state, repo, branch, head, projectDir, rules?, tool, main, remote }) -> { check (the stored line), open (its BLOCKs no waiver
- * covers), asks (the second voice's findings on the branch, host.mjs asksOn: they hold nothing), ran (the check ran now) }. The diff starts at
+ * covers), asks (the second voice's findings in it, host.mjs asksOn: they hold nothing), ran (the check ran now) }. The diff starts at
  * head's merge base with main. Throws when the head or main cannot be read: a door that cannot check does not pass.
  */
 export function doorCheck({ state, repo, branch, head, projectDir = null, rules = null, tool = makeTool(), main = 'main', remote = 'origin' }) {
-  const ps = projectSlop({ state, projectDir }), set = rules || ps.rules;   // the project's effective rules: the hash the run end stored
+  const ps = projectSlop({ state, branch, projectDir }), set = rules || ps.rules;   // the project's effective rules: the hash the run end stored
   const H = gitRun(repo, ['rev-parse', '--verify', `${head}^{commit}`]).trim(), B = mainBase(repo, H, { main, remote });
   if (!B) throw new Error(`slop: no ${main} with a common history to diff ${branch} ${H.slice(0, 7)} against`);
   let check = storedCheck(state, { branch, base: B, head: H, hash: rulesHash(set) }), ran = false;
   if (!check) {
-    const r = slopCheck({ repo, base: B, head: H, rules: set, tool, resolve: ps.resolve, state });
+    const r = slopCheck({ repo, base: B, head: H, tool, state, ...ps, rules: set });
     check = hostWrite(state, { type: 'check', branch, base: r.base, head: r.head, hash: r.hash, blocks: r.blocks, findings: r.findings }).check;
     ran = true;
   }
-  return { check, open: unwaived(state, check.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), asks: asksOn(state, branch), ran };
+  return { check, open: unwaived(state, check.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), asks: asksOn(state, branch, check.findings), ran };
 }
 
 /** the PR body's words on a passed door (RM-44 B): the WARN findings of the stored check at that head, one line each, then the second voice's

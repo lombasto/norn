@@ -112,10 +112,10 @@ export const slopAnswers = state => jsonLines(readText(answersFile(state)));
 const answersOn = (state, branch) => new Map(slopAnswers(state).filter(a => a.branch === branch).map(a => [a.fp, a.why]));
 /** the findings of a check on a branch its author has neither fixed nor answered (a waived one is settled too) */
 export function openAsks(state, branch, findings) { const told = answersOn(state, branch); return unwaived(state, findings.filter(f => isAsk(f) && !told.has(f.fp))); }
-/** the branch's last check with a voice routed: it carries every finding of the second voice still in the diff (endCheck) */
-const lastRouted = (state, branch) => slopChecks(state).findLast(c => c.branch === branch && c.voice_routed);
-/** every finding of the second voice on a branch, for its pull request -> [{ ...finding, answer (null: left open) }] */
-export function asksOn(state, branch) { const told = answersOn(state, branch); return (lastRouted(state, branch)?.findings ?? []).filter(isAsk).map(f => ({ ...f, answer: told.get(f.fp) ?? null })); }
+/** the second voice's findings a branch has from its last check with a voice routed, for its next check: that one keeps each whose quote is still an added line -> [{ rule, file, quote, msg }] */
+export const carriedOn = (state, branch) => (slopChecks(state).findLast(c => c.branch === branch && c.voice_routed)?.findings ?? []).filter(f => f.voice).map(f => ({ rule: f.rule, file: f.file, quote: f.snippet, msg: f.msg }));
+/** the second voice's findings of a branch's check, for its pull request -> [{ ...finding, answer (null: left open) }] */
+export function asksOn(state, branch, findings) { const told = answersOn(state, branch); return findings.filter(isAsk).map(f => ({ ...f, answer: told.get(f.fp) ?? null })); }
 /** what came of the findings handed to an author -> Map(rule -> { n, fixed, answered, open }): fixed = the branch's last routed check has it no more */
 export function handedOf(checks, answers, { since = 0 } = {}) {
   const told = new Set(answers.map(a => `${a.branch} ${a.fp}`)), last = new Map(), by = new Map(), seen = new Set();
@@ -165,7 +165,7 @@ function writeLandings(state, points, rebuild) {
  * The one host write. payload.type:
  *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed?, asks? } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
- *  answer { branch, fp, why, run? } -> one line in answers.jsonl, only for a finding of the second voice in the branch's last routed check -> { finding }
+ *  answer { branch, fp, why, run? } -> one line in answers.jsonl, only for a finding of the second voice in a check of the branch (a reset brings an older one back) -> { finding }
  *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, structure? }), fill? ({ day: point } from git: a day with no point gets
  *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files; the holds that are over leave holds.json
  *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
@@ -190,7 +190,7 @@ export function hostWrite(state, payload) {
     return { open: unwaived(state, payload.blocks), check };
   }
   if (payload.type === 'answer') {
-    const f = lastRouted(state, payload.branch)?.findings.find(x => isAsk(x) && x.fp === payload.fp);
+    const f = slopChecks(state).filter(c => c.branch === payload.branch).flatMap(c => c.findings).findLast(x => isAsk(x) && x.fp === payload.fp);
     if (!f) throw new Error(`no finding ${payload.fp} of the second voice on ${payload.branch}: a BLOCK is fixed or waived, never answered`);
     appendLines(answersFile(state), [{ fp: f.fp, rule: f.rule, file: f.file, line: f.line, branch: payload.branch, run: payload.run ?? null, why: payload.why, at: new Date().toISOString() }]);
     return { finding: f };
