@@ -50,7 +50,7 @@ export const PAGES = {
     read: q => ({ run: q.get('run') || null, runsView: runsViewOf(q) }), write: s => param('run', s.run) + runsViewQs(s.runsView) },
   spend: { render: spend, load: loadSpend, acts: spendActs, keys: ['records', 'runs', ...PARTS] },
   slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: ['records', 'runs', 'deliverables', 'waivers', 'slop', 'plan', 'dlv', 'lanes', 'ins'], one: true },
-  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['records', 'runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case'] },
+  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['records', 'runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case', 'testsPick'] },
   code: { acts: codeActs, render: code, load: byProject(codeLoad), keys: PARTS, one: true, ...detail('file', 'codeFile'), clear: ['codeFile'] },
   context: { render: context, load: loadContext, acts: contextActs, keys: ['records', ...PARTS], one: true },
   records: { render: records, module: 'ledger', acts: recordActs, actsUrl: '/pages/ledger-acts.mjs', keys: ['records', 'mail', 'runs', 'ledger'], one: true,   // Mail and weights from run notes and ledger lines

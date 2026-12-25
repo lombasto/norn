@@ -256,7 +256,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
   const { renderMore } = await import('../engine/dash/shell.mjs');
   const f = await tabFixture(), get = async p => (await f.get(p)).data, now = Date.parse('2026-11-19T12:00:00Z');
   try {
-    const view = async (sub, batch) => { const d = await loadTab('tests', 'kestrel', get, { sub, batch }); return { d, html: renderTab('tests', d, { now }) }; };
+    const view = async (sub, testsPick) => { const d = await loadTab('tests', 'kestrel', get, { sub, testsPick }); return { d, html: renderTab('tests', d, { now }) }; };
     assert.deepEqual(TESTS_SUBS.map(x => x[1]), ['Suite', 'Impact', 'Run time'], '3 sub-views (CLAUDE.md: 3 or 4)');
     const first = await loadTab('tests', 'kestrel', get);
     assert.deepEqual([first.project, first.sub, first.git.points.length], ['kestrel', 'suite', 2]);

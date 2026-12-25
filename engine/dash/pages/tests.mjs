@@ -173,10 +173,10 @@ export function tests(d, ctx = {}) {
     : !(d.git?.points || []).length && !d.list ? '<div class="banner" id="tests-scope">Nothing yet. The tick fills the charts under <b>Suite</b> from git once a day and indexes the test cases.</div>' : '';
   return subviewPage('tests', { title: 'Tests', lead: why + testsAlerts(d), numbers: testsNumbers(d), views: TESTS_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : TESTS_PART[d.sub](d, ctx) + testsCase(d, ctx) });
 }
-/** the page's data: the summary, the open view's part (Suite: its cap, sort and filter; Impact: a pick in ctx.batch, `lane:<name>` or
+/** the page's data: the summary, the open view's part (Suite: its cap, sort and filter; Impact: ctx.testsPick, `lane:<name>` or
  *  `files:a,b`) and the open case (ctx.case, the URL's &case=) */
 export async function testsLoad(project, get, ctx = {}) {
-  const q = `project=${encodeURIComponent(project)}`, sub = pickSub(TESTS_SUBS, ctx.sub), limit = ctx.limit || TESTS_CAP, b = ctx.batch ?? '';
+  const q = `project=${encodeURIComponent(project)}`, sub = pickSub(TESTS_SUBS, ctx.sub), limit = ctx.limit || TESTS_CAP, b = ctx.testsPick ?? '';
   const pick = sub === 'impact' && b ? (b.startsWith('lane:') ? `&lane=${encodeURIComponent(b.slice(5))}` : `&files=${encodeURIComponent(b.slice(6))}`) : '';
   const list = sub === 'suite' ? `&limit=${limit}&sort=${encodeURIComponent(ctx.sort || 'slowest')}${ctx.q ? `&q=${encodeURIComponent(ctx.q)}` : ''}` : '';
   const [d, part, c] = await Promise.all([get(`/api/tests?${q}`), get(`/api/tests?${q}&part=${sub}${list}${pick}`), ctx.case ? get(`/api/tests?${q}&part=case&case=${encodeURIComponent(ctx.case)}`) : null]);

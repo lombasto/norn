@@ -33,7 +33,7 @@ const until = async (f, ms = 120000) => { for (const t = Date.now(); !f() && Dat
 
 test('nobody asked for o.insWantMs: the reads that show no scan start none, and the refresher starts none over 3 scan periods', { timeout: 180000 }, async () => {
   const w = watch(), f = await fixture({ dash: { insTtlMs: 200, insWantMs: 500, refreshMs: 20 } });
-  const reads = () => Promise.all([f.get('/api/guard?project=kestrel&part=header'), f.get('/api/inbox?project=kestrel'), f.get('/api/strip?project=kestrel'), f.post('/api/prose/resolve', { project: 'kestrel', paths: ['CLAUDE.md'] })]);
+  const reads = () => Promise.all([f.get('/api/slop?project=kestrel&part=header'), f.get('/api/inbox?project=kestrel'), f.get('/api/strip?project=kestrel'), f.post('/api/prose/resolve', { project: 'kestrel', paths: ['CLAUDE.md'] })]);
   try {
     fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n');
     for (const t = Date.now(); Date.now() - t < 1500;) { await reads(); await sleep(50); }
