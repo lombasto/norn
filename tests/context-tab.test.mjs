@@ -184,8 +184,17 @@ test('Per file: who loads a file - its chip, its line under "Look at these first
   assert.deepEqual(['cx', 'full', 'minor', 'both', 'chat'].map(chip), ['every Codex or Antigravity session', 'every full check-in', 'every minor check-in', 'every check-in', 'chat']);
   const worst = html.match(/id="ins-worst"[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.match(html, /<tr id="ins-row-whole"[^]*?>every full check-in<\/span><div class="small mute">opened by 366 worker runs in 30 d<\/div><\/td>/, 'the workers that open it, under its chip');
-  assert.match(worst, /READ-WHOLE\.md ~[\d.k]+ tokens(?: \/ day)? · every full check-in; opened by 366 worker runs in 30 d /);
+  // "~99.7k tokens / day - every full check-in; opened by 362 worker runs in 30 d": the figure held the check-ins alone, and those runs load the file about 12 times a day more
+  assert.match(worst, /READ-WHOLE\.md ~2\.7k tokens \/ day by check-ins · every full check-in; opened by 366 worker runs in 30 d /);
+  assert.match(html, /<tr id="ins-row-whole"[^]*?<td class="num">~2\.7k<div class="small mute">by check-ins<\/div><\/td>/);
+  assert.match(html, /title="READ-WHOLE\.md · ~900 tokens · 3 loads\/day by check-ins · ~2\.7k \/ day · /); assert.match(html, /What a run opens by itself is in no figure per day\./);
   assert.match(worst, /CHECKIN\.md ~[\d.]+k tokens \/ day · every full check-in /); assert.match(worst, /every Codex or Antigravity session loads it at ~4\.0k tokens \(budget 3\.0k\)/);
+});
+// "every run 1 file - ~4.9k tokens / day" named the memory index, which only the check-ins load: workers, merge runs and the chat started without it
+test('Per file: the memory index stands under "per role" while a role starts without it, under "every run" when all have it', () => {
+  const groups = some => { const rows = [row('cm', 'CLAUDE.md', 'session', 300), row('mem', 'MEMORY.md', 'session', 500, { kind: 'memory', ...(some ? { some_roles: true } : {}) })], html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false });
+    return [...html.matchAll(/<div class="fmgroup"><div class="small"><b>([^<]*)<\/b>[^]*?<div class="fmblocks">([^]*?)<\/div>/g)].map(m => [m[1], [...m[2].matchAll(/>([^<]+)<\/button>/g)].map(x => x[1])]); };
+  assert.deepEqual(groups(true), [['every run', ['CLAUDE.md']], ['per role', ['MEMORY.md']]]); assert.deepEqual(groups(false), [['every run', ['MEMORY.md', 'CLAUDE.md']]]);
 });
 // Context said ~1.9k tokens a day for a memory file and the Docs reader ~5.6k: one multiplied the size it has now, the other read what the runs loaded
 test('Per file and the Docs reader give one figure of tokens a day for a file, the scan\'s', () => {

@@ -1,7 +1,8 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page. Pure, no I/O: the browser loads it too.
-import { whoLoads, findingCount } from './docparts.mjs';
+import { findingCount, filesAbove } from './docparts.mjs';
+import { whoLoads } from '../lib/instrwords.mjs';
 
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (Slop lists every finding)
@@ -35,7 +36,7 @@ export function insPart(v, name, { role = null } = {}) {
     const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [], use: null };
     return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items), use: capUse(x.use) } };
   }
-  if (name === 'files') { const found = findingCount(v); return { rows: (v.rows || []).map(r => ({ ...r, findings: found(r) })) }; }
+  if (name === 'files') { const found = findingCount(v); return { rows: (v.rows || []).map(r => ({ ...r, findings: found(r) })), above: [...filesAbove(v).values()] }; }
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
   if (name === 'hints') return { hints: (v.hints || []).slice(0, INS_CAPS.hints), hints_n: (v.hints || []).length };
   if (name === 'findings') return { findings: (v.findings || []).slice(0, INS_CAPS.findings), findings_n: (v.findings || []).length };

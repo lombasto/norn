@@ -4,6 +4,7 @@
 // The list and the findings come from the ONE instruction scan (server insCache); nothing here reads a file. Pure: the browser loads it.
 import { capList, SUB_CAP } from './subviews.mjs';
 import { LIVE } from '../lib/runchain.mjs';
+import { waitsIn, cliWord, tickOf, whoLoads, alsoOpened, dayScope, gotIt } from '../lib/instrwords.mjs';
 
 /** [id, label] in the order the list shows them: who loads the file. doc-findings-view H3 (PLAN-HOMES s.3): the list is a tree by home -
  * the three homes first (every run, in a folder, on demand), then the existing groups */
@@ -41,7 +42,7 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
 
 /**
  * docsList({ v (the instruction view or null while the first scan runs), docs (project docs [{ i, tab, path, exists }]), limit })
- * -> { files (every file), groups: [{ id, label, n, rows: [{ key, name, note, path, tokens, findings, exists, linked? }] }] (capped,
+ * -> { files (every one the scan or project.json names), above (listed too: of folders above, filesAbove), groups: [{ id, label, n, rows: [{ key, name, note, path, tokens, findings, exists, linked? }] }] (capped,
  * empty groups left out), memory (the gauge numbers, no topic list) }. A project doc the scan also lists shows once, in its load group.
  */
 export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now() } = {}) {
@@ -50,14 +51,15 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now(
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
   for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked, findings: found(r) }));
-  for (const x of filesAbove(v).values()) all.get('session').push({ key: `path:${x.path}`, name: baseOf(x.path), note: `from ${baseOf(x.path.slice(0, x.path.lastIndexOf('/')))}, a folder above the work folders, not this project's: ${x.got.join(', ')} got it in ${v.measured.window_days} days`,
+  const above = filesAbove(v);
+  for (const x of above.values()) all.get('session').push({ key: `path:${x.path}`, name: baseOf(x.path), note: `from ${baseOf(x.path.slice(0, x.path.lastIndexOf('/')))}, a folder above the work folders, not this project's: ${x.got.join(', ')} got it in ${v.measured.window_days} days`,
     path: x.path, tokens: x.tokens, findings: 0, exists: true, age_days: null, rules: 0 });
   for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: found(d), exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
   all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
   const groups = DOC_GROUPS.filter(([k]) => all.get(k).length).map(([id, label]) => ({ id, label, ...capList(all.get(id), limit) }));
   const m = v?.memory_map;
-  return { files: [...all.values()].reduce((n, xs) => n + xs.length, 0), groups, summary: docsSummary(v),
+  return { files: [...all.values()].reduce((n, xs) => n + xs.length, 0) - above.size, above: above.size, groups, summary: docsSummary(v),
     memory: m ? { lines: m.lines, kb: m.kb, max_lines: m.max_lines, max_kb: m.max_kb, topics: (m.topics || []).length, orphans: (m.orphans || []).length, broken: (m.broken || []).length } : null };
 }
 
@@ -104,31 +106,14 @@ const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
 /** the tokens of instruction files (the CLAUDE.md chain + the memory) in the first request of the newest measured worker session; null = none measured.
  *  The scan's own files give no such number: AGENTS.md is for Codex, CLAUDE.md for Claude, the memory for check-ins and the chat, so no run loads their sum */
 const workerFiles = v => { const ps = v.measured?.parts?.worker?.parts; return ps ? ps.filter(p => p.key === 'claude_md' || p.key === 'memory').reduce((n, p) => n + (p.tokens || 0), 0) : null; };
-/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on (null: no register), rules broken in 30 days (the
+/** the summary numbers of the page: workerFiles, rules, rules with no guarantor that is on (null: no register, or register_broken: one that does not load), rules broken in 30 days (the
  *  ledger's breaks join; null while no rule's guarantor leaves a record) */
 export function docsSummary(v) {
   if (!v) return null;
   const rs = live(v);
   return { worker_files: workerFiles(v), rules: rs.length,
-    unchecked: uncheckedOf(rs, rs.filter(r => !r.register?.on).length), broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
+    unchecked: uncheckedOf(rs, rs.filter(r => !r.register?.on).length), ...((v.rules?.advisories || []).some(a => a.key === 'register-unreadable') ? { register_broken: true } : {}), broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
-/** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
-const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
-const CLI_WORD = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini' }, cliWord = f => CLI_WORD[f] ?? f;   // an own-account executor: its id
-// "full " / "minor " when only that kind of check-in loads the file, else ''
-const tickOf = r => { const ts = new Set((r.loads || []).filter(s => s.class === 'checkin').map(s => s.tick)); return ts.size === 1 ? { major: 'full ', minor: 'minor ' }[[...ts][0]] ?? '' : ''; };
-/** who loads a file by itself, in words, from its load specs (instructions.mjs): AGENTS.md is no file of a Claude run, CHECKIN.md none of a minor check-in */
-export function whoLoads(r) {
-  const ss = (r.loads || []).filter(s => s.class === r.load), all = f => ss.length > 0 && ss.every(f);
-  const cli = all(s => s.families?.length) ? `${[...new Set(ss.flatMap(s => s.families))].map(cliWord).join(' or ')} ` : '';
-  if (r.load === 'checkin') return `every ${tickOf(r)}check-in`;
-  if (r.load === 'on-read') return `every ${cli}run that reads in ${waitsIn(r)}`;
-  return `every ${r.load === 'chat' ? 'chat ' : cli}${r.load === 'role' ? `${r.role ?? 'role'} ` : ''}session${all(s => s.memory) ? ` with memory on${r.chat_elsewhere ? ' except the chat' : ''}` : ''}${all(s => s.part === 'description') ? ' (its description)' : ''}`;
-}
-/** beside a file the check-ins load: the worker runs that opened it ('' = none). A brief names the project's rules, so the check-ins are not all who get them */
-export const alsoOpened = r => (r.load === 'checkin' && r.worker_opens ? `opened by ${r.worker_opens.n} worker run${r.worker_opens.n === 1 ? '' : 's'} in ${r.worker_opens.days} d` : '');
-/** a file's measured loads in words, from the row's record (instructions.mjs measuredClass) */
-export const gotIt = n => `${n.loaded} of ${n.runs} runs got it in ${n.days} days`;
 // how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs; a
 // source: the files it generates)
 const DELIVER = { 'on-demand': 'on demand: may not be read', chat: 'the chat' };
@@ -150,7 +135,7 @@ const ruleState = ids => ['on', 'watch', 'off', 'gone'].find(s => ids.some(i => 
 // a register row's guarantor (g); needs = the kind of check it names with no check yet (it read "hook · off", as if a hook were switched off)
 const guarOf = reg => (reg?.ids?.length ? { g: { kind: reg.guarantor.kind, ids: reg.ids.map(i => i.id), state: ruleState(reg.ids) } } : reg?.guarantor?.kind ? { needs: reg.guarantor.kind } : reg ? { propose: true } : {});
 /** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
- * g / found / tokens_day / cold null, breaks not measured (a measured 0 is said), would (seen by a check in watch) 0, said 0, homes 1). H6c:
+ * g / found / tokens_day / its scope (dayScope) / cold null, breaks not measured (a measured 0 is said), would (seen by a check in watch) 0, said 0, homes 1). H6c:
  * propose = a register row with no guarantor (the one row `norn register propose` takes: an unregistered R- rule has no row to propose for) */
 function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
@@ -158,7 +143,7 @@ function ruleRow(r, byId) {
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
     deliver: deliverOf(h, row, byId), ...guarOf(reg),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
-    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(Number.isFinite(r.breaks) ? { breaks: r.breaks } : {}), ...(r.would ? { would: r.would } : {}) };
+    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day), ...(dayScope(row) ? { scope: dayScope(row) } : {}) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(Number.isFinite(r.breaks) ? { breaks: r.breaks } : {}), ...(r.would ? { would: r.would } : {}) };
 }
 const costlyIds = rs => new Set(rs.filter(r => r.tokens_day > 0).sort((a, b) => b.tokens_day - a.tokens_day).slice(0, COSTLY_N).map(r => r.id));
 /** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (a break in 30 days, the ledger's breaks join), costly (the COSTLY_N most tokens

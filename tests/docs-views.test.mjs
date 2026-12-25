@@ -102,6 +102,12 @@ test('a CLAUDE.md of a folder above the work folders is listed under what a run 
     const list = (await f.get('/api/docs?project=kestrel')).data, open = async file => { const r = await f.get(`/api/docs?project=kestrel&part=file&file=${encodeURIComponent(file)}`); return [r.status, r.data.doc?.text, r.data.doc?.findings]; };
     assert.deepEqual(list.groups[0].rows.map(r => [r.name, r.note, r.tokens, r.rules, r.findings]), [['CLAUDE.md', "from host, a folder above the work folders, not this project's: 139 of 140 workers, 69 of 69 merge runs got it in 7 days", 1400, 0, 0]]);
     assert.deepEqual([list.groups[0].label, firstDoc(list)], ['Every run loads, by CLI', 'r1'], 'the page opens on a file of the project itself');
+    // "the instruction files the scan finds - 17 files", said Docs with this one in it, while the scan found 16, as Context said
+    const html = renderTab('docs', { ...list, sub: 'files' }, {}); assert.match(html, /id="docs-files-lead">the instruction files the scan finds, and the project's own docs · 3 files, and 1 from a folder above · by home/);
+    assert.match(html, /id="docs-sub-files"[^]*?Files <span[^>]*>3</);
+    const ctx = renderTab('context', { ...(await f.get('/api/instructions?project=kestrel')).data, ...(await f.get('/api/instructions?project=kestrel&part=files')).data, sub: 'file' }, {});
+    assert.match(ctx, /<button class="fmblk st-measured" data-ins="path:[^"]*\/host\/CLAUDE\.md"[^>]*title="CLAUDE\.md from host, a folder above · ~1\.4k tokens per session · 139 of 140 workers, 69 of 69 merge runs"/);
+    assert.match(ctx, /<tr class="ctxmeas"><td><button class="lnk" data-ins="path:[^"]*\/host\/CLAUDE\.md">CLAUDE\.md from host, a folder above<\/button>/, 'Context lists what every worker started with, too');
     assert.deepEqual([await open(list.groups[0].rows[0].key), (await open(`path:${host}/OTHER.md`))[0]], [[200, '# Host\n\nNever push.\n', []], 403]);
     assert.equal(docsList({ v: { ...v, rows: [...rows, { ...rows[0], id: 'r2', path: `${host}/CLAUDE.md`, load: 'session' }] } }).files, 2, 'the project whose own file it is lists it once');
   } finally { await f.done(); }
@@ -159,6 +165,8 @@ test('who loads a file: a Rules row and the list name the CLI, the full or the m
   const rows = files.map(([name, x], i) => ({ id: `w${i}`, name, path: `C:/p/${name}`, exists: true, tokens: 900, loads_day: 1, ...x }));
   const rules = rows.map(r => ({ id: `R-${r.name}`, text: `a rule of ${r.name}`, home: { path: r.path, line: 3, row: r.id }, homes: [], enforcement: { kind: 'prose' }, repeats: 0, state: 'prose' })), v = { rows, findings: [], rules: { rules, advisories: [], cards: [] } };
   assert.deepEqual(Object.fromEntries(rulesPart(v).rules.map(r => [r.home.name, r.deliver])), Object.fromEntries(files.map(([name, , who]) => [name, who])));
+  const day = n => renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).match(new RegExp(`id="drule-R-${n}"[^]*?data-k="tokens / day">([^]*?)</td>`))[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.deepEqual(['CHECKIN.md', 'READ-WHOLE.md'].map(day), ['~5', '~6 by check-ins'], 'the runs that opened the file are not in the figure');
   const said = renderTab('docs', { ...docsList({ v }), sub: 'files' }, {}).match(/id="docs-list"[^]*?<\/section>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'READ-WHOLE.md (full check-ins, opened by 366 worker runs in 30 d)', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
 });
@@ -188,12 +196,15 @@ test('without a rule register the tile, each row, the chip "unchecked" and Guara
   const v = scan(10), bare = { ...v, rules: { ...v.rules, advisories: [], rules: v.rules.rules.map(({ register: _r, unregistered: _u, ...r }) => r) } }, text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const said = x => { const page = (sub, docShow) => renderTab('docs', { ...docsList({ v: x }), sub, rules: rulesPart(x), guarantors: guarantorsPart(x).guarantors }, { docShow }), all = page('rules');
     const cell = id => text(all.match(new RegExp(`id="drule-${id}">[^]*?data-k="guarantor">([^]*?)</td>`))[1]), less = page('rules', 'unchecked'), guar = page('guarantors').match(/id="docs-guarantors">([^]*)/)[1];
-    return { tile: text(all.match(/id="docs-sum"([^]*?)rules broken/)[1]).match(/ 10 rules (.*) not measured$/)[1], rows: ['R-00000001', 'R-00000007'].map(cell), chip: text(less.match(/<button[^>]*data-show="unchecked"[^]*?<\/button>/)[0]),
+    return { tile: text(all.match(/id="docs-sum"([^]*?)rules broken/)[1]).match(/ 10 rules (.*) not measured$/)[1], rows: ['R-00000001', 'R-00000007'].map(cell), chip: text(less.match(/<button[^>]*data-show="unchecked"[^]*?<\/button>/)[0]), tip: less.match(/<button[^>]*data-show="unchecked"[^>]*?title="([^"]*)"/)?.[1] ?? null,
       list: text(less.match(/id="docs-rules">([^]*)/)[1]).split(' its home opens the reader at its line')[1].split(' rule home ')[0].trim(), guarantors: text(guar).split(' check stops ')[0] }; };
   const why = 'no register says yet which check backs which rule';
-  assert.deepEqual(said(bare), { tile: 'not known which check backs which rule: no register says it yet', rows: ['not known', 'not known found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked', list: why, guarantors: `Guarantors every check that backs a rule, once · ${why}` });
-  assert.deepEqual(said(v), { tile: '8 rules with no guarantor that is on', rows: ['none', 'none found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked 8', list: '· 8 unchecked', guarantors: 'Guarantors every check that backs a rule, once · 4 checks' });
+  assert.deepEqual(said(bare), { tile: 'not known which check backs which rule: no register says it yet', rows: ['not known', 'not known found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked', tip: why, list: why, guarantors: `Guarantors every check that backs a rule, once · ${why}` });
+  assert.deepEqual(said(v), { tile: '8 rules with no guarantor that is on', rows: ['none', 'none found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked 8', tip: null, list: '· 8 unchecked', guarantors: 'Guarantors every check that backs a rule, once · 4 checks' });
   assert.equal(docsSummary({ ...bare, rules: { ...bare.rules, rules: [] } }).unchecked, 0, 'no rule at all: none is unchecked');
+  // a register that is there and does not load was said not to be there, beside the finding that it does not load
+  const torn = said({ ...bare, rules: { ...bare.rules, advisories: [{ id: 'A-2', key: 'register-unreadable', surface: 'register', severity: 'medium', places: [], why: 'register.json: not JSON', fix: { action: 'fix register.json' } }] } }), gone = 'the register does not load: which check backs which rule is not known';
+  assert.deepEqual([torn.tile, torn.tip, torn.list, torn.guarantors], ['not known which check backs which rule: the register does not load', gone, gone, `Guarantors every check that backs a rule, once · ${gone}`]);
 });
 
 // "not measured" stood for a count of 0: the light-tests hook had refused nothing in 30 days, as its own row on Guarantors said
