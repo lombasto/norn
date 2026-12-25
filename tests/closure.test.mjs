@@ -77,7 +77,7 @@ test('a deliverable whose branch is not on origin does not make its run carried;
   const dlvs = [{ id: 'DLV-4', kind: 'deliverable', state: 'open', data: { branch: 'norn/x', lane: 'x' }, history: [] }];
   const local = close(r, { items: items(r), facts: f, dlvs, rows: [branchRow({ ahead: 2, merged: false, where: 'local' })] });
   assert.equal(local.state, 'off-main'); assert.equal(local.carried_by, null); assert.equal(local.mark.tone, 'red');
-  assert.equal(local.words, '2 commits not on main: DLV-4\'s branch norn/x is not on origin - the run\'s end or the tick pushes it');
+  assert.equal(local.words, '2 commits not on main: DLV-4\'s branch norn/x is not on GitHub: the tick\'s path to main pushes it, or the lane\'s line says why not');
   const pushed = close(r, { items: items(r), facts: f, dlvs, rows: [branchRow({ ahead: 2, merged: false, where: 'both' })] });
   assert.equal(pushed.state, 'carried'); assert.equal(pushed.carried_by.id, 'DLV-4');
   // a lane's second round on the same deliverable: the merge of its first is no merge of this one, so its new DONE waits for one

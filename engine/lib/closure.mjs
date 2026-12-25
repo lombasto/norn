@@ -27,6 +27,7 @@ import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { runOnMain, APART } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
+import { WHO_PUSHES } from './mqwhy.mjs';
 import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays, prWaits, wontLand } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
@@ -223,7 +224,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if ((a?.merged || a?.late) && !onMain) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
   if (a?.dropped && !onMain) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
-  const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : null);
+  const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on GitHub: ${WHO_PUSHES}` : null);
   if (offMain) return out(carried_by ? 'carried' : 'off-main', why ? `${plural(own.n, 'commit')} not on main: ${why}` : uncarried(run, own.n));
   // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
   if (!done && rk !== 'acted') {
