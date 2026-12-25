@@ -11,7 +11,7 @@
 // AS4 (RM-b-122): unshaped / shapeWaits name a posted ruling with no options, the controller's to shape before the owner sees it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, homeOf, laneHere, laneIdIn, gaveAway, RecordError } from './records.mjs';
+import { loadState, record, homeOf, laneHere, RecordError } from './records.mjs';
 import { ownerAsks, laneRuns } from './laneout.mjs';
 import { openFromSource, pickOf } from './qsource.mjs';
 import { fwd } from './config.mjs';
@@ -101,13 +101,13 @@ export function askedAlready(titles, title, lane) {
 // one note under two homes' folders: a lane this home took over came with its notes
 const sameNote = (a, b) => !!a?.file && path.basename(a.file) === path.basename(b.file) && a.section === b.section && a.line === b.line;
 /** runAsks(items, id, { files, dir, home }) -> the asks run `id` posts now (askEntries): an ask the lane already asked (any state; or one this run asks twice), or holds open from the same file + section + line,
- *  skipped; so is one another home asked on its lane of that name (home: homeOf's) before it gave the lane to this one, or from the same line of the same note, never one that only reads like it */
+ *  skipped; so is one another home's lane of that name (home: homeOf's) asked from the same line of the same note, never one that only reads like it */
 export function runAsks(items, id, { files = null, dir = null, home = null } = {}) {
-  const r = items[id], lane = r?.data?.lane, laneOf = q => laneHere(q, home, items), rec = l => items[laneIdIn(l, home?.id)];
+  const r = items[id], lane = r?.data?.lane, laneOf = q => laneHere(q, home, items);
   if (!asksOf(r)) return [];
   const qs = Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === lane), mine = [];
   return askEntries(r, items, { files, dir }).filter(({ data }) => {
-    const asked = [...qs.filter(q => laneOf(q) === lane || gaveAway(rec(laneOf(q)), rec(lane)) || sameNote(q.data.origin, data.origin)).map(q => q.data.title), ...mine];
+    const asked = [...qs.filter(q => laneOf(q) === lane || sameNote(q.data.origin, data.origin)).map(q => q.data.title), ...mine];
     return !(askedAlready(asked, data.title, lane) || openFromSource(items, lane, data.origin, { line: true, laneOf }).length) && mine.push(data.title);
   });
 }
