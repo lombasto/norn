@@ -30,13 +30,13 @@ const keep = (cache, all) => { const live = new Set(all.map(i => i.id)); for (co
 const ledgerIds = new WeakMap(), idsOfLines = ls => ledgerIds.get(ls) ?? ledgerIds.set(ls, ls.flatMap(idsIn)).get(ls);
 
 /**
- * recordWeights(items, { ledger: [line], notes: [{ lane, path, text }] (a file once per lane that shares it: it counts once), refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
- * items = the folded records ({ id: item } or a list, every kind); cache = a Map the caller keeps per project (each record's tokens by
+ * recordWeights(items, { ledger: [line], notes: [{ lane, path, text }] (a file once per lane that shares it: it counts once), refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache, laneOf })
+ * laneOf = a record -> the lane it is or names, as this home types it (records.mjs laneHere: two homes may each have a lane of one name); items = the folded records ({ id: item } or a list, every kind); cache = a Map the caller keeps per project (each record's tokens by
  * version; a record gone from items leaves it). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
  * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, supersedes: [id], superseded_by, conflicts: [{ id, why }],
  * age_days, stood_days, violations: [{ source, run?, why, at? }] } }
  */
-export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map() } = {}) {
+export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map(), laneOf = i => (i.kind === 'lane' ? i.id.slice(2) : i.data?.lane) } = {}) {
   const all = Object.values(items || {}), out = {};
   keep(cache, all);
   const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision'), over = ordersOver(items, now, { closed: true });
@@ -45,7 +45,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
     age_days: ageOf(t.created, now), stood_days: ageOf(t.created, Math.min(over.get(t.id)?.end ?? now, endOf(t) ?? now)) };
   const hit = (id, f) => { const w = out[id]; if (w) f(w); };
   for (const i of all) {
-    const lane = i.kind === 'lane' ? String(i.id).replace(/^L:/, '') : i.data?.lane ?? null;
+    const lane = laneOf(i);
     for (const id of tokens(cache, i).ids) if (id !== i.id) hit(id, w => {
       if (i.kind === 'run') { w.cited.runs++; w.by.runs.add(i.id); } else { w.cited.records++; w.by.records.add(i.id); }
       if (lane) w.by.lanes.add(lane);

@@ -85,6 +85,25 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     has(renderTab('roadmap', rm, { now: Date.now(), project: 'kestrel' }), /class="chip onhome"[^>]*>on b</, 'the roadmap row shows "on b"');
   } finally { await f.done(); }
 });
+// home b's controller writes its lanes bare too: a decision on its lane twin stood in the list as "lane twin", counted and filtered with this home's own twin, and its drawer linked that one; of the lanes that
+// cite a record this home's own read "a/twin", a link to no row (25 December)
+test('Records: a decision of another home is on its own lane, in the row, the lane filter and the drawer; a lane that cites a record goes by the name this home types', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const A = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = (S, e) => record(S, { by: 'controller', ...e }, { views: false }).id, get = async q => (await f.get('/api/record' + q)).data;
+    const dec = S => R(S, { kind: 'decision', ev: 'create', data: { lane: 'twin', question: 'how small', choice: 'as DIR-1 says', why: 'w' } });
+    const twin = S => { const id = R(S, { kind: 'lane', ev: 'create', data: { name: 'twin' } }); R(S, { kind: 'lane', ev: 'park', id, data: { why: 'until DIR-1 is over' } }); return id; };
+    assert.deepEqual([twin(B), twin(A)], ['L:b/twin', 'L:a/twin']);
+    const theirs = dec(B), own = dec(A);
+    fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(A, 'homes', 'b', 'records.jsonl'));
+    const d = await get('s?project=kestrel'), only = async l => (await get(`s?project=kestrel&lane=${l}`)).decisions.map(x => x.id);
+    assert.deepEqual([theirs, own].map(id => d.decisions.find(x => x.id === id)?.data.lane), ['b/twin', 'twin'], theirs);
+    assert.deepEqual([d.counts.lane.twin, d.counts.lane['b/twin']], [1, 1]);
+    assert.deepEqual([await only('twin'), await only('b/twin')], [[own], [theirs]]);
+    assert.equal((await get(`?project=kestrel&id=${theirs}`)).record.data.lane, 'b/twin', 'the drawer links the lane of the home that decided');
+    assert.deepEqual((await get('?project=kestrel&id=DIR-1')).record.weight.by.lanes, ['b/twin', 'twin']);
+  } finally { await f.done(); }
+});
 // 22 December: home a was paused for ten days, its waiting stages had run here, and the Runs page still listed them as its queued runs - with a start time
 // the branch rows were built without the home id: on home b every lane L:b/x read "has runs but no LANE record" (22 December, this home)
 test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which runs', { timeout: 120000 }, async () => {
