@@ -354,7 +354,9 @@ function laneListCmd(pos, f, env, out, err) {
 /** landLane(p, state, { lane, leader (claimsPass's { leader, why } | null = not synced), git, gh, door, cli, spawnMergeq, now }) -> [lines] */
 export function landLane(p, state, { lane, leader = null, git, gh, door, cli = null, spawnMergeq, now = Date.now() } = {}) {
   const lines = tickPaths(state, { project: p, lane, now, cli, ...(git ? { git } : {}) }).map(x => `path to main ${x.id}: ${x.act} - ${x.note}`);
-  if (readJsonS(lanePathsFile(state))?.paths?.[lane]?.state !== 'pr' || !mergeqOn(p)) return lines;
+  const row = readJsonS(lanePathsFile(state))?.paths?.[lane], why = row?.why ?? (row?.state === 'staged' ? `its merge step ${row.merge} is queued or runs` : null);
+  if (!lines.length && why) return [`path to main ${laneId(lane, state)}: ${row.state} - ${why}`];   // the walk says a finding once: asked again, its row does
+  if (row?.state !== 'pr' || !mergeqOn(p)) return lines;
   if (leader && !leader.leader) return [...lines, ...followerPrs(p, state, { lane, ...(git ? { git } : {}), ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) }).map(x => `${x.lane}: ${prLine(x)}`)];
   const m = tickMergeq(p, state, { metaCmd: NORN_BIN, spawnFn: spawnMergeq, leader });
   return m ? [...lines, m] : lines;

@@ -198,7 +198,7 @@ export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
 //   no commits off main (a planner / design run) -> no path;  on main (workOnMain: ancestry, clean merges, git cherry, squash) -> merged
 //   a MERGE run of the lane after that run is live -> merge step queued
 //   commits not pushed -> pushed (a plain push, never a force); a refused push, or unpushed commits beside uncommitted files -> work at
-//   risk, named, never staged. This is the one push of a finished lane branch, on every home (the merge leader's queue and a follower's
+//   risk, named, never staged; a branch that was on GitHub at this tip and was deleted there -> stuck, named, never pushed again. This is the one push of a finished lane branch, on every home (the merge leader's queue and a follower's
 //   PR both need it on origin);  an open deliverable of the branch -> PR open / in the merge queue (its skip reason: mqwhy.mjs)
 //   a dirty worktree with its commits pushed -> staged, and named at risk
 //   else -> its MERGE stage queued: merge-brief --sha <head> + norn run --queue --stage MERGE --priority P1 (checkins.mjs stageArgs).

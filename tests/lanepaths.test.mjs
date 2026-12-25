@@ -151,8 +151,21 @@ test('a lane branch deleted on GitHub at the tip the walk had pushed is not push
   g(r.origin, 'branch', '-D', a.branch); g(r.repo, 'fetch', '-q', '--prune', 'origin');
   const gone = 'lane/a was deleted on GitHub: Norn does not push it again (push it by hand if it is still to land)';
   assert.deepEqual([at(3), at(4), row(), r.onOrigin(a.branch)], [[['stuck', gone]], [], ['stuck', gone], null]);
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'a', now: T0 + 4 * H, spawnMergeq: spawns() }), [`path to main L:a: stuck - ${gone}`], 'asked by hand it said "nothing on its path to main"');
   const f = later(r, a, 1, T0 + 5 * H);
   assert.deepEqual([at(7).map(x => x[0]), r.onOrigin(a.branch), row()[0]], [['pushed'], f.head, 'pr']);
+});
+
+test('"was deleted on GitHub" is said of the branch that was there, not of another one at its commit, nor where git keeps no name of it (a clone that fetches main only)', () => {
+  const r = rig(), a = r.lane('a', 1), at = h => tickPaths(r.state, { project: r.project, now: T0 + h * H }).map(x => x.act);
+  assert.deepEqual(at(2), ['pushed']);
+  g(a.wt, 'switch', '-q', '-c', 'lane/a-new');
+  const run = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'S2', worktree: a.wt, base: a.head } }, T0 + 3 * H).id;
+  rec(r.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'lane/a-new', head: a.head } }, T0 + 4 * H);
+  assert.deepEqual([at(5)[0], r.onOrigin('lane/a-new')], ['pushed', a.head]);
+  const m = rig(), b = m.lane('b', 1), on = h => tickPaths(m.state, { project: m.project, now: T0 + h * H }).map(x => x.note).join();
+  g(m.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+  assert.deepEqual([on(2), on(3)].filter(x => /deleted/.test(x)), []); assert.equal(m.onOrigin(b.branch), b.head);
 });
 
 for (const requeue of [false, true]) test(`the tick pushes the DONE commit after the next stage is ${requeue ? 're-queued' : 'withdrawn'}`, () => {
