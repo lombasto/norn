@@ -319,7 +319,7 @@ test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules 
   const rows = byId(ruleTable({ projectDir: PROJ, copy })), pick = id => { const r = rows.get(id); return [r.copy, r.pr, r.holds, r.levels]; };
   assert.deepEqual(pick('K16'), ['same', 'WARN', 'every check', 'BLOCK built-in, WARN here, WARN on the PR job'], 'the copy carries the patch: the PR job runs it too');
   assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK (watch in ts, py, rs)', 'this machine'], 'off in the folder, not in the copy');
-  assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN'); assert.match(rows.get('K2').levels, /, WARN on the PR job$/);
+  assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN (watch in py, rs, ts)'); assert.match(rows.get('K2').levels, /, WARN \(watch in py, rs, ts\) on the PR job$/);
   assert.deepEqual(pick('P-hide'), ['same', 'BLOCK', 'every check', 'BLOCK here, BLOCK on the PR job'], 'a P- rule in the copy runs on the PR job');
   assert.deepEqual(pick('P-retired'), ['differs', null, 'this machine', 'BLOCK here, not on the PR job']);
   assert.deepEqual([rows.get('P-gone').state, ...pick('P-gone')], ['off', 'differs', 'BLOCK', 'the PR job', 'not in the project folder, BLOCK on the PR job'], 'a P- rule only the copy has is a row');
