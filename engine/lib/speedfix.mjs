@@ -87,6 +87,7 @@ export function briefText(b, cause, { stage, scope, others = [], project, notes,
   const c = cause.census, route = cause.route ?? cause.requests[0]?.split('?')[0] ?? null;
   return [`# speed-fix ${stage}: ${breachWords(b)}`, '',
     `Scope: ${scope.join(' ')}${notes ? ' ' + notes : ''}`,
+    `Fix: ${breachWords(b)}`,
     'Tests: light (policy.tests): norn tests run on the test files that cover what you change (tests/dash-budgets.test.mjs holds the route budgets); no browser tests, never the full suite.', '',
     `The dashboard's speed watcher (engine/dash/speedwatch.mjs) opened this breach and queued this lane (perf-decay D2). Make the budget hold again by fixing the code that breaks it. Never raise the budget in engine/dash/budgets.json, never start a real lane or model run outside a test.`, '',
     '## The breach', `- budget: ${b.budget}`, `- value: ${b.value} ${b.unit} (worst ${b.worst ?? b.value} ${b.unit})`, `- limit: ${b.limit} ${b.unit}`, `- since: ${b.since}`,

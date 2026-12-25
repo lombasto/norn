@@ -13,6 +13,7 @@ import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
 import { locReport, formatLoc } from './loc.mjs';
+import { readGrowth, growthLimit, growthWords } from './growth.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { dailyReport } from './daily.mjs';
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
@@ -170,8 +171,8 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     return open.length ? 1 : 0;
   }
   if (verb === 'loc') {
-    const r = locReport(own ? inDir(repoOf(), own.subdir) : repoOf(), { since: f.since });
-    out(f.json ? JSON.stringify(r, null, 1) : formatLoc(r));
+    const r = locReport(own ? inDir(repoOf(), own.subdir) : repoOf(), { since: f.since }), g = state && !f.repo ? readGrowth(state) : null;
+    out(f.json ? JSON.stringify(r, null, 1) : [formatLoc(r), ...(g ? ['', `growth: ${growthWords(g, growthLimit(project?.policy))} (${g.landings.length} landings since ${g.since})`] : [])].join('\n'));
     return 0;
   }
   if (verb === 'sweep') {

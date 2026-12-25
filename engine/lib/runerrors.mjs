@@ -8,6 +8,7 @@ const KINDS = Object.freeze({
   pause: 'A pause holds starts.',
   usage: 'The account usage guard holds the run.',
   limit: 'An executor limit has not reset.',
+  growth: 'Main is over its weekly growth limit and the run would add code.',
   cap: 'A worker cap is exhausted or reserved for merges.',
   'cap-order': 'An older run has precedence on a shared cap.',
   tree: 'A writer holds a required worktree.',

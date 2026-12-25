@@ -73,6 +73,13 @@ export function landings(repo, ref, since) {
   }).filter(Boolean);
 }
 
+/** the code main gained in the last 7 calendar days, today and the six before (growth.mjs): { tip, day, since, net, landings: [{ sha, day, subject, net }] }, newest first */
+export function weekGrowth(repo, { main, remote, now = Date.now() } = {}) {
+  const ref = mainRef(repo, { main, remote }), since = localDay(localMidnight(now, -6)), tip = gitRun(repo, ['rev-parse', ref]).trim();
+  const ls = landings(repo, tip, since).map(l => ({ sha: l.sha, day: l.day, subject: l.subject, net: (l.added.code || 0) - (l.deleted.code || 0) }));
+  return { tip, day: localDay(now), since, net: ls.reduce((n, l) => n + l.net, 0), landings: ls };
+}
+
 /**
  * repo = the repo's top level, or a monorepo project's folder in it: git grep then counts only that folder (paths relative to it)
  * and the landings only its changes.

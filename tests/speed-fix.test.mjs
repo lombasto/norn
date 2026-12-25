@@ -60,6 +60,7 @@ test('a cause-named breach queues ONE speed-fix lane within one evaluation; a se
     assert.match(brief, /`git status` x 2/, 'the census: the start command'); assert.match(brief, /`C:\/m\/state\/kestrel\/records\.jsonl` x 2/, 'the census: the log read');
     assert.match(brief, /node engine\/bin\/dash-prof\.mjs "\/api\/lanes\?project=kestrel"/, 'the profile command');
     assert.match(brief, /^Scope: engine\/dash\/routes\/lanes\.mjs tests\/dash-budgets\.test\.mjs/m, 'the route module the census names, and the budget test');
+    assert.match(brief, /^Fix: \/api\/lanes: /m, 'a repair: the weekly growth limit lets it start');
     // a second breach while the lane is queued, more refresher turns, two taps: still ONE lane and ONE run
     t += MIN; slowAnswers(sw, '/api/agents'); sw.evaluate(block(0));
     assert.ok(sw.breaches().some(b => b.budget === '/api/agents starts'));

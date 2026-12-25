@@ -6,14 +6,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { locReport, weekAgo, againstWords, num, delta } from './loc.mjs';
+import { locReport, weekAgo, againstWords, num, delta, weekGrowth } from './loc.mjs';
+import { readGrowth, writeGrowth, growthLimit, growthWords } from './growth.mjs';
 import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { hostWrite, slopReport, slopDir, openHolds, findingLine, slopChecks, breakChecks, slopLandings, slopSeries } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';
 import { spawnOutside } from '../jobguard.mjs';
 import { slopOn } from '../policy.mjs';
-import { inDir } from '../monorepo.mjs';
+import { inDir, subdirOf } from '../monorepo.mjs';
 import { localDay } from '../clock.mjs';
 import { readText } from '../fsnap.mjs';
 import { landedUnchecked, landedWords } from './landed.mjs';
@@ -25,7 +26,7 @@ import { insViewFile } from '../ctxitems.mjs';
 import { gitRun, blobs, patterns, matchAny } from './check.mjs';
 import { landingPoints, growthOf, renderGrowth, hotspots, fanList, treeNumbers, structurePoint, renderStructure } from './measure.mjs';
 import { runTool } from './tools.mjs';
-import { loadDeliverables } from '../deliverables.mjs';
+import { loadDeliverables, deliverableConfig } from '../deliverables.mjs';
 import { readSignals, checkLine } from '../codesignals.mjs';
 
 /** what the gate could NOT see in the week's run-end checks (the last stored check of each run; the doors and `norn slop check` have no voice by
@@ -202,6 +203,18 @@ export function tickSlop(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   let r = spawnFn ? spawnFn(process.execPath, args) : (env => (env.META_JOB ? spawnOutside(process.execPath, args, { cwd: p.root }) : null))(process.env);
   if (!r) { const c = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
   return `slop daily: started pid ${r?.pid ?? '?'}`;
+}
+
+/** the tick's step before its fill: main's week of growth (growth.mjs) counted again when main's tip or the day has changed. -> the tick-log words | null */
+export function tickGrowth(p, state, { now = Date.now() } = {}) {
+  if (!slopOn(p.policy)) return null;
+  const { repo, main, remote } = deliverableConfig(p), was = readGrowth(state);
+  let tip = null;
+  try { tip = mainTip(repo, { main, remote }); } catch { /* no git repository: nothing to count */ }
+  if (!tip || (was?.tip === tip && was.day === localDay(now))) return null;
+  const g = weekGrowth(inDir(repo, subdirOf(p)), { main, remote, now });
+  writeGrowth(state, g);
+  return `growth: ${growthWords(g, growthLimit(p.policy))} (${g.landings.length} landings)`;
 }
 
 /** the ONE digest row: the last daily line + the branches slop holds now */
