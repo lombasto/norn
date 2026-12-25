@@ -19,9 +19,10 @@ import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 
 // one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs). /api/slop: the header part, the one every page
-// fetches (DEC-b-376)
+// fetches (DEC-b-376), and the part of each view
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
   ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/slop', '/api/slop?project=kestrel&part=header'],
+  ...['growth', 'chops', 'rules'].map(x => ['/api/slop', `/api/slop?project=kestrel&part=${x}`]),
   ['/api/inbox', '/api/inbox?project=kestrel'], ['/api/usage', '/api/usage?project=kestrel'], ['/api/roadmap', '/api/roadmap?project=kestrel'], ['/api/settings', '/api/settings?project=kestrel'],
   ['/api/ledger', '/api/ledger?project=kestrel'], ['/api/dwarves', '/api/dwarves?project=kestrel'], ['/api/adopt', '/api/adopt?project=kestrel'],
   ['/api/deliverables', '/api/deliverables?project=kestrel'], ['/api/branches', '/api/branches?project=kestrel'],   // lanes-size S2

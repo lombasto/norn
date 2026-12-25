@@ -145,7 +145,10 @@ function fxPaint() {
     const k = c.querySelector('.fx-kept'); if (k) { k.textContent = n; k.closest('button').disabled = !n; }
   }
 }
-const err = m => { $('#error').textContent = m || ''; $('#error').style.display = m ? 'block' : 'none'; };
+// by: who said it. The answer to a tap (a refusal) stays until the next act or a render that a tap asked for; a repaint the stream asked for clears only
+// what a read said. It cleared both, so the reason of a refused act could go before it was read
+const err = (m, by = 'act') => { S.errBy = m ? by : null; $('#error').textContent = m || ''; $('#error').style.display = m ? 'block' : 'none'; };
+const errRead = why => { if (!why.length || S.errBy === 'read') err(''); };
 const modes = ['system', 'light', 'dark'];
 // UI redesign item 2: Look and Theme are two buttons at the top of Settings (pages/settings.mjs lookBar), per browser; S.theme feeds their words
 function theme(m) { const c = document.documentElement.classList; c.toggle('light', m === 'light'); c.toggle('dark', m === 'dark'); S.theme = m; setTheme(m); try { localStorage.setItem('meta-theme', m); } catch {} }
@@ -254,7 +257,7 @@ async function partsFetch(tab, d) {
     const data = await loadParts(tab, project, d, get);
     S.parts[tab] = { key, data };
     if (S.tab === tab && S.last?.parts_loading && partsKey(tab, S.project, S.last) === key) { S.last = { ...S.last, ...data, parts_loading: false }; paintMain(S.last); applyFilters(); }
-  } catch (e) { err(`${tab}: a part failed: ${e.message}`); } finally { if (S.partsBusy[tab] === key) S.partsBusy[tab] = null; }
+  } catch (e) { err(`${tab}: a part failed: ${e.message}`, 'read'); } finally { if (S.partsBusy[tab] === key) S.partsBusy[tab] = null; }
 }
 // META-UX-BUILD S2: the chosen sub-view lives in the URL (&sub=): a tap pushes it, Back / a reload / a shared link land on it
 const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${pageQuery(S)}${placeQs(S.tab, S.place)}`;
@@ -310,7 +313,7 @@ async function render(force = false, why = []) {
     const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, limit: S.subLimit, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, testsPick: S.testsPick, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
-    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (slopDue(why)) slopHeader();
+    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message, 'read')); if (slopDue(why)) slopHeader();
     S.tab = tab;
     // dash-speed S11e (Q-b-164 held-off): a direct render to another page this one painted before paints that page's last content at
     // once, under #main[data-stale] with its controls off (staleMark), then waits on the fresh read; that paint (or the 304's) clears the
@@ -325,11 +328,11 @@ async function render(force = false, why = []) {
     // partsFetch failed, or its paint was dropped): this repaint is what calls partsFetch again (CI 47704699669: a view stayed
     // "loading" 20 s, every stream render a 304 that painted nothing)
     const shown = { key: `${S.project}|${S.tab}`, reads };
-    if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); err(''); document.body.dataset.ready = S.tab; return; }
+    if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); errRead(why); document.body.dataset.ready = S.tab; return; }
     // Settings: a stream re-render never wipes edits, search or scroll - re-render only on a new version (and never over unsaved edits)
     if (S.tab === 'settings' && !force && $('#setview .settings')) {
-      if (d.version === S.setVersion) { const t = $('#set-tick-min'); if (t) t.innerHTML = tickWords(d); err(''); return; }   // the tick's interval is machine.json's: in place, so edits and half-typed forms stay
-      if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).'); return; }
+      if (d.version === S.setVersion) { const t = $('#set-tick-min'); if (t) t.innerHTML = tickWords(d); errRead(why); return; }   // the tick's interval is machine.json's: in place, so edits and half-typed forms stay
+      if (S.setDirty) { invalidateReview(S, $); err('Settings changed elsewhere: Discard to reload (saving these edits would be refused, 409).', 'read'); return; }
     }
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
     if (S.tab !== 'settings') { S.held.delete(hk); S.held.set(hk, d); if (S.held.size > 8) S.held.delete(S.held.keys().next().value); }   // S11e: the last 8 pages painted, the oldest out first
@@ -343,11 +346,11 @@ async function render(force = false, why = []) {
     if (S.find) { const box = document.querySelector('[data-filter]'); if (box) { box.value = S.find; draftNote(box); } S.find = null; }
     if (S.jump) { document.getElementById(S.jump)?.scrollIntoView({ block: 'center' }); S.jump = null; }
     if (S.tab === 'settings' && !d.one) { S.setVersion = d.version; S.setProfile = null; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
-    step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); err(''); step('ready');
+    step('render:finish'); fxPaint(); proseFit(C); applyFilters(); ORC.place(); errRead(why); step('ready');
     document.body.dataset.ready = S.tab;   // the ready signal: this tab's data is fetched and painted (tests wait on it, not on a clock)
     // P.post, not post(): a paint row changes no state, so it marks nothing stale and asks for no newer read (that would be a render)
     if (t0 !== null && !document.hidden) P.post('/api/speed/paint', { tab: S.tab, ms: Math.round(performance.now() - t0) }).catch(() => {});   // a lost row is one sample less
-  } catch (e) { err('Refresh failed: ' + e.message); document.body.dataset.ready = 'error'; }
+  } catch (e) { err('Refresh failed: ' + e.message, 'read'); document.body.dataset.ready = 'error'; }
 }
 // ---- typed drafts (owner bug 2026-11-19): every paint rebuilds #main, so what the owner typed into any keyed input or textarea of
 // #main (the Adopt answers / path / line ticks, a list filter ...) is kept in S.drafts at each
@@ -448,12 +451,12 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 // head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below. M1b: its head's switcher shows another
 // project's controller (cwin.shows); open re-points the one conversation to it, and the page stays where it is
 const cwin = createWindow({ open: p => { if (chatView.project !== p) chatView.open(p).catch(e => err('Chat failed: ' + e.message)); cwStream(p); }, chat: chatView.root, last: () => chatView.last, lastAt: () => chatView.lastAt, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
-  view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
+  view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message, 'read'), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
   // X2d: under all projects Needs you and Resolved are every project's (the Inbox's route reads all); Now and Orders are one project's (inboxPanel says so)
   inbox: async v => { const w = cwin.shows, q = `project=${encodeURIComponent(w)}`, one = v === 'now' || v === 'orders', d = one ? w === 'all' ? {} : (await get(`/api/home?${q}`)).side ?? {} : await get(`/api/inbox?${q}`);
     return inboxPanel(v, d, { project: w, now: Date.now(), sanitize, prose: proseKeys(C), look: look(), art: assetImg }); },
-  drawn: () => { answerPaint(false); proseLinks(C); } });
+  drawn: () => { answerPaint(false); proseLinks(C); fxPaint(); } });
 // I1: a link with a question id (#q=Q-n) opens the window on that question, at the start and on a hash change; the hash is then dropped
 // (the window keeps the question, a reload does not open it again)
 function qLink() { const id = questionOf(location.hash); if (!id) return; cwin.question(id); history.replaceState(null, '', location.pathname + location.search); }
@@ -979,7 +982,7 @@ document.addEventListener('click', e => {
   const kept = keptTake(); if (kept?.cw) cwin.keep(kept.cw);   // inbox-live S4: a self-reload's drafts, focus and scroll; the window's words before its first fill (the projects' load sets its project)
   try {
     step('projects'); await loadProjects();
-  } catch (e) { err('Cannot load projects: ' + e.message); return; }
+  } catch (e) { err('Cannot load projects: ' + e.message, 'read'); return; }
   step('stream'); if (S.project) openStream(); else S.tab = 'adopt';
   await render(); if (kept) keptPut(kept);
 })();

@@ -148,25 +148,23 @@ export function chopBrief(t, lane, { scope, remote, main, notes }) {
 
 // ---------- the acts ----------
 const store = (state, { target: t, sha, why }, refused = null) => hostWrite(state, { type: 'chop', row: { ev: 'next', target: t && { kind: t.kind, key: t.key, words: t.words }, sha, why, ...(refused ? { refused } : {}) } });
+/** the next one of a look's targets, stored -> the look with it */
+const pickNext = (state, look, now) => { const next = { ...look, target: pickChop(look.rows, chopsOf(state), now) }; store(state, next); return next; };
 /** look at main for the next target, and store it -> { target | null, sha, why, rows (every target) } */
 export function lookForChop(p, state, { now = Date.now(), symbolsOf } = {}) {
   const { repo, main, remote } = deliverableConfig(p), sha = mainTip(repo, { main, remote });
   const { rows, why } = sha ? chopTargets({ repo, state, subdir: subdirOf(p), tip: sha, now, symbolsOf }) : { rows: [], why: [`no ${main} branch`] };
-  const look = { target: pickChop(rows, chopsOf(state), now), sha, why, rows };
-  store(state, look);
-  return look;
+  return pickNext(state, { sha, why, rows }, now);
 }
 /** leave the target of a look alone for CHOP.quiet_days -> the look with the one after it */
 export function skipChop(state, look, { why, by, now = Date.now() }) {
   const { kind, key, words } = look.target;
   hostWrite(state, { type: 'chop', row: { ev: 'skip', kind, key, words, why, by } });
-  const after = { ...look, target: pickChop(look.rows, chopsOf(state), now) };
-  store(state, after);
-  return after;
+  return pickNext(state, look, now);
 }
 const slug = t => path.posix.basename(t.key.split(' ')[0]).replace(/^starts:/, '').replace(/\.\w+$/, '').replace(/[^A-Za-z0-9]+/g, '-').toLowerCase().slice(0, 24);
-/** start the target of a look: its lane, its brief, its queued run -> { lane, run } | { why }: refused, and it stays the next one */
-export function startChop(p, state, look, { by, cli }) {
+/** start the target of a look: its lane, its brief, its queued run; the one after it is the next -> { lane, run } | { why }: refused, and it stays the next one */
+export function startChop(p, state, look, { by, cli, now = Date.now() }) {
   const t = look.target, { main, remote } = deliverableConfig(p), dir = subdirOf(p), lane = `chop-${chopsOf(state).started.length + 1}-${slug(t)}`;
   const no = w => { const why = `${lane}: ${w.split('\n')[0]}`; store(state, look, why); return { why }; };
   try {
@@ -178,6 +176,7 @@ export function startChop(p, state, look, { by, cli }) {
     const r = dispatchRun(cli, ['run', '--queue', '--executor', 'claude', '--class', 'critical_implementation', '--lane', lane, '--stage', 'S1', '--brief', brief, '--priority', 'P2', '--project', p.file, '--state', state, '--as', by], { state });
     if (!r.run) return no(r.reason?.text ?? r.out.split('\n').at(-1));   // the error is the last line (clierr.mjs)
     hostWrite(state, { type: 'chop', row: { ev: 'start', kind: t.kind, key: t.key, words: t.words, lane, run: r.run, by } });
+    pickNext(state, look, now);
     return { lane, run: r.run };
   } catch (e) { return no(e.message); }
 }

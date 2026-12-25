@@ -56,9 +56,11 @@ function structureCard(S) {
 
 // ---------- Chops ----------
 const chopHelp = days => help('slop-chop-help', 'About chops', `A chop is one run that takes one piece of old slop out, with the whole codebase in view: code that never runs, the same job in many places, or a file that keeps needing fixes. Norn picks it by code, which is a hint only: the run checks it first, and "kept", with the reason, is a good end. A chop lands only when its tests pass and it leaves less code. You are asked only when it would take a feature away. A piece started or skipped is not picked again for ${int(days)} days.`);
-const chopBtn = (act, words, t, cls = '') => `<button type="button" class="${cls}" data-act="slop-chop" data-do="${act}"${t ? ` data-target="${esc(t.key)}"` : ''}>${words}</button>`;
-function nextChop({ looked, wait, busy, week, quiet_days: days }, px) {
+/** an act under way, on its button: from the tap on (slop-acts.mjs), then on every paint until it has ended (acting) */
+export const CHOP_DOING = { find: 'looking ...', start: 'starting ...', skip: 'skipping ...' };
+function nextChop({ looked, wait, busy, acting, week, quiet_days: days }, px) {
   const t = looked?.target, blind = looked?.why?.length ? `<p class="small mute">Not looked at: ${looked.why.map(w => proseLine(w, px)).join(' · ')}</p>` : '';
+  const chopBtn = (act, words, on, cls = '') => `<button type="button" class="${cls}" data-act="slop-chop" data-do="${act}"${on ? ` data-target="${esc(on.key)}"` : ''}${acting ? ' disabled' : ''}>${act === acting ? CHOP_DOING[act] : words}</button>`;
   const body = !looked ? `<p class="small">Norn has not looked for one yet: the next daily report does.</p><div class="sacts">${chopBtn('find', 'Look now')}</div>`
     : !t ? `<p class="small">${chip('ok', 'none found')} at the look of ${fmtDate(looked.at)}.</p><div class="sacts">${chopBtn('find', 'Look again')}</div>`
     : `<p id="slop-target">${chip('open', t.label)} ${proseLine(t.words, px)}</p>${looked.refused ? `<p class="small">${chip('warn', 'not started')} ${proseLine(looked.refused, px)}</p>` : ''}

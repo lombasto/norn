@@ -317,8 +317,8 @@ test('Context: in Health next to Usage (UX review 2), a one-project tab; rows wi
   // META-STANDING-CONTEXT R1: the measured header (turn 1 per role + the parts), the stale chip, the suggest list, an age badge per paragraph
   assert.match(html, /id="ctx-roles"/); assert.match(html, /check-ins/); assert.match(html, /~33\.0k/); assert.match(html, /skills list ~4\.3k/); assert.match(html, /\(fixed\)/);
   assert.match(html, /2 stale/);
-  // a tightening candidate says what it saves a day and keeps its patch with the command that applies it
-  assert.match(html, /id="ins-suggest-card"><h3>Suggestions[^]*?~1,800 tokens \/ day · S-1[^]*?older than <span class="pv">30\u00a0d<\/span>[^]*?fix: [^]*?delete it[^]*?norn instructions apply S-1/);
+  // a tightening candidate says what it saves a day, the command that applies it and its patch
+  assert.match(html, /id="ins-suggest-card"><h3>Suggestions[^]*?~1,800 tokens \/ day · S-1[^]*?older than <span class="pv">30\u00a0d<\/span>[^]*?fix: [^]*?delete it[^]*?apply: [^]*?<code>norn instructions apply S-1<\/code>[^]*?class="dvbox"/);
   const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', ages: [[2, 2], [70, 1]], paras: [{ anchor: 'p00000001', line: 1, end: 1, tokens: 2, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, tokens: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
   // doc-findings-view S1: every gutter number is coloured by its own line's age (f.ages); STALE is the paragraph's, on its strip segment
   assert.match(aged, /<span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span>/); assert.match(aged, /class="psg age-old stale" href="#docl-3"[^>]*title="[^"]*STALE"/); assert.match(aged, /old body/);

@@ -20,6 +20,7 @@ import { CHOP, chopsOf, chopOnItsWay, wayWords, chopWait, lookForChop, skipChop,
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 import { metaCli } from '../checkins.mjs';
+import { slopOn } from '../policy.mjs';
 import { META_BIN } from '../rustbin.mjs';
 
 export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | answer <id> --why W | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | chop [--start | --skip W] | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
@@ -104,9 +105,10 @@ function ruleCmd(f, project, state, { env, out, err }) {
 /** `norn slop chop`: the next target and what holds it; --start and --skip act on it (the Slop page's two buttons are this command too) */
 function chopCmd(f, p, state, { env, out, err, cli }) {
   const no = w => { err(`refused: ${w}`); return 3; }, by = f.as || env.META_ROLE || 'owner', on = f.start && chopOnItsWay(state, chopsOf(state).started);
+  if (!slopOn(p.policy)) return no('SloppaChoppa is off for this project (policy.slop.enabled)');
   if (on) return no(wayWords(on));
   const look = lookForChop(p, state), t = look.target, next = l => (l.target ? `next: ${l.target.words}` : 'no target');
-  if ((f.start || f.skip) && (!t || (f.target ?? t.key) !== t.key)) return no(next(look));
+  if ((f.start || f.skip) && (!t || (f.target ?? t.key) !== t.key)) return no(`${f.start ? 'not started' : 'not skipped'}: ${t ? `the next chop is another one now: ${t.words}` : 'there is no target now'}`);
   if (f.start) { const r = startChop(p, state, look, { by, cli }); if (!r.run) return no(r.why); out(`${r.lane}: queued (${r.run}): ${t.words}`); return 0; }
   if (f.skip) { const after = skipChop(state, look, { why: f.skip.trim(), by }); out(`left alone for ${CHOP.quiet_days} days: ${t.words}`); out(next(after)); return 0; }
   out(next(look));

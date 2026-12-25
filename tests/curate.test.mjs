@@ -236,7 +236,10 @@ test('a phone: the card in the Inbox without sideways scroll, Apply and Discard 
     assert.ok(await pg.ev(`['apply', 'discard'].every(c => { const r = document.querySelector('.fxcard [data-choice=' + c + ']').getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0; })`));
     const kept = () => pg.ev(`document.querySelector('.fxcard [data-choice=apply] .fx-kept').textContent`);
     assert.equal(await kept(), '2');
-    await pg.ev(`document.querySelector('.fxcard [data-act=fx-skip][data-file="AGENTS.md"]').click()`);
+    const skip = `document.querySelector('.fxcard [data-act=fx-skip][data-file="AGENTS.md"]')`; await pg.ev(`${skip}.click()`);
+    assert.equal(await kept(), '1');
+    const q = record(S, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'another thing for you', lane: 'gen' } }).id;
+    assert.equal(await pg.until(`document.querySelector('#q-${q}') && ${skip}.getAttribute('aria-pressed')`, 60000), 'true', 'the panel drawn again keeps the mark');
     assert.equal(await kept(), '1');
   } finally { await pg?.close(); await f.done(); }
 });

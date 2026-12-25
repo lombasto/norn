@@ -105,6 +105,7 @@ test('the daily look starts the target: its lane, its brief, its queued run; a r
   assert.equal(parseReady(fs.readFileSync(flag('--brief'), 'utf8')).chop, words);
   const s = chopsOf(w.state).started;
   assert.deepEqual(s.map(({ kind, key, lane: l, run, by }) => [kind, key, l, run, by]), [['never', 'lib/dead.mjs', 'chop-1-dead', 'RUN-7', 'tick']]);
+  const { next } = chopsOf(w.state); assert.deepEqual([next.target.key, next.refused], ['lib/a.mjs lib/b.mjs', undefined], 'the page offers the one after it at once, not the one that has just started');
   assert.equal(lookForChop(w.p, w.state, { now: Date.now(), symbolsOf: w.symbolsOf }).target.key, 'lib/a.mjs lib/b.mjs', 'the next look: the turn of the next kind');
 });
 
@@ -118,7 +119,8 @@ test('norn slop chop: shows the next one and what holds it; --start and --skip a
   const w = world(), runs = [], ask = (...a) => { const out = [], code = slopCmd(['chop', ...a], { env: {}, out: l => out.push(l), err: l => out.push(l), where: () => ({ project: w.p, state: w.state }), cli: x => { runs.push(x); return queuedRun('RUN-3'); } }); return { code, out }; };
   const a = ask();
   assert.equal(a.code, 0); assert.match(a.out[0], /^next: `lib\/dead\.mjs` never runs/); assert.match(a.out.at(-1), /^chops start by hand only/);
-  assert.deepEqual([ask('--start', '--target', 'lib/old.mjs').code, runs.length], [3, 0], 'the page showed another one: nothing starts');
+  for (const [did, ...act] of [['started', '--start'], ['skipped', '--skip', 'why']]) { const late = ask(...act, '--target', 'lib/old.mjs');
+    assert.deepEqual([late.code, late.out.length, runs.length, chopsOf(w.state).skipped.length], [3, 1, 0, 0]); assert.match(late.out[0], new RegExp(`^refused: not ${did}: the next chop is another one now: \`lib/dead\\.mjs\` never runs`)); }
   assert.deepEqual([ask('--start', '--skip', 'why').code, ask('--skip', ' ').code], [2, 2]);
   const skip = ask('--skip', 'setup needs it', '--target', 'lib/dead.mjs');
   assert.equal(skip.code, 0); assert.match(skip.out[0], /^left alone for 90 days: `lib\/dead\.mjs`/); assert.match(skip.out[1], /^next: /);
@@ -126,6 +128,8 @@ test('norn slop chop: shows the next one and what holds it; --start and --skip a
   const go = ask('--start');
   assert.equal(go.code, 0); assert.match(go.out[0], /^chop-1-[a-z-]+: queued \(RUN-3\): /); assert.equal(runs.length, 1);
   assert.equal(slopCmd(['chop'], { env: {}, out: () => {}, err: () => {}, where: () => null }), 2, 'no project named');
+  w.p.policy = { slop: { enabled: false } }; for (const a of [[], ['--start'], ['--skip', 'why']]) assert.deepEqual(ask(...a), { code: 3, out: ['refused: SloppaChoppa is off for this project (policy.slop.enabled)'] });
+  assert.equal(runs.length, 1);
 });
 
 test('skipChop: the look goes on to the target after it, and keeps why', () => {

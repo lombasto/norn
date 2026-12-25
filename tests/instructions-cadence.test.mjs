@@ -1,6 +1,6 @@
 // dash-process P3 (RM-b-82): the instruction scan runs for someone, and not back to back. Its worker thread (63-162 MB) was alive 68 %
 // of the time on live state: every project ever read was due again 60 s after its last scan ended. A scan is due only while a page
-// that shows it (Context, Docs, the Slop page's lists) asked in the last o.insWantMs; the Inbox, the header and the stream ask nothing.
+// that shows it (Context, Docs, the Slop page's Rules) asked in the last o.insWantMs; the Inbox, the header and the stream ask nothing.
 // The next scan starts no sooner than o.insTtlMs and 10 times the last one's duration after its worker exited; one worker at a time.
 // Every Worker the server constructs is watched through the worker_threads export (syncBuiltinESMExports, as instructions-fast's close test);
 // the scan's own (lib/guard-scan.mjs, 5-6 s in this fixture) is a stand-in that posts a small view after SCAN_MS, so 10 times a scan is seconds.

@@ -156,9 +156,9 @@ function insKinds(part, sub, xs = [], n = xs.length, words, kindOf, row, rest) {
   const li = [...by].map(([k, ys]) => `<li><details class="insgroup"><summary><b>${int(ys.length)}</b> × ${esc(words[k] ?? k)}</summary><ul>${ys.map(y => `<li class="insfind">${row(y)}</li>`).join('')}</ul></details></li>`).join('');
   return `<div class="tablecard" id="ins-${part}-card"><h3>${INS_TITLE[part]} <span class="mute small">${int(n)} · ${sub}</span></h3>${li ? `<ul>${li}</ul>` : '<p class="mute" style="padding:0 12px">none</p>'}${insMore(xs.length, n, rest)}</div>`;
 }
-// a tightening candidate: where, what it saves a day, why, what to do; its ready patch with the command that applies it (the owner's tap)
+// a tightening candidate: where, what it saves a day, why, what to do; its ready patch and the command that applies it
 const insTighten = px => x => `${insAt(x.places[0])} <span class="small mute">${x.saved_per_day ? `~${int(x.saved_per_day)} tokens / day · ` : ''}${esc(x.id)}</span> ${proseLine(x.why, px)}${x.head ? `<div class="small mute">"${esc(x.head)}"</div>` : ''}<div class="small">fix: <i>${proseLine(x.action, px)}</i></div>${x.patch
-  ? diffBlock({ patch: x.patch }, { title: baseName(x.places[0]?.file), sub: `norn instructions apply ${x.id}${x.owner_file ? ' --as owner' : ''}` }) : ''}`;
+  ? `<div class="small">apply: ${proseLine(`\`norn instructions apply ${x.id}${x.owner_file ? ' --as owner' : ''}\``, px)}</div>${diffBlock({ patch: x.patch }, { title: baseName(x.places[0]?.file) })}` : ''}`;
 // the rule chips on a file row (rowCounts: a rule counts on every row it sits in)
 function insRuleChips(c) {
   if (!c?.total) return '';

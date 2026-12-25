@@ -79,6 +79,8 @@ test('the next chop: not looked for yet, none found, or the target with Start, S
   for (const act of ['start', 'skip']) assert.match(html, new RegExp(`data-act="slop-chop" data-do="${act}" data-target="start git"`)); assert.match(html, /data-act="slop-chop" data-do="find">/, 'a look has no target');
   assert.match(text(page('chops', chop({ next: { at: at(24), target, why: [], refused: 'no model is set for the class' } }))), /not started no model is set for the class/);
   assert.match(text(page('chops', chop({ next: { at: at(24), target, why: [] } }, { pol: {} }))), /Next chop none starts by itself[^]*It waits:/);
+  const doing = page('chops', { ...chop({ next: { at: at(24), target, why: [] } }), acting: 'start' });
+  assert.match(text(doing), /starting \.\.\. Skip Look again/, 'an act under way'); assert.equal(doing.match(/data-act="slop-chop"[^>]* disabled>/g).length, 3, 'no second one meanwhile');
 });
 
 test('one chop at a time: while one is on its way there is no Start; each one says what became of it, and the lines it took out', () => {
@@ -181,34 +183,37 @@ test('POST /api/slop/chop: each button is the command itself, one at a time; its
   const f = await fixture({ dash: { chopCli: async a => { calls.push(a); await hold; return answer; } } }), g = await fixture();
   try {
     const post = b => f.post('/api/slop/chop', { project: 'kestrel', ...b }), tail = ['--project', f.pa.file, '--as', 'owner'];
-    for (const b of [{ act: 'burn' }, { act: 'skip', target: 'x' }, { act: 'skip', target: 'x', why: '  ' }, { act: 'start' }]) assert.equal((await post(b)).status, 400, JSON.stringify(b));
+    for (const b of [{}, { act: 'burn' }, { act: 'constructor', target: 'x' }, { act: ['start'], target: 'x' }, { act: 'skip', target: 'x' }, { act: 'skip', target: 'x', why: '  ' }, { act: 'start' }]) assert.equal((await post(b)).status, 400, JSON.stringify(b));
     assert.equal(calls.length, 0);
     for (const b of [{ act: 'find' }, { act: 'start', target: 'start git' }, { act: 'skip', target: 'start git', why: ' it stays ' }]) assert.equal((await post(b)).status, 200, JSON.stringify(b));
     assert.deepEqual(calls, [['slop', 'chop', ...tail], ['slop', 'chop', '--start', '--target', 'start git', ...tail], ['slop', 'chop', '--skip', 'it stays', '--target', 'start git', ...tail]]);
-    answer = { code: 3, out: '', err: 'norn slop chop ...\nrefused: another target now: look again\n' };
-    const no = await post({ act: 'start', target: 'start git' }); assert.deepEqual([no.status, no.data.error], [409, 'another target now: look again']);
+    answer = { code: 3, out: '', err: 'norn slop chop ...\nrefused: not started: the next chop is another one now: `lib/x.mjs` never runs\n' };
+    const no = await post({ act: 'start', target: 'start git' }); assert.deepEqual([no.status, no.data.error], [409, 'not started: the next chop is another one now: lib/x.mjs never runs']);
     answer = { code: 0, out: '', err: '' }; let free; hold = new Promise(r => { free = r; });
+    const acting = async () => (await f.get('/api/slop?project=kestrel&part=chops')).data.chops.acting;
     const first = post({ act: 'find' }), n = calls.length; while (calls.length === n) await new Promise(r => setTimeout(r, 5));
-    const second = await post({ act: 'find' }); free(); assert.deepEqual([second.status, (await first).status], [409, 200], 'one at a time');
+    const under = await acting(), second = await post({ act: 'find' }); free(); assert.deepEqual([under, second.status, (await first).status, await acting()], ['find', 409, 200, null], 'one at a time, and the page is told which');
     const own = await g.post('/api/slop/chop', { project: 'kestrel', act: 'find' }); assert.equal(own.status, 409); assert.match(own.data.error, /not the machine's own/);
   } finally { await f.done(); await g.done(); }
 });
 
-test('the page\'s buttons: Start asks first, Skip asks why, a refused act says so and gives the button back', async t => {
+test('the page\'s buttons: Start asks first, Skip asks why, a refused act reads the page again, says so and gives the button back', async t => {
   const sent = [], said = []; let ok = true, why = 'it stays', fails = false;
   const was = [globalThis.confirm, globalThis.prompt]; t.after(() => { [globalThis.confirm, globalThis.prompt] = was; });
   globalThis.confirm = m => { said.push(m); return ok; }; globalThis.prompt = () => why;
   const tap = async (act, target) => { const b = { dataset: { do: act, target }, textContent: act, disabled: false };
-    await acts['slop-chop'](b, { S: { project: 'kestrel' }, err: m => said.push(m), render: async () => {}, post: async (u, x) => { sent.push([u, x]); if (fails) throw new Error('no'); } }); return b; };
+    await acts['slop-chop'](b, { S: { project: 'kestrel' }, err: m => said.push(m), render: async () => { said.push('read'); }, post: async (u, x) => { sent.push([u, x]); if (fails) throw new Error('no'); } }); return b; };
   await tap('start', 'k1'); assert.deepEqual(sent.pop(), ['/api/slop/chop', { project: 'kestrel', act: 'start', target: 'k1' }]); assert.match(said[0], /queues one run[^]*Undo: Stop in its run/);
   await tap('skip', 'k1'); assert.deepEqual(sent.pop()[1], { project: 'kestrel', act: 'skip', target: 'k1', why: 'it stays' });
   await tap('find'); assert.deepEqual(sent.pop()[1], { project: 'kestrel', act: 'find' });
   ok = false; why = '  '; await tap('start', 'k1'); await tap('skip', 'k1'); assert.deepEqual(sent, [], 'not confirmed, no reason: nothing sent');
-  fails = true; const b = await tap('find'); assert.deepEqual([b.disabled, b.textContent, said.at(-1)], [false, 'find', 'no']);
+  fails = true; const b = await tap('find'); assert.deepEqual([b.disabled, b.textContent, ...said.slice(-2)], [false, 'find', 'read', 'no'], 'the reason last: a paint clears the line');
 });
 
-test('a phone: a link lands on its view, a tap changes it, Back returns; each view paints without an error and nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {
-  const f = await fixture({ project: { policy: { lanes: {}, ...LIMIT } } }), S = f.pa.state; let pg = null;
+test('a phone: a link lands on its view, a tap changes it, Back returns; each view paints without an error and nothing scrolls sideways; a refused Start keeps its reason over the stream\'s repaints', { skip: skipWhy, timeout: 180000 }, async () => {
+  let free; const hold = new Promise(r => { free = r; }), log = (...rows) => jsonl(path.join(f.pa.state, 'slop', 'chops.jsonl'), ...rows);
+  const chopCli = async () => { await hold; log({ ev: 'next', at: at(25), target: { kind: 'never', key: 'k2', words: 'another one' }, why: [] }); return { code: 3, out: '', err: 'refused: not started: the next chop is another one now' }; };
+  const f = await fixture({ project: { policy: { lanes: {}, ...LIMIT } }, dash: { chopCli, streamPollMs: 50, streamPulseMs: 50 } }), S = f.pa.state; let pg = null;
   try {
     fs.mkdirSync(path.join(S, 'slop'), { recursive: true }); fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: structDays() })); writeGrowth(S, OVER); jsonl(path.join(S, 'slop', 'landings.jsonl'), pt('2026-12-12', 500));
     const words = '`engine/lib/some/deep/folder/a-module-with-a-rather-long-name.mjs` and `engine/lib/another/deep/folder/a-second-module-with-a-long-name.mjs` hold the same 14 functions';
@@ -218,6 +223,12 @@ test('a phone: a link lands on its view, a tap changes it, Back returns; each vi
     const shows = async (sub, sel) => { const got = await pg.until(`document.querySelector('#slop-sub[data-sub=${sub}] ${sel}') && document.querySelector('#slop-subs [aria-pressed=true]')?.dataset.sub === '${sub}' && JSON.stringify([document.documentElement.scrollWidth, document.querySelector('#error').textContent, new URLSearchParams(location.search).get('sub')])`, 60000);
       assert.ok(got, `${sub}: painted`); const [w, error, inUrl] = JSON.parse(got); assert.deepEqual([w, error], [390, ''], sub); return inUrl; };
     await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=chops`); assert.equal(await shows('chops', '#slop-target'), 'chops');
+    const btn = act => `document.querySelector('[data-act=slop-chop][data-do=${act}]')`, line = `document.querySelector('#error').textContent`;
+    await pg.ev(`window.confirm = () => true, ${btn('start')}.click()`);
+    assert.equal(await pg.until(`${btn('skip')}.disabled && ${btn('start')}.textContent`), 'starting ...', 'the stream painted the card again while the start runs: it offers nothing');
+    free(); assert.equal(await pg.until(`document.querySelector('#slop-target').textContent.includes('another one') && ${line}`), 'not started: the next chop is another one now');
+    log({ ev: 'skip', at: at(25), by: 'owner', kind: 'never', key: 'k3', words, why: 'it stays too' });
+    assert.equal(await pg.until(`document.querySelector('#slop-skipped summary').textContent === 'Skipped (2)' && !${btn('start')}.disabled && ${line}`), 'not started: the next chop is another one now', 'a repaint of the stream leaves it');
     await pg.ev(`document.querySelector('#slop-sub-growth').click()`); await shows('growth', '#slop-structure-now');
     await pg.ev(`document.querySelector('#slop-sub-rules').click()`); assert.equal(await shows('rules', '#slop-ruletable'), 'rules');
     await pg.ev('history.back()'); await shows('growth', '#slop-moved');
