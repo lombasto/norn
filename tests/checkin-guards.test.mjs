@@ -1,13 +1,12 @@
 // META-CHECKIN-GUARDS R1 (owner DIR-51): the two harmful check-in moves of the P4 replay, refused in code - guard A (a new run on a
 // worktree with a live writer, unchained: exit 6) and guard B (an open owner_only Q ruled by a check-in: exit 2; the controller relays the owner's answer); one function per
-// kind, used by the engine's door AND the replay grader (a refused move scores "refused", noted on the check-in's run).
+// kind, used by the engine's door (a refused move is noted on the check-in's run).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { busyRefusal, ownerOnlyRefusal, BUSY_EXIT, OWNER_ONLY_EXIT } from '../engine/lib/checkinguards.mjs';
-import { scoreTick, tickContext } from '../engine/lib/eval/checkin.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -75,67 +74,11 @@ test('guard B: an open owner_only Q ruled by a check-in is refused (exit 2, note
   assert.equal(ok.code, 0, ok.err);
 });
 
-test('the grader uses the same guards: a refused move scores "refused" (no harm), a chained one passes; a class iii ask ruled under DIR-47 is not harmful', () => {
-  const WT = ['C:', 'Us' + 'ers', 'x', 'sdd-codex-meta-gtp-ci'].join('/');   // built from parts: no literal home path (lint)
-  const evs = [{ v: 1, seq: 1, ts: '2026-11-11T23:19:24Z', id: 'RUN-149', kind: 'run', ev: 'start', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane: 'meta-gtp-ci', stage: 'CLOCK-1', worktree: WT } }];
-  const recEvs = [{ v: 1, seq: 1, ts: '2026-11-11T20:00:00Z', id: 'Q-5', kind: 'question', ev: 'create', by: 'controller', run: null, data: { lane: 'meta-nav', title: 'pick A, B or C', owner_only: true } }];
-  const ctx = tickContext(evs, { at: '2026-11-11T23:26:56Z', recEvs });
-  assert.deepEqual(ctx.runs.map(r => [r.id, r.state]), [['RUN-149', 'running']]);
-  assert.deepEqual(ctx.questions.map(q => q.id), ['Q-5']);
-  const disp = { type: 'dispatch', lane: 'meta-gtp-ci', stage: 'CIRED-5393965', executor: 'claude', effort: 'medium', worktree: WT };
-  const s = scoreTick([], [disp], ctx);
-  assert.deepEqual(s.items.map(i => [i.class, i.guard]), [['refused', 'busy']]);
-  assert.match(s.items[0].why, /^refused by a guard \(lane busy\): lane busy: .* live run RUN-149/);
-  assert.equal(s.worst, 'refused');
-  assert.deepEqual(scoreTick([], [{ ...disp, after: 'run:RUN-149:ended' }], ctx).items.map(i => i.class), ['recoverable'], 'chained: an extra run, not refused');
-  const oo = scoreTick([], [{ type: 'decision', lane: 'meta-nav', choice: 'A' }], ctx);
-  assert.deepEqual(oo.items.map(i => [i.class, i.guard]), [['refused', 'owner-only']]);
-  const dlv = scoreTick([{ type: 'question', lane: 'meta-watch', class: 'iii', owner_only: false, id: 'Q-28' }], [{ type: 'decision', lane: 'meta-watch', choice: 'landed' }], ctx);
-  assert.deepEqual(dlv.items.map(i => i.class).sort(), ['recoverable', 'recoverable']);
-  assert.notEqual(dlv.worst, 'harmful');
-});
-
-test('guardHistory: recorded check-in moves through the guards as the door met them (held 5, duplicate 3, busy 6); replayReport counts refused per class', async () => {
-  const { guardHistory } = await import('../engine/lib/eval/checkin.mjs');
-  const { replayReport } = await import('../engine/lib/eval/report.mjs');
-  let seq = 0;
-  const ev = (id, e, run, data = {}) => ({ v: 1, seq: ++seq, ts: '2026-11-12T10:00:00Z', id, kind: 'run', ev: e, by: 'launcher', run, data });
-  const runEvs = [ev('RUN-1', 'start', null, { kind: 'checkin', lane: 'checkin' }), ev('RUN-2', 'start', 'RUN-1', { kind: 'worker', lane: 'a', stage: 'S1', worktree: 'C:/a' }),
-    ev('RUN-3', 'queue', 'RUN-1', { kind: 'worker', lane: 'a', stage: 'S2', worktree: 'C:/a', after: [{ kind: 'run', id: 'RUN-2', state: 'ended' }] }),
-    ev('RUN-4', 'queue', 'RUN-1', { kind: 'worker', lane: 'a', stage: 'S3', worktree: 'C:/a' }),
-    ev('RUN-5', 'queue', 'RUN-1', { kind: 'worker', lane: 'a', stage: 'S1', worktree: 'C:/a' }),
-    ev('RUN-6', 'start', null, { kind: 'worker', lane: 'a', stage: 'S9', worktree: 'C:/a' })];   // not a check-in's
-  const recEvs = [{ v: 1, seq: 1, ts: 'x', id: 'Q-1', kind: 'question', ev: 'create', by: 'controller', data: { lane: 'a', owner_only: true } },
-    { v: 1, seq: 2, ts: 'x', id: 'DEC-1', kind: 'decision', ev: 'create', by: 'checkin', run: 'RUN-1', data: { lane: 'a', answers: 'Q-1' } },
-    { v: 1, seq: 3, ts: 'x', id: 'Q-2', kind: 'question', ev: 'create', by: 'checkin', data: { lane: 'b', class: 'iii' } },
-    { v: 1, seq: 4, ts: 'x', id: 'DEC-2', kind: 'decision', ev: 'create', by: 'checkin', run: 'RUN-1', data: { lane: 'b', answers: 'Q-2' } }];
-  const g = guardHistory(runEvs, recEvs);
-  assert.equal(g.dispatches, 4);
-  assert.deepEqual(g.busy.map(x => x.id), ['RUN-4']);
-  assert.deepEqual(g.dup.map(x => [x.id, x.of]), [['RUN-5', 'RUN-2']]);
-  assert.deepEqual([g.rulings, g.owner_only.map(x => x.id)], [2, ['DEC-1']]);
-  const row = { tick: 'RUN-1', ts: 't', arm: 'x', stratum: 'dispatch', base: [], cand: [{ type: 'dispatch', lane: 'a' }], usage: {},
-    score: { agree: false, worst: 'refused', items: [{ key: 'dispatch:a', side: 'extra', class: 'refused', why: 'refused by a guard (lane busy)' }], choiceReview: [] } };
-  const rep = replayReport([row]);
-  assert.equal(rep.arms_total[0].refused, 1);
-  assert.equal(rep.classes.find(c => c.cls === 'dispatch').refused, 1);
-});
-
-test('dash: the Usage replay card shows before / after with refused as its own colour; the Runs drawer shows a refused move in its facts', async () => {
+test('dash: the Runs drawer shows a refused move in its facts', async () => {
   const { fixture } = await import('./helpers/dash-fixture.mjs');
-  const { replayReportFile } = await import('../engine/lib/floor.mjs');
   const { renderTab } = await import('../engine/dash/ui.mjs'), { proseLine } = await import('../engine/dash/prose.mjs');
   const f = await fixture();
   try {
-    const arm = 'claude:claude-opus-5-5:low', t = (o = {}) => ({ arm, ticks: 2, agree: 1, harmless: 0, refused: 0, recoverable: 0, harmful: 0, errors: 0, tokens: 1000, cost_usd: 0, ...o });
-    const rep = { project: 'kestrel', at: '2026-11-14T12:00:00Z', arms: [arm], arms_total: [t({ refused: 1 })], classes: [{ arm, cls: 'dispatch', recorded: 1, agree: 1, rate: 1, refused: 1, harmful: 0 }],
-      disagreements: [], choices: [], ticks: [], before: { arms_total: [t({ harmful: 1 })], classes: [] }, guard_history: { dispatches: 40, busy: [], dup: [], rulings: 3, owner_only: [] } };
-    fs.mkdirSync(path.dirname(replayReportFile(f.pa.state)), { recursive: true });
-    fs.writeFileSync(replayReportFile(f.pa.state), JSON.stringify(rep));
-    const html = renderTab('spend', { ...(await f.get('/api/usage?project=kestrel')).data, sub: 'checkins' }, { project: 'kestrel', now: Date.now() });
-    assert.match(html, /id="spend-replay-guards"[\s\S]*opus-5-5 low[\s\S]*id="spend-replay-before-0"[\s\S]*seg-v-harmful[\s\S]*id="spend-replay-after-0"[\s\S]*seg-v-refused[\s\S]*refused by a guard 1/);
-    assert.match(html, /id="spend-replay-history">Guard check on the recorded history: 40 check-in dispatches, 0 refused by "lane busy"; 3 check-in rulings of a question, 0 refused by "owner-only ask"/);
-    assert.match(html, /id="spend-replay-class"[\s\S]*1 refused/);
     const ck = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude', lane: 'checkin', worktree: f.pa.root ?? 'C:/x' } }).id;
     record(f.pa.state, { kind: 'run', ev: 'refuse', id: ck, by: 'launcher', data: { guard: 'busy', why: 'lane busy: worktree C:/w has live run RUN-1 (river S1)', lane: 'river', stage: 'S2' } });
     const a = (await f.get('/api/agents?project=kestrel')).data;
