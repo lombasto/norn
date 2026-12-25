@@ -72,15 +72,26 @@ export function foldRoadmap(events, { ordered = false } = {}) {   // ordered: th
 }
 // RM-46 S1d: a synced dir folds the own roadmap + the copies (records.mjs foldHomes: one order on every home)
 // a synced dir's fold also carries the pending item events (another home's, or this home's on another home's item: SPEC 3.7)
-export const loadRoadmap = stateDir => (homeOf(stateDir) ? (v => ({ ...foldRoadmap(v.events, { ordered: true }), pending: v.pending }))(loadShared(stateDir, 'item')) : foldRoadmap(readEvents(recordsFile(stateDir, 'item'))));
+/** the roadmap as stored: each item's lane: links as the item's home typed them. For what compares the items of two homes (reconcile.mjs) or takes a link off (heldLinks); everyone else: loadRoadmap */
+export const storedRoadmap = stateDir => (homeOf(stateDir) ? (v => ({ ...foldRoadmap(v.events, { ordered: true }), pending: v.pending }))(loadShared(stateDir, 'item')) : foldRoadmap(readEvents(recordsFile(stateDir, 'item'))));
+/** the roadmap as this home reads it: a lane: link names a lane as it is named here (hereLinks), so the two compare */
+export const loadRoadmap = stateDir => hereLinks(storedRoadmap(stateDir), homeOf(stateDir));
 /** lane-collide S1c (SPEC 4A.1 stale): an item's caveat set by code - the tick adds the fact a stale caveat gains, norn collide undo writes the
  *  old text back; one edit event, so the item's history keeps both */
 export const setCaveat = (stateDir, id, text, by) => record(stateDir, { kind: 'item', ev: 'edit', id, by, data: { caveat: text } });
 /** lane-collide S2a (SPEC 4A.4 part): one link on an item set (on) or taken off by code - norn collide part links lane:B, its undo unlinks it */
-export const setLink = (stateDir, id, link, on, by) => record(stateDir, { kind: 'item', ev: on ? 'link' : 'unlink', id, by, data: { links: [linkForm(link, id, homeOf(stateDir))] } });
+export const setLink = (stateDir, id, link, on, by) => record(stateDir, { kind: 'item', ev: on ? 'link' : 'unlink', id, by, data: { links: on ? [linkForm(link, id, homeOf(stateDir))] : heldLinks(stateDir, id, link) } });
 /** ROAD-LINK-FORM: a link as typed here (lane:x or lane:<this home>/x = this home's lane x, lane:b/x = b's) -> the one form stored on item id:
  *  its lanes as the item's home types them (its own bare, another home's b/x; hereLinks reads them back). No id = a new item (this home's) */
 export const linkForm = (t, id, home) => (!home || !/^lane:/.test(t) ? t : 'lane:' + laneNameIn(laneIdIn(t.slice(5), home.id), id ? homeOfId(id, home.bare_home) : home.id));
+/** a link stored on an item of home h, as this home reads it */
+const hereLink = (t, h, home) => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t);
+/** the links item id holds that read as t here, to take them off: the one form or, written before it, its twin (lane:b/x on an item of b). None held: the one form, which the record refuses */
+export function heldLinks(stateDir, id, t) {
+  const home = homeOf(stateDir), one = linkForm(t, id, home), here = l => (home ? hereLink(l, homeOfId(id, home.bare_home), home) : l);
+  const held = (storedRoadmap(stateDir).items[id]?.links ?? []).filter(l => here(l) === here(one));
+  return held.length ? held : [one];
+}
 /**
  * RM-46 S3: the fold as this home reads it. Another home's item names its lanes as that home types them (lane:x = its own x): here they
  * read lane:b/x, so derive() finds b's copied runs and DLVs; such a node carries home (its "on b" chip). Every item's lane links are read
@@ -91,7 +102,7 @@ export function hereLinks(R, home) {
   if (!home) return R;
   const items = Object.fromEntries(Object.entries(R.items).map(([id, n]) => {
     const h = homeOfId(id, home.bare_home), pd = (R.pending?.[id] || []).map(e => ({ ev: e.ev, home: e.home, ts: e.ts, primary: h }));
-    const links = (n.links || []).map(t => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t));
+    const links = [...new Set((n.links || []).map(t => hereLink(t, h, home)))];   // an item may hold both forms
     const own = { ...n, ...(h === home.id ? {} : { home: h }), links };
     return [id, pd.length ? { ...own, pending: pd } : own];
   }));
@@ -526,7 +537,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
 
 /** META-ROADMAP S3: the audit's Unplaced list (D3) for the digest - no git (lanes, DLV rows, directives); null = no roadmap yet */
 export function unplacedNow(stateDir, { now = Date.now(), items, dlv = [] } = {}) {
-  const nodes = Object.values(hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items);
+  const nodes = Object.values(loadRoadmap(stateDir).items);
   if (!nodes.length) return null;
   return unplacedOf(nodes, worldOf({ now, items: items ?? loadState(stateDir).items, dlv, home: homeOf(stateDir)?.id }));
 }
@@ -574,7 +585,7 @@ export function buildTree({ stateDir, project = {}, now, git, memo = null, maxAg
   if (memo && memo.sig === sig && Date.now() - memo.at < maxAgeMs) { memo.hits = (memo.hits || 0) + 1; return memo.tree; }
   project = project || {};
   const W = world({ stateDir, project, now: now ?? Date.now(), git });
-  const tree = treeOf(hereLinks(loadRoadmap(stateDir), homeOf(stateDir)), W, { project: project.name ?? path.basename(path.resolve(stateDir)), title: project.title || project.name || path.basename(path.resolve(stateDir)) });
+  const tree = treeOf(loadRoadmap(stateDir), W, { project: project.name ?? path.basename(path.resolve(stateDir)), title: project.title || project.name || path.basename(path.resolve(stateDir)) });
   if (memo) Object.assign(memo, { sig, at: Date.now(), tree });
   return tree;
 }
@@ -714,7 +725,7 @@ export function refreshRoadView(stateDir, project = {}) {
 /** issue #87: may a run of `lane` link to item `id`? null = the lane (or an earlier run of it) is linked; else { lanes } = the other
  * lanes the item has (its lane: links + the lanes of its linked runs; [] = none) - the launcher warns, or refuses those without --why */
 export function laneFit(stateDir, id, lane) {
-  const it = hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items[id], runs = loadState(stateDir).items;   // the lane names this home uses
+  const it = loadRoadmap(stateDir).items[id], runs = loadState(stateDir).items;
   const lanes = new Set((it?.links || []).map(l => l.startsWith('lane:') ? l.slice(5) : l.startsWith('run:') ? laneOf(runs[l.slice(4)]) : null).filter(Boolean));
   return lanes.has(lane) ? null : { lanes: [...lanes].sort() };
 }

@@ -104,6 +104,20 @@ test('Records: a decision of another home is on its own lane, in the row, the la
     assert.deepEqual((await get('?project=kestrel&id=DIR-1')).record.weight.by.lanes, ['b/twin', 'twin']);
   } finally { await f.done(); }
 });
+// 25 December, on the live records: 84 lanes of this PC and 85 of the other showed no roadmap item or a wrong one, as their link was compared the way its item's home had typed it
+test('Lanes: a lane carries the roadmap items that link it as this home reads them: b\'s item on its own lane is b\'s lane\'s, an own item in the older form lane:a/x is this home\'s', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const A = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = (S, kind, data) => record(S, { by: 'controller', ev: 'create', kind, data }, { views: false }).id;
+    for (const S of [A, B]) R(S, 'lane', { name: 'twin' });
+    const item = (S, title, link) => R(S, 'item', { title, kind: 'item', parent: R(S, 'item', { title: 'T', kind: 'theme' }), links: [link] }), theirs = item(B, 'their twin', 'lane:twin'), own = item(A, 'own twin', 'lane:a/twin');
+    for (const x of ['records.jsonl', 'roadmap.jsonl']) fs.copyFileSync(path.join(B, x), path.join(A, 'homes', 'b', x));
+    const d = (await f.get('/api/lanes?project=kestrel')).data, rm = l => d.lanes.find(x => x.lane === l || x.id === 'L:' + l)?.rm;
+    assert.deepEqual([rm('a/twin'), rm('b/twin')], [[own], [theirs]]);
+    const why = async l => (await f.get('/api/lane?project=kestrel&lane=' + encodeURIComponent(l))).data.driver?.objective;
+    assert.deepEqual([await why('twin'), await why('b/twin')], ['own twin', 'their twin'], 'the opened row says what the lane is for');
+  } finally { await f.done(); }
+});
 // 22 December: home a was paused for ten days, its waiting stages had run here, and the Runs page still listed them as its queued runs - with a start time
 // the branch rows were built without the home id: on home b every lane L:b/x read "has runs but no LANE record" (22 December, this home)
 test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which runs', { timeout: 120000 }, async () => {

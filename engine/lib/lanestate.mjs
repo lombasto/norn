@@ -38,7 +38,7 @@ import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
 import { asksOwner } from './qshown.mjs';
 import { ofPlan, planHold } from './proposals.mjs';
-import { laneNameIn, laneIdIn, laneHere, homeOfId, holdOf, holdOnLane, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { laneNameIn, laneHere, homeOfId, holdOf, holdOnLane, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 import { unanswered } from './qthread.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';

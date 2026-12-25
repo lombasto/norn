@@ -2,7 +2,7 @@
 // default export once per dashboard with the core's context cx; the module returns its route table, its refresher step, its step after a
 // store poll, its part of the state stream's sig, and its share (the tree other pages read: cx.use('roadmap').treeOf). It imports neither
 // server.mjs nor another route module: what another page has comes through cx.use, so no import ring forms.
-import { loadRoadmap, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
+import { loadRoadmap, heldLinks, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
 import { recordAsync, RecordError, homeOf as homeIdOf } from '../../lib/records.mjs';
 import { syncWork } from '../syncwork.mjs';
 import { sha } from '../../lib/views.mjs';
@@ -116,7 +116,7 @@ export default cx => {
         if (JSON.stringify(now) !== JSON.stringify(data.order)) throw fail(409, `The order changed elsewhere (under ${dest || 'the root'}). Reload and move again.`);
         ev = { data: opt(opt(opt({}, 'parent'), 'after'), 'ref', data.ref || undefined) };
       }
-      if (op === 'link' || op === 'unlink') { ev = { data: { links: strs(data.links, 'links') } }; if (op === 'link') links = ev.data.links; else ev.data.links = ev.data.links.map(t => linkForm(t, id, homeIdOf(p.state))); }
+      if (op === 'link' || op === 'unlink') { ev = { data: { links: strs(data.links, 'links') } }; if (op === 'link') links = ev.data.links; else ev.data.links = ev.data.links.flatMap(t => heldLinks(p.state, id, t)); }
       if (op === 'drop') { ev = { data: opt({ why: data.why }, 'ref', data.ref || undefined) }; if (typeof data.ref === 'string' && data.ref) links = refTerm(data.ref); }
       if (op === 'reopen') ev = { data: { why: data.why } };
       ev.ev = op;

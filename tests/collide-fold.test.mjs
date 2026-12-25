@@ -143,6 +143,18 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
   assert.ok(fs.existsSync(file), 'the fold file stays: it is a copy');
 });
 
+// 25 December: the fold looked for the word lane:web-runs in the links as each item's home had typed them - it linked home a's item on a's own lane web-runs to the kept lane here, and passed over this home's in the older form
+test('fold in a project of two homes: this home\'s items of the folded lane follow it, also one in the older form lane:b/x; another home\'s item on its own lane of that name does not', () => {
+  const f = fixture(), home = (s, id) => { fs.mkdirSync(s, { recursive: true }); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify({ id, bare_home: 'a' })); };
+  const item = (s, link) => { const th = record(s, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'Web' } }).id; return record(s, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'runs', parent: th, links: [link] } }).id; };
+  const a = path.join(f.t, 'home-a'); home(a, 'a'); home(f.state, 'b'); f.nav(); f.runs(); f.hold();
+  const theirs = item(a, 'lane:web-runs'), own = item(f.state, 'lane:b/web-runs'), to = path.join(f.state, 'homes', 'a');
+  fs.mkdirSync(to, { recursive: true }); for (const x of ['home.json', 'roadmap.jsonl']) fs.copyFileSync(path.join(a, x), path.join(to, x));
+  ok(f.norn(['fold', f.case('item'), '--into', 'web-nav', '--as', 'checkin', '--why', 'one lane']), /fold - lane web-runs is folded into lane web-nav/);
+  const R = loadRoadmap(f.state);
+  assert.deepEqual([own, theirs].map(id => [R.items[id].links, R.items[id].pending?.length ?? 0]), [[['lane:web-runs', 'lane:web-nav'], 0], [['lane:a/web-runs'], 0]]);
+});
+
 test('fold: a lane with commits is the controller\'s and is parked, not archived; the prompt line names its commits and ends once a run on the kept lane ended DONE', () => {
   const f = fixture(), nav = f.nav(); f.hold();   // a started moved run that ends DONE would end the prompt line before the test reads it
   f.runs({ 'web/pages/runs.mjs': 'new runs\n' });

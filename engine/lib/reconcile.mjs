@@ -6,7 +6,7 @@
 // the ruling as a DEC, then roadmap verbs only (link, drop with the DEC as ref; never a typed status) or the supersede of a directive /
 // decision (the roadmap links follow it), then the Q's apply. Pure reads + record(); the claims come from the caller (the local copy).
 import { loadShared, homeOf, homeOfId, record, authorOf, OWNER } from './records.mjs';
-import { loadRoadmap } from './roadmap.mjs';
+import { storedRoadmap } from './roadmap.mjs';
 import { wordsOf, jaccard } from './dupdirs.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { overlapOf } from './claims.mjs';
@@ -24,7 +24,7 @@ export const RECONCILE = {
 const LINK_OF = { directive: 'dir', decision: 'dec' };
 
 const recordsOf = stateDir => {
-  const R = loadRoadmap(stateDir), st = loadShared(stateDir, 'question');
+  const R = storedRoadmap(stateDir), st = loadShared(stateDir, 'question');
   const pick = (k, list) => list.filter(RECONCILE.kinds[k].active).map(x => ({ id: x.id, kind: k, text: RECONCILE.kinds[k].text(x) ?? '', links: x.links || [], rec: x }));
   return { R, st, all: [...pick('item', Object.values(R.items)), ...pick('directive', ordersInForce(st.items, Date.now())), ...pick('decision', Object.values(st.items))] };
 };
@@ -88,7 +88,7 @@ function applyCard(stateDir, q, by, o) {
       why: `the owner's answer to ${q.id} (${a} / ${b}): ${q.answer?.text ?? ''}`.slice(0, 600) } }).id;
   if (verb === 'merge' || verb === 'drop') {
     const why = verb === 'merge' ? `merged into ${keep} (${q.id})` : `a likely duplicate of ${x === a ? b : a}, dropped (${q.id})`;
-    const R = loadRoadmap(stateDir), road = loadShared(stateDir, 'item'), moves = [];
+    const R = storedRoadmap(stateDir), road = loadShared(stateDir, 'item'), moves = [];
     const move = (id, ev, data) => { if (!requested(road, id, ev, data)) moves.push({ kind: 'item', by, id, ev, data }); };
     const all = kind === 'item' ? R.items : st0;
     if (!all[x] || (verb === 'merge' && !RECONCILE.kinds[kind].active(all[keep] ?? {}))) throw new Error(`${q.id}: missing source or inactive destination`);

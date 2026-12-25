@@ -9,7 +9,7 @@ import { ConfigError, fwd } from '../../lib/config.mjs';
 import { fillOrder } from '../../lib/queueorder.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { RunRefused, RunError } from '../../lib/runerrors.mjs';
-import { loadRoadmap, hereLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, declaredStage } from '../../lib/roadmap.mjs';
+import { loadRoadmap, heldLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, declaredStage } from '../../lib/roadmap.mjs';
 import { readStuck, reviewBrief, replayLines } from '../../lib/stuck.mjs';
 import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../../lib/intents.mjs';
@@ -42,7 +42,7 @@ export function stuckCmd(argv, env, out, err) {
       flags[k] = argv[++i];
     }
     const { project, state } = where(flags, env);
-    const P = project || {}, R = hereLinks(loadRoadmap(state), homeOf(state));   // S3a F1: the tree's reading (another home's lane links in this home's names)
+    const P = project || {}, R = loadRoadmap(state);
     const nodes = id => { const xs = Object.values(R.items).filter(n => n.kind === 'item' && (!id || n.id === id)); if (id && !xs.length) throw new RunError(`${id} does not exist`); return xs; };
     if (flags.replay) {
       if (pos.length > 1) throw new RunError(`unexpected ${pos[1]}`);
@@ -582,7 +582,7 @@ export function roadCmd(argv, env, out, err) {
     if (sub === 'link' || sub === 'unlink') {
       const terms = [...more, ...list(flags.links)];
       // ROAD-LINK-FORM: link and unlink store / match the one form on this item (its home's typing; another home's lane keeps its prefix)
-      put(sub, id, { links: sub === 'link' ? checkLinks(state, terms, { project: P, item: id }) : terms.map(t => linkForm(t, id, homeOf(state))) });
+      put(sub, id, { links: sub === 'link' ? checkLinks(state, terms, { project: P, item: id }) : terms.flatMap(t => heldLinks(state, id, t)) });
     } else {
       if (more.length) throw new RunError(`unexpected ${more[0]}`);
       if (sub === 'edit') {
