@@ -80,6 +80,16 @@ test('norn road add on home b stores --links lane:b/x as lane:x (the form norn r
   assert.deepEqual(readEvents(recordsFile(s, 'item')).filter(e => e.ev === 'create' && e.data.kind === 'item').map(e => e.data.links), [['lane:x']]);
 });
 
+// the link was stored as typed, lane:foo: on an item of home a that is a's lane foo, as soon as home a has taken the change over
+test("norn rec add lane --item on an item of another home stores this home's lane with its home, as norn road link does", () => {
+  const { s } = homeDir(), a = mkTmp('rml-a-'), to = path.join(s, 'homes', 'a'), W = data => record(a, { kind: 'item', ev: 'create', by: 'controller', data }, { views: false }).id;
+  fs.writeFileSync(path.join(a, 'home.json'), JSON.stringify({ id: 'a', bare_home: 'a' }));
+  const parent = W({ title: 'T', kind: 'theme', links: [] }), [one, two] = ['I', 'J'].map(title => W({ title, kind: 'item', parent, links: [] }));
+  fs.mkdirSync(to, { recursive: true }); for (const f of ['home.json', 'roadmap.jsonl']) fs.copyFileSync(path.join(a, f), path.join(to, f));
+  norn(s, 'rec', 'add', 'lane', '--name', 'foo', '--item', one, '--as', 'controller'); norn(s, 'road', 'link', two, 'lane:foo', '--as', 'controller');
+  assert.deepEqual(readEvents(recordsFile(s, 'item')).filter(e => e.ev === 'link').map(e => [e.id, e.data.links]), [[one, ['lane:b/foo']], [two, ['lane:b/foo']]]);
+});
+
 test('laneFit: a run of lane x on an own item stored as lane:b/x fits (the lane is linked)', () => {
   const { s, theme } = homeDir();
   const id = record(s, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'I', kind: 'item', parent: theme, links: ['lane:b/x'] } }, { views: false }).id;

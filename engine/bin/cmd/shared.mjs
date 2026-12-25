@@ -11,7 +11,7 @@ import { normWt } from '../../lib/wtlock.mjs';
 import { RunRefused, RunError } from '../../lib/runerrors.mjs';
 import { projectStates } from '../../lib/runfacts.mjs';
 import { parseAfter, AfterError } from '../../lib/after.mjs';
-import { loadRoadmap, roadmapViewPath, refreshRoadView, laneFit, buildTree, itemsOf } from '../../lib/roadmap.mjs';
+import { loadRoadmap, linkForm, roadmapViewPath, refreshRoadView, laneFit, buildTree, itemsOf } from '../../lib/roadmap.mjs';
 import { plannedRows, pastStart } from '../../lib/planned.mjs';
 import { briefMarker } from '../../lib/mergebrief.mjs';
 import { isMergeStage } from '../../lib/usageguard.mjs';
@@ -129,7 +129,7 @@ export function itemFit(state, id, lane, why) {
 }
 
 export function linkItem(state, id, term, by, err, { why, project } = {}) {
-  try { record(state, { kind: 'item', ev: 'link', id, by, data: { links: [term], ...(why ? { why } : {}) } }, { views: false }); }
+  try { record(state, { kind: 'item', ev: 'link', id, by, data: { links: [linkForm(term, id, homeOf(state))], ...(why ? { why } : {}) } }, { views: false }); }
   catch (e) { if (!(e instanceof RecordError)) throw e; err(`warning: ${term} not linked to ${id}: ${e.message} (it shows under Unplaced)`); return; }
   roadView(state, project, err);
 }
