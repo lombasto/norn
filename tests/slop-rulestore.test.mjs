@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadState } from '../engine/lib/records.mjs';
+import { loadRules } from '../engine/lib/slop/check.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { registerFile } from '../engine/lib/slop/register.mjs';
 import { guarantorAnswer, proposalFile } from '../engine/lib/fixer.mjs';
@@ -94,8 +95,8 @@ test('S3 row 3: Undo restores the earlier bytes and adds a decision; the history
   const r = await act(f, { act: 'undo', id: 'K16', dec: sw.data.decision, why: 'too soon' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(ovText(dir), was, 'the earlier bytes');
-  const d = decisions(f.pa.state).at(-1), s = d.data.slop_rule;
-  assert.deepEqual([d.id, d.data.undo, s.id, s.from, s.to, s.after], [r.data.decision, sw.data.decision, 'K16', { state: 'watch', level: 'BLOCK', exclude: null }, { state: 'on', level: 'WARN', exclude: null }, was]);
+  const d = decisions(f.pa.state).at(-1), s = d.data.slop_rule, out = loadRules().find(x => x.id === 'K16').exclude;
+  assert.deepEqual([d.id, d.data.undo, s.id, s.from, s.to, s.after], [r.data.decision, sw.data.decision, 'K16', { state: 'watch', level: 'BLOCK', exclude: out }, { state: 'on', level: 'WARN', exclude: out }, was]);
   const part = await rulesPart(f), h = hist(part, 'K16');
   assert.deepEqual(h.map(x => [x.dec, x.what]), [[decisions(f.pa.state)[0].id, 'found'], [sw.data.decision, 'change'], [d.id, 'undo']]);
   assert.deepEqual([h[1].from, h[1].to, h[1].by, h[1].why], ['{"level":"WARN"}', '{"shadow":true}', 'dashboard', 'watch it']);

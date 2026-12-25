@@ -167,6 +167,7 @@ test('row 6b: at 390 px Slop > Rules does not scroll sideways', { skip: skipWhy,
 // ---------- slop-rules-ui S2: the switch - one writer (check.mjs overridePlan), one record (a decision of lane slop-rules) ----------
 const ovFile = dir => path.join(dir, 'rules', 'slop', 'overrides.json');
 const ovText = dir => (fs.existsSync(ovFile(dir)) ? fs.readFileSync(ovFile(dir), 'utf8') : null);
+const K16_OUT = loadRules().find(r => r.id === 'K16').exclude;
 const slopDecisions = state => Object.values(loadState(state).items).filter(i => i.kind === 'decision' && i.data?.lane === 'slop-rules');
 // one POST of the switch on the dash fixture's project folder (a copy of tests/fixtures/slop-project's rules: K16 WARN, K11 off, K12 exclude, K22 watch)
 async function switched(body, fn) {
@@ -209,7 +210,7 @@ test('S2 row 5: the decision holds before and after; the file\'s new text is exa
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const [d] = slopDecisions(f.pa.state), s = d.data.slop_rule;
   assert.deepEqual([d.id, d.by, d.data.question, d.data.choice], [r.data.decision, 'dashboard', 'slop rule K16', 'WARN -> BLOCK watch']);
-  assert.deepEqual([s.id, s.from, s.to], ['K16', { state: 'on', level: 'WARN', exclude: null }, { state: 'watch', level: 'BLOCK', exclude: null }]);
+  assert.deepEqual([s.id, s.from, s.to], ['K16', { state: 'on', level: 'WARN', exclude: K16_OUT }, { state: 'watch', level: 'BLOCK', exclude: K16_OUT }], 'the paths the rule leaves out, its file\'s own list too');
   assert.equal(s.before, before); assert.equal(ovText(dir), s.after, 'the file is exactly after');
   assert.deepEqual(JSON.parse(s.after).K16, { shadow: true }, 'the level equals the file\'s: only the shadow stays in the patch');
   const row = byId(ruleTable({ projectDir: dir })).get('K16');
@@ -221,13 +222,29 @@ test('S2 row 5: the decision holds before and after; the file\'s new text is exa
 
 test('S2 row 7: off, watch, a lower level or a new exclude from a role that is not the owner or the controller (the check-in) is refused by the record; tightening is not', () => {
   const state = mkTmp('slop-s2-rec-'), dec = (by, from, to) => () => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: 'slop rule K16', choice: 'x', why: 'w', slop_rule: { id: 'K16', from, to, before: null, after: '{}\n' } } });
-  const on = { state: 'on', level: 'BLOCK', exclude: null };
+  const on = { state: 'on', level: 'BLOCK', exclude: [] };
   for (const to of [{ ...on, state: 'off' }, { ...on, state: 'watch' }, { ...on, level: 'WARN' }, { ...on, exclude: ['gen/**'] }]) assert.throws(dec('checkin', on, to), /only the owner or the controller loosens a slop rule/, JSON.stringify(to));
   assert.doesNotThrow(dec('controller', on, { ...on, level: 'WARN' })); assert.doesNotThrow(dec('dashboard', on, { ...on, state: 'off' }));
   assert.doesNotThrow(dec('checkin', { ...on, level: 'WARN' }, on), 'BLOCK again: the check-in may (a worker writes no decision at all)');
-  const strict = { ...on, exclude: ['gen/**'] }; assert.throws(dec('checkin', strict, on), /may not take K16 from on BLOCK to on BLOCK with exclude as in the rule file;/, 'back to the file\'s own list, which this project had made stricter');
-  assert.doesNotThrow(dec('controller', strict, on)); assert.doesNotThrow(dec('checkin', strict, { ...on, exclude: [] }), 'fewer paths left out');
+  assert.doesNotThrow(dec('checkin', { ...on, exclude: ['gen/**'] }, on), 'fewer paths left out');
+  assert.throws(dec('controller', on, { ...on, exclude: null }), /slop_rule\.to\.exclude must be the list of globs the rule leaves out/);
   assert.throws(dec('controller', on, { ...on, state: 'maybe' }), /slop_rule\.to\.state must be one of on \| watch \| off/);
+});
+
+// 24 December: "no list of the project's own" was compared, not the paths left out: a check-in could not take back what the project left out on top of the file's list
+test('S2 row 7b: a check-in may have fewer paths left out than now, never more: the rule file\'s own list counts on both sides', () => {
+  const dir = withRules(mkTmp('slop-s2-lists-')), state = mkTmp('slop-s2-lists-rec-'), own = ['**/vendor/**', '**/third_party/**'];
+  const change = (id, now, exclude, by = 'checkin') => () => {
+    fs.writeFileSync(ovFile(dir), JSON.stringify(now ? { [id]: { params: { exclude: now } } } : {}));
+    const { from, to, before, after } = overridePlan(dir, id, { params: { exclude } });
+    record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${id}`, choice: 'x', why: 'w', slop_rule: { id, from, to, before, after } } });
+  };
+  assert.deepEqual(loadRules().filter(r => ['K2', 'T3'].includes(r.id)).map(r => [r.id, r.exclude ?? null]), [['K2', own], ['T3', null]]);
+  assert.doesNotThrow(change('T3', ['gen/**'], null), 'the file leaves nothing out: gen/ is read again');
+  assert.doesNotThrow(change('K2', [...own, 'gen/**'], null), 'back to the file\'s two folders: gen/ is read again');
+  assert.doesNotThrow(change('K2', null, []), 'nothing left out any more');
+  for (const list of [null, own]) assert.throws(change('K2', [], list), /may not take K2 from on BLOCK to on BLOCK with exclude \*\*\/vendor\/\*\*, \*\*\/third_party\/\*\*;/, 'the file\'s two folders are left out again');
+  assert.throws(change('T3', null, ['gen/**']), /with exclude gen\/\*\*;/); assert.doesNotThrow(change('K2', [], null, 'controller'));
 });
 
 test('S2: norn slop rule <id> is the controller\'s path - the same check, a decision by --as, then the file', () => {
@@ -292,7 +309,7 @@ function copyRepo(base, head, dir = mkTmp('slop-s4-repo-')) {
 const rawRule = id => JSON.parse(fs.readFileSync(path.join(PROJ, 'rules', 'slop', `${id}.json`), 'utf8'));
 const k29 = () => loadRules().filter(r => r.id === 'K29');
 const slopDec = (state, id, after, by = 'controller') => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${id}`, choice: 'x', why: 'w',
-  slop_rule: { id, from: { state: 'on', level: 'BLOCK', exclude: null }, to: { state: 'on', level: 'WARN', exclude: null }, before: null, after } } });
+  slop_rule: { id, from: { state: 'on', level: 'BLOCK', exclude: [] }, to: { state: 'on', level: 'WARN', exclude: [] }, before: null, after } } });
 
 test('S4 row 1: a check with no project folder runs the copy at the merge base - its patch and its P- rules; a branch\'s own copy does not count', () => {
   const copy = renderRulesCopy({ K1: { level: 'WARN' } }, { 'P-retired': rawRule('P-retired') }), head = { 'notes.txt': 'a line \n', 'docs/guide.md': '# Guide\n\nRun `oldtool stop`.\n' };

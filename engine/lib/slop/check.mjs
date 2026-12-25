@@ -268,8 +268,8 @@ export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = nu
   const after = JSON.stringify(ov, null, 2) + '\n', next = ruleSet({ projectDir, extra, over: after }), nr = next.rules.find(x => x.id === id);
   checkRule(nr, `overrides.json ${id}`);
   if (!sameJson(p.params, cur.patch.get(id)?.params)) { const fx = fixtureFault(nr); if (fx) throw new Error(`${F}: overrides.json ${id}: with this patch the rule misses its own fixture: ${fx}`); }
-  const [lost, left] = sideLevels(r, nr), side = (x, set, level) => ({ state: stateOf(x), level, exclude: set.patch.get(id)?.params?.exclude ?? null });
-  return { id, file: F, from: side(r, cur, lost), to: side(nr, next, left), was: levelWord(r), now: levelWord(nr), before: cur.over, after, same: cur.over === null ? !Object.keys(ov).length : cur.over === after, copy: copyPlan(projectDir, after, extra) };
+  const [lost, left] = sideLevels(r, nr), side = (x, level) => ({ state: stateOf(x), level, exclude: x.exclude ?? [] });
+  return { id, file: F, from: side(r, lost), to: side(nr, left), was: levelWord(r), now: levelWord(nr), before: cur.over, after, same: cur.over === null ? !Object.keys(ov).length : cur.over === after, copy: copyPlan(projectDir, after, extra) };
 }
 /**
  * slop-rules-ui S2: a rule's own fixture as tests/slop.test.mjs runs it - main = its base files, a branch = its head files, slopCheck with
