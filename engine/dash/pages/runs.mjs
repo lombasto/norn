@@ -9,7 +9,7 @@
 // each reason it needs a look (lookCard).
 // readable-text S4 (RM-b-30): a run's own texts - its summary and why, the closure line, the alarm cards, a refusal's why - go through the
 // one renderer (prose.mjs) with the run's project's keys (pageProse): ids, paths and values marked as on the Inbox.
-import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, guardOn, guardChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
+import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, findingsChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
 import { dodChips, critiqueChip, hoChip, ageBar, ageAxis, fmtShort } from '../widgets.mjs';
 import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
 import { closeBtn } from '../norn/assets.mjs';
@@ -153,8 +153,11 @@ const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? clo
 // a live run's one line: why slow or stalled, else what it does now (a delegating run's line says it waits on its subagents)
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
-// the guard's chips; go = false in a row (a run-open row: a tap on the chip opens the run, the drawer's chip goes to Slop)
-const guardChips = (n, d, go = true) => `${(n.guard || []).map(g => `<span class="guard-chip" title="${esc(`${g.id}: ${g.why}`)}">${chip(g.state === 'ruled' ? 'idle' : g.cls === 'runaway' ? 'bad' : 'warn', `${g.cls}${g.action ? ': ' + g.action : ''}`)}</span>`).join('')}${guardChip(guardOn(d.guard, r => r.run === n.id), go ? { tab: 'slop' } : null)}`;
+// the usage alarms' chips, and one for the run's findings: a finding that holds its branch, a call the scope hook refused (lib/pagechips.mjs).
+// The drawer's Summary lists them
+const foundOf = (n, d) => (d.chips || []).filter(c => c.run === n.id);
+const warnChips = (n, d) => `${(n.guard || []).map(g => `<span class="guard-chip" title="${esc(`${g.id}: ${g.why}`)}">${chip(g.state === 'ruled' ? 'idle' : g.cls === 'runaway' ? 'bad' : 'warn', `${g.cls}${g.action ? ': ' + g.action : ''}`)}</span>`).join('')}${findingsChip(foundOf(n, d))}`;
+const foundList = (n, d, px) => { const xs = foundOf(n, d); return xs.length ? `<section class="rd-sec" id="run-findings"><h3>Findings</h3><ul class="small rd-found">${xs.map(c => `<li>${c.severity === 'high' ? chip('bad', 'holds its merge') + ' ' : ''}${proseLine(c.why, px)}</li>`).join('')}</ul></section>` : ''; };
 // the row's run cell is the id; the agent cell names who runs it (the dwarf, else the kind word) and its agent file
 const agentCell = n => `<td class="ragent" data-label="agent">${runKindOf(n) === 'helper' ? '<span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}${n.agent ? `<div class="small mono">${esc(n.agent)}</div>` : ''}</td>`;
 const who = n => `<span class="id">${esc(n.id)}</span>${runKindOf(n) === 'helper' ? ' <span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}`;
@@ -193,7 +196,7 @@ function row(n, d, ctx, sel) {
   const at = feedable(n) ? ` data-act="run-open" data-run="${esc(n.id)}" data-project="${esc(n.project)}" tabindex="0" title="Open ${esc(n.id)}"` : '';
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
     <td class="rstate" data-label="state">${stateChip(n)}${lookChip(n)}</td>
-    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
+    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${warnChips(n, d)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
     ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n), n.progress)}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
     ${ageCell(n, ctx)}${actCell(n, 'tools')}${actCell(n, 'words')}${actCell(n, 'commits')}${paceCell(n, d, pageProse(ctx, n.project))}</tr><!--/row-->`;
@@ -300,7 +303,7 @@ function runDoc(n, d, ctx) {
     live && RUN_ID.test(n.id) ? `<button class="danger" data-act="stop" ${at} title="Stop ${esc(n.id)} now (asks what is meant by it)">Stop</button>` : '',
     !live && n.pause ? pauseAct(n.pause, n.project, n.id) : '', follow,
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
-  const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
+  const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${warnChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
     ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n), n.progress)} ·${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
   const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n, dc)].filter(Boolean).map(a => lookCard(a, now, n.id, px)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
@@ -332,7 +335,7 @@ function runDoc(n, d, ctx) {
     .filter(([, v]) => v != null).map(([k, v]) => `<span class="mute">${k}</span><span>${v}</span>`).join('');
   const feed = feedable(n) ? `<section id="run-feed-slot" ${at} data-kind="${esc(v.kind)}" data-seed="${v.seq}"></section>` : '<p class="small mute">No live feed for this run.</p>';
   return `<article class="rdoc drawer" id="run-doc" data-run="${esc(n.id)}" data-project="${esc(n.project ?? '')}" data-view="${v.view}" aria-label="${esc(n.id)}"${need ? ' data-need="1"' : ''}>${head}
-    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms"><h3>Needs a look</h3>${alarms}</section>` : ''}${paceBand}${result}${list}`)}
+    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms"><h3>Needs a look</h3>${alarms}</section>` : ''}${foundList(n, d, px)}${paceBand}${result}${list}`)}
     ${viewSec('live', sec === 'live', feed)}${viewSec('facts', sec === 'facts', `<section class="rd-sec"><h3>Facts</h3>${unread}<div class="kv small rd-facts">${facts}</div></section>`)}</article>`;
 }
 // a run the URL names that the tree does not hold (it ended before the window, or the ended runs are still loading): asked of GET /api/run

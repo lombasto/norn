@@ -35,7 +35,7 @@ export function openBreaches(file) {
 }
 // what a count (unit n) counts
 const COUNTED = { starts: 'process start', log_reads: 'log read', loop_over: 'stall', lock_sleeps: 'lock wait', parity: 'store drift' };
-/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts now (budget 0)".
+/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/slop: 2 process starts now (budget 0)".
  *  now: over in the watcher's present window, or judged there; a row read back from the log, and one whose window has no or too few answers, holds an older value.
  *  A route the daily bench found slower says what the bench measured against what: a time of its night on its own sample, over the route's own week and not over its budget */
 export function breachWords(b) {

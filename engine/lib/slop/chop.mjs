@@ -87,8 +87,8 @@ export function chopTargets({ repo, state, subdir = '', tip, now = Date.now(), s
 
 // ---------- the pick ----------
 /** the stored chops: { next (the last look: { at, sha, target { kind, key, words } | null, why, refused? }) | null, started, skipped (oldest first) } */
-export function chopsOf(state) {
-  const by = Map.groupBy(slopChops(state), r => r.ev);
+export function chopsOf(state, rows = slopChops(state)) {
+  const by = Map.groupBy(rows, r => r.ev);
   return { next: by.get('next')?.at(-1) ?? null, started: by.get('start') ?? [], skipped: by.get('skip') ?? [] };
 }
 /** the kind that had its turn longest ago goes first, in it the biggest target; one started or skipped in the last CHOP.quiet_days is left alone */
@@ -107,10 +107,11 @@ export function chopOnItsWay(state, started, { items = loadState(state).items, d
   const open = openDlvRuns(dlvs), busy = new Set(Object.values(items).filter(r => r.kind === 'run' && (LIVE.includes(r.state) || open.has(r.id))).map(r => r.data.lane));
   return started.findLast(r => busy.has(r.lane)) ?? null;
 }
+export const wayWords = started => `${started.lane} is still on its way, and chops go one at a time`;
 /** why the next chop does not start by itself, in words | null: it starts at the next daily look */
 export function chopWait(state, pol, started, { now = Date.now(), ...facts } = {}) {
   const week = chopsPerWeek(pol), on = chopOnItsWay(state, started, facts), last7 = started.filter(r => now - Date.parse(r.at) < 7 * DAY).length;
-  if (on) return `one at a time: ${on.lane} is still on its way`;
+  if (on) return wayWords(on);
   if (!week) return 'chops start by hand only (Settings: Chops in 7 days is 0)';
   return last7 >= week ? `${last7} started in the last 7 days, the limit is ${week}` : null;
 }

@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { renderTab, loadTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
 import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, firstDoc, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
+import { auditCard } from '../engine/dash/cards.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { refusalsFile } from '../engine/lib/scope.mjs';
@@ -326,7 +327,7 @@ test('Guarantors: what a check stopped or found in 30 days and when last, from t
     lines(refusalsFile(f.pa.state), [no('H-tests-direct', 40), no('H-tests-direct', 12), no('PH-own', 5, { watch: true }), no('H-tests-direct', 3), no(undefined, 1)]);
     const check = (d, ...fps) => ({ branch: 'norn/a/gen', lane: 'gen', run: 'RUN-8', at: ago(d), findings: fps.map(fp => ({ rule: 'K16/shim', level: 'BLOCK', fp, new: true })) });
     const landed = (d, ...fps) => ({ ...check(d), branch: 'feat/landed', findings: [...fps.map(fp => ({ rule: 'K2', level: 'BLOCK', fp, new: true })), { rule: 'K22', level: 'BLOCK', fp: 'seen', new: true, shadow: true }] });
-    lines(slopLogs(f.pa.state)[0], [check(9, 'one'), landed(9, 'fixed', 'in-1', 'in-2'), check(8, 'one', 'two'), landed(7, 'in-1', 'in-2'), check(2, 'one')]);
+    lines(slopLogs(f.pa.state).checks, [check(9, 'one'), landed(9, 'fixed', 'in-1', 'in-2'), check(8, 'one', 'two'), landed(7, 'in-1', 'in-2'), check(2, 'one')]);
     fs.writeFileSync(path.join(f.pa.state, 'branches.json'), JSON.stringify({ at: ago(1), refs: [{ name: 'feat/landed', merged: true }] }));
     const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', ...(await f.get('/api/docs?project=kestrel&part=guarantors')).data }, { now });
     const said = id => { const tr = html.split('<tr class="dguar"').find(x => x.includes(`>${id}</span>`)), cell = k => tr.match(new RegExp(`data-k="${k}">([^]*?)</td>`))?.[1].replace(/<[^>]+>/g, ''); return [cell('stopped'), cell('last fired')]; };
@@ -371,7 +372,7 @@ test('the ladder is gone: no ins-ladder, no ladder board, no link to the checks 
 // readable-text S6: a Docs or Context finding's why and fix go through the one inline renderer; a record place is the page's idChip
 test('readable-text S6: a Docs finding and a Context finding - their why and fix through the inline renderer, a record place an idChip', () => {
   const ctx = { project: 'kestrel', prose: { kestrel: { lanes: ['gen'], homes: [], repo: null } } };
-  const f = { id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { record: 'DIR-43' }], severity: 'medium', surface: 'emphasis density', why: 'repeats DIR-43 of docs/RULES.md:7', fix: { action: 'bind it per DEC-2', kind: 'drafts' } };
+  const f = { id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { record: 'DIR-43' }], severity: 'medium', surface: 'emphasis density', why: 'repeats DIR-43 of docs/RULES.md:7', fix: { action: 'bind it per DEC-2' } };
   const doc = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 10, lines: 3, text: '# Rules\n\nNever push.', ages: [[null, 3]], sections: [{ line: 1, end: 3, depth: 1 }],
     paras: [{ anchor: 'p1', line: 1, end: 1 }, { anchor: 'p3', line: 3, end: 3 }], findings: [f] };
   const h = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc, parts_loading: false }, ctx);
@@ -384,6 +385,8 @@ test('readable-text S6: a Docs finding and a Context finding - their why and fix
   assert.match(cx, /<li class="insfind">[^]*?<span class="prose pinline">names <span class="ppath" data-path="tools\/old.mjs"[^]*?<a class="rid r-run" href="#" data-rid="RUN-b-3" data-project="kestrel">RUN-b-3<\/a><\/span>/, 'a Context finding\'s why');
   assert.match(cx, /fix: <i><span class="prose pinline">drop it per <a class="rid r-dir" href="#" data-rid="DIR-8" data-project="kestrel">DIR-8<\/a><\/span><\/i>/, 'its fix');
   assert.match(cx, /fix: <i><span class="prose pinline">or keep lane <a class="rid r-l" href="#" data-rid="L:gen" data-project="kestrel">gen<\/a><\/span><\/i>/, 'each fix of a check with two');
+  const aud = auditCard({ id: 'AUD-1', severity: 'medium', places: [{ file: 'C:/v/CLAUDE.md', line: 3 }], why: 'repeats DIR-2 of RULES.md', run: 'RUN-b-1', fix: { patch: '' } }, 'p');
+  assert.match(aud, /<b>CLAUDE.md:3<\/b> <span class="prose pinline">repeats <a class="rid r-dir" href="#" data-rid="DIR-2" data-project="p">DIR-2<\/a> of <span class="ppath"/, 'an audit card\'s why');
 });
 
 // H6c: a register row with no guarantor (register present, guarantor null) - the one row `norn register propose` takes

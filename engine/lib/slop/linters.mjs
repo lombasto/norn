@@ -23,7 +23,7 @@ const pinned = () => [...Object.entries(TOOLS).map(([tool, t]) => ({ tool, set: 
 const order = xs => [...new Set(xs)].sort((a, b) => (a === '*') - (b === '*') || a.localeCompare(b));
 const levelsOf = r => (r.levels ? kindLevels(r).map(k => [k.sub, k.shadow || r.shadow ? 'shadow' : k.level]) : [[r.id, r.shadow ? 'shadow' : r.level]]);
 
-/** lintersView(guard rows, { rules }) -> { tools: [{ tool, set, version, lock, rules: [id], levels: { BLOCK, WARN, TREND, LIST, shadow }, open: { n, by: { sub: n }, ids }, could_not_run: [{ id, rule, why, branch }] }] } */
+/** lintersView(the open findings [{ rule, msg, branch }], { rules }) -> { tools: [{ tool, set, version, lock, rules: [id], levels: { BLOCK, WARN, TREND, LIST, shadow }, open: { n, by: { sub: n } }, could_not_run: [{ rule, why, branch }] }] } */
 export function lintersView(rows = [], { rules = loadRules() } = {}) {
   const tools = pinned().map(({ tool, set, manifest, lock: lockFile, version, uses }) => {
     const mine = rules.filter(uses), ids = mine.map(r => r.id), tiers = mine.flatMap(levelsOf);
@@ -34,7 +34,7 @@ export function lintersView(rows = [], { rules = loadRules() } = {}) {
     for (const r of open) { const sub = r.rule.split('/').slice(1).join('/') || r.rule; by[sub] = (by[sub] || 0) + 1; }
     return { tool, set, version: version(json(manifest)) ?? null,
       lock: lock === null ? null : lockHash(lock), rules: ids, levels,
-      open: { n: open.length, by, ids: open.map(r => r.id) }, could_not_run: cnr.map(r => ({ id: r.id, rule: r.rule, why: r.msg.slice(CNR.length), branch: r.branch ?? null })) };
+      open: { n: open.length, by }, could_not_run: cnr.map(r => ({ rule: r.rule, why: r.msg.slice(CNR.length), branch: r.branch ?? null })) };
   });
   return { tools };
 }

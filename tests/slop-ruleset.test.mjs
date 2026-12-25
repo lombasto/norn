@@ -17,9 +17,7 @@ import { renderRulesCopy, parseRulesCopy } from '../engine/lib/slop/waivers.mjs'
 import { NO_TOOL } from './helpers/slop.mjs';
 import { hostWrite } from '../engine/lib/slop/host.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { guardPart, guardSummary } from '../engine/dash/guardparts.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { SUB_CAP } from '../engine/dash/subviews.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -91,7 +89,7 @@ test('the 30-day counts: new findings (distinct, by rule and its sub-rules) and 
   assert.equal(rows.get('K1').found, 0, 'a could-not-run finding is no finding of the code');
 });
 
-test('row 4: `norn slop rules --json` and the Rules part of /api/guard hold the same rows; the text names each patch', async () => {
+test('row 4: `norn slop rules --json` and the Rules part of /api/slop hold the same rows; the text names each patch', async () => {
   const f = await fixture();
   try {
     withRules(f.pa.project_dir);
@@ -99,7 +97,7 @@ test('row 4: `norn slop rules --json` and the Rules part of /api/guard hold the 
     record(f.pa.state, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'K16', scope: 'tools/**', why: 'a generated folder' } });
     let out = ''; const where = () => ({ project: f.pa, state: f.pa.state });
     assert.equal(slopCmd(['rules', '--json'], { out: s => { out += s; }, err: s => assert.fail(s), where }), 0);
-    const cli = JSON.parse(out), part = (await f.get('/api/guard?project=kestrel&part=rules')).data.rules;
+    const cli = JSON.parse(out), part = (await f.get('/api/slop?project=kestrel&part=rules')).data.rules;
     assert.ok(Array.isArray(part.table) && part.table.length > 30, 'the part carries the rule table');
     assert.deepEqual(part.table, cli.rows, 'the same rows');
     assert.deepEqual([byId(cli.rows).get('K16').found, byId(cli.rows).get('K16').waivers], [1, 1], 'the stored check and the waiver record');
@@ -134,12 +132,14 @@ test('row 5: the "In a project rule?" column of rules/README.md equals PROJECT_K
 });
 
 // a rules part as the route answers it: two rows of the table, the model one with what came of its findings
-const tablePart = () => ({ ledger: null, rows: [], n: 0, linters: null, table: [
+const tablePart = () => ({ ledger: null, files: null, linters: null, table: [
   { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
   { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', here: 'WARN watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 9, waivers: 0, handed: { n: 7, fixed: 4, answered: 2, open: 1 } }] });
 
+const rulesPage = rules => renderTab('slop', { project: 'kestrel', slop: true, sub: 'rules', rules }, { project: 'kestrel' });
+
 test('row 6: Slop > Rules shows the table; the second-voice card is gone, its numbers are in the model rows', () => {
-  const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
+  const html = rulesPage(tablePart());
   assert.match(html, /id="slop-ruletable"/);
   assert.ok(!html.includes('id="slop-voice"'), 'no second-voice card');
   const k11 = html.slice(html.indexOf('id="slop-rule-K11"'), html.indexOf('id="slop-rule-M1"'));
@@ -148,8 +148,6 @@ test('row 6: Slop > Rules shows the table; the second-voice card is gone, its nu
   assert.match(k11, /3 new in 30 d/); assert.match(k11, /1 waiver/);
   const m1 = html.slice(html.indexOf('id="slop-rule-M1"'));
   assert.match(m1.slice(0, m1.indexOf('</tr>')), /9 new in 30 d[^]*7 to the author: 4 fixed, 2 answered, 1 open/);
-  assert.equal(guardPart({ rows: [], table: tablePart().table }, 'rules').rules.table.length, 2, 'the part carries the table');
-  assert.equal(guardSummary({ rows: [] }).counts.rules, 0);
 });
 
 test('row 6b: at 390 px Slop > Rules does not scroll sideways', { skip: skipWhy, timeout: 180000 }, async () => {
@@ -280,7 +278,7 @@ test('S2: a level set for a rule whose kinds have levels of their own is a chang
 });
 
 test('S2: each row of Slop > Rules carries its Change - the other states and levels on the switch act, what the row shows as from / was', async () => {
-  const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
+  const html = rulesPage(tablePart());
   const k11 = html.slice(html.indexOf('id="slop-rule-K11"'), html.indexOf('id="slop-rule-M1"'));
   for (const [to, level] of [['watch'], ['off'], ['on', 'BLOCK'], ['on', 'TREND'], ['on', 'LIST']]) assert.match(k11, new RegExp(`data-act="slop-rule" data-id="K11" data-from="on" data-was="WARN" data-to="${to}"${level ? ` data-level="${level}"` : '>'}`));
   assert.doesNotMatch(k11, /data-to="on">|data-level="WARN"/, 'not the state or level it has');
@@ -288,7 +286,7 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   assert.equal(typeof acts['slop-rule'], 'function', 'the act is in the page\'s acts table');
   // the real rows: LR's kinds have two levels, so both are a change; LP's have one; a level set here has a way back to the file's own levels
   const dir = mkTmp('slop-s2-page-'); putIn(dir, { 'rules/slop/overrides.json': JSON.stringify({ LJ: { level: 'WARN' }, K1: { level: 'WARN' } }) });
-  const all = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: { ...tablePart(), table: ruleTable({ projectDir: dir }) }, parts_loading: false }, { project: 'kestrel' });
+  const all = rulesPage({ ...tablePart(), table: ruleTable({ projectDir: dir }) });
   const row = id => { const s = all.slice(all.indexOf(`id="slop-rule-${id}"`)); return s.slice(0, s.indexOf('</tr>')); }, offers = id => [...row(id).matchAll(/data-level="(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(['LR', 'LP', 'K2', 'LJ', 'K1'].map(id => [id, ...offers(id)]), [['LR', 'BLOCK', 'WARN', 'TREND', 'LIST'], ['LP', 'WARN', 'TREND', 'LIST'], ['K2', 'WARN', 'TREND', 'LIST'], ['LJ', 'BLOCK', 'TREND', 'LIST', 'none'], ['K1', 'BLOCK', 'TREND', 'LIST']]);
   assert.match(row('LJ'), /data-level="none">the file&#39;s own levels</);

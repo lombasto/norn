@@ -101,31 +101,30 @@ stream events: ${JSON.stringify(evs)}`);
 });
 
 // CI-47602361825: a stream-poked render still waiting on the header when a tab is tapped (on a slow Windows runner the first instruction
-// scan's derived event re-rendered the Inbox 41 ms before the tap; X2e: the poked page is Runs) - the tap's render joins those reads, never a second strip / Guard
-// (S11d: a state-poked render reads no Guard header, so the one /api/guard is the tap's own)
-test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/guard', { skip: skipWhy, timeout: 180000 }, async () => {
+// scan's derived event re-rendered the Inbox 41 ms before the tap; X2e: the poked page is Runs) - the tap's render joins those reads, never a second one
+// (S11d: a state-poked render reads no Slop header part, so the one /api/slop is the tap's own)
+test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/slop', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 90000), 'Runs painted');
     // the first instruction scan has ended and its derived event has gone out (the stream polls each second): no event of its own lands between
-    // the poked render's reads and the tap (an event there makes them stale: a new read is right). The header starts no scan, a page that shows it
-    // does (68ebb317): asked for by the header alone it never ended, and this wait took its full minute
-    const scanned = async part => (await f.get(`/api/guard?project=kestrel&part=${part}`)).data.pending === false;
-    let over = await scanned('summary'); for (let t = Date.now(); !over && Date.now() - t < 60000; over = await scanned('header')) await new Promise(r => setTimeout(r, 200));
+    // the poked render's reads and the tap (an event there makes them stale: a new read is right). Runs starts no scan: Context's route does
+    const scanned = async () => (await f.get('/api/instructions?project=kestrel')).data.pending !== true;
+    let over = await scanned(); for (let t = Date.now(); !over && Date.now() - t < 60000; over = await scanned()) await new Promise(r => setTimeout(r, 200));
     assert.ok(over, 'the first instruction scan ended');
     await new Promise(r => setTimeout(r, 2000));
     // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes Runs (keysOf: a state event holds 'strip')
-    await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
+    await pg.ev(wrap('/api/(strip|slop)\\?', 3000));
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
     const k = await pg.ev('window.__req.length'); did(await pg.ev(tap('lanes')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
-    // the tap's render sends its page read, a strip read if it joined none, then its Guard read, all in one task: the reads up to that one count, a later stream
+    // the tap's render sends its page read, a strip read if it joined none, then its Slop read, all in one task: the reads up to that one count, a later stream
     // refresh is another render. A limit of 50 ms after the page read stood here: that task took 56 ms on a slow runner
-    const o = await pg.ev('window.__req'), own = o.slice(k), end = own.findIndex(x => x.u.startsWith('/api/guard?')), n = re => o.slice(0, end < 0 ? o.length : k + end + 1).filter(x => re.test(x.u)).length;
+    const o = await pg.ev('window.__req'), own = o.slice(k), end = own.findIndex(x => x.u.startsWith('/api/slop?')), n = re => o.slice(0, end < 0 ? o.length : k + end + 1).filter(x => re.test(x.u)).length;
     assert.ok(own.some(x => x.u.startsWith('/api/lanes?')), JSON.stringify(o));
-    assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
+    assert.deepEqual({ strip: n(/^\/api\/strip\?/), slop: n(/^\/api\/slop\?/) }, { strip: 1, slop: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }
 });
 
@@ -197,7 +196,7 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
     f.app.streams.reset('kestrel');
     assert.ok(await pg.until(`window.__nm.some(x => x.u.startsWith('/api/lanes?'))`, 30000), 'the reset re-read Lanes');
     await new Promise(r => setTimeout(r, 1500));
-    const reads = await pg.ev('window.__nm'), page = reads.filter(x => !/^\/api\/(strip|guard)\?/.test(x.u));
+    const reads = await pg.ev('window.__nm'), page = reads.filter(x => !/^\/api\/(strip|slop)\?/.test(x.u));
     assert.ok(page.length && page.every(x => x.s === 304 && x.inm), JSON.stringify(reads));
     assert.deepEqual(await pg.ev(`JSON.stringify({ y: scrollY, mark: document.querySelector('#main').firstElementChild?.dataset.mark ?? null, ready: document.body.dataset.ready })`), JSON.stringify({ y: y0, mark: 'kept', ready: 'lanes' }));
   } finally { await pg.close(); await f.done(); }

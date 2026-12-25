@@ -8,8 +8,8 @@
 // laneCounts, stopSaid) exported from it alone; every cx.use names a module. W9D4: the Inbox (with its
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
 // shell (strip, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
-// instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
-// the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
+// instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (its
+// parts, the chop's acts), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
 // thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save,
 // the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
@@ -105,8 +105,9 @@ test('the census counts every GET of the Lanes page', () => {
   for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D4: the inbox's keys (its rows, the answer, a directive, the first task, the hand-edit card's two, the prose context and its resolve call: readable-text S2, the Mail group's mails: S8) and the Records page's
-const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/mail', 'GET /api/prose', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit', 'POST /api/prose/resolve'];
+// W9D4: the inbox's keys (its rows, the answer, a directive, the first task, the taps on an audit's hunk and on a curated file, the hand-edit card's two, the prose context and its resolve call:
+// readable-text S2, the Mail group's mails: S8) and the Records page's
+const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/mail', 'GET /api/prose', 'POST /api/answer', 'POST /api/audit', 'POST /api/directive', 'POST /api/first-task', 'POST /api/fixresult', 'POST /api/handedit', 'POST /api/prose/resolve'];
 const RECORDS_KEYS = ['GET /api/record', 'GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
 test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
@@ -149,7 +150,7 @@ test('the census counts every GET of the shell and the Spend page', () => {
 });
 
 // W9D6: the Context page (the instruction scan, its setup review) and the Docs page (the one reader); the scan cache both read is Context's
-const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs', 'POST /api/docs/propose'];
+const CONTEXT_KEYS = ['GET /api/instructions', 'POST /api/context/setup', 'POST /api/context/setup/review'], DOCS_KEYS = ['GET /api/docs', 'POST /api/curate', 'POST /api/docs/propose'];
 test('the Context and Docs pages are routes/context.mjs and routes/docs.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['context', CONTEXT_KEYS, ['insCache', 'insOf', 'rulesFile']], ['docs', DOCS_KEYS, ['docsList', 'fwdLow']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
@@ -168,12 +169,12 @@ test('the census counts every GET of the Context and Docs pages', () => {
   for (const k of [...CONTEXT_KEYS, ...DOCS_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D7: the Slop page (the Guard, the fixer's POSTs: Fix all, its result and declines, an audit hunk), the Tests
-// page and the code viewer (the file, its history and blame, the Code page, Code > Map)
-const SLOP_KEYS = ['GET /api/guard', 'POST /api/audit', 'POST /api/fixall', 'POST /api/fixdecline', 'POST /api/fixresult', 'POST /api/slop/rules'], TESTS_KEYS = ['GET /api/tests'];
+// W9D7: the Slop page (its parts, the chop's three acts, the rule files' store), the Tests page and the code viewer (the file, its history and
+// blame, the Code page, Code > Map)
+const SLOP_KEYS = ['GET /api/slop', 'POST /api/slop/chop', 'POST /api/slop/rules'], TESTS_KEYS = ['GET /api/tests'];
 const CODE_KEYS = ['GET /api/code', 'GET /api/source', 'GET /api/source/blame', 'GET /api/source/history', 'GET /code-map/'];
 test('the Slop, Tests and Code pages are routes/slop.mjs, routes/tests.mjs and routes/code.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
-  for (const [name, keys, firsts] of [['slop', SLOP_KEYS, ['insForGuard', 'fixUsage']], ['tests', TESTS_KEYS, ['testedView', 'gitCwd']], ['code', CODE_KEYS, ['repoSource']]]) {   // regions.mjs MARKS of their stretches
+  for (const [name, keys, firsts] of [['slop', SLOP_KEYS, ['storeAct']], ['tests', TESTS_KEYS, ['testedView', 'gitCwd']], ['code', CODE_KEYS, ['repoSource']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
     assert.ok(m, `routes/${name}.mjs is loaded`);
     const built = m.mod.default({ o: {}, projects: [], use: () => ({}) });
@@ -287,9 +288,9 @@ test('primeFor names only the core\'s files and asks every module\'s prime', () 
   const pf = /^ {2}const primeFor = [\s\S]*?\n {2}(?=const |function |async function |let )/m.exec(SERVER)?.[0] ?? '';
   assert.ok(pf, 'server.mjs declares primeFor');
   assert.match(pf, /hooks\('prime'/, 'it asks each module\'s prime');
-  for (const n of ['cx.use', 'AUTO_FILE', 'laneRulesFile', 'lanePathsFile', 'branchesFile', 'overlapFile', 'fixFiles', 'auditFiles', 'authFile', 'vendorCacheFile', 'readingFile', 'loadPath', 'resultPath', 'hbPath', 'primeAgents', 'policy_targets', 'liveUsage', 'docs'])
+  for (const n of ['cx.use', 'AUTO_FILE', 'laneRulesFile', 'lanePathsFile', 'branchesFile', 'overlapFile', 'fixFiles', 'authFile', 'vendorCacheFile', 'readingFile', 'loadPath', 'resultPath', 'hbPath', 'primeAgents', 'policy_targets', 'liveUsage', 'docs'])
     assert.ok(!pf.includes(n), `primeFor names ${n}: a module's file (its prime reads it)`);
-  for (const name of ['runs', 'lanes', 'context', 'shell', 'settings', 'slop']) {
+  for (const name of ['runs', 'lanes', 'context', 'shell', 'settings']) {
     const b = ROUTES.find(x => x.name === name).mod.default(stub());
     try { assert.equal(typeof b.prime, 'function', `routes/${name}.mjs has a prime`); } finally { b.close?.(); }
   }

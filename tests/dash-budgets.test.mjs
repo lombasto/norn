@@ -18,10 +18,10 @@ import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
 import { snap } from '../engine/lib/fsnap.mjs';
 
-// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs). /api/guard: the header part, the one every page
-// fetches (DEC-b-376; a part is required, guard-speed S2b)
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs). /api/slop: the header part, the one every page
+// fetches (DEC-b-376)
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
-  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel&part=header'],
+  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/slop', '/api/slop?project=kestrel&part=header'],
   ['/api/inbox', '/api/inbox?project=kestrel'], ['/api/usage', '/api/usage?project=kestrel'], ['/api/roadmap', '/api/roadmap?project=kestrel'], ['/api/settings', '/api/settings?project=kestrel'],
   ['/api/ledger', '/api/ledger?project=kestrel'], ['/api/dwarves', '/api/dwarves?project=kestrel'], ['/api/adopt', '/api/adopt?project=kestrel'],
   ['/api/deliverables', '/api/deliverables?project=kestrel'], ['/api/branches', '/api/branches?project=kestrel'],   // lanes-size S2
@@ -145,16 +145,16 @@ test('S13: a run\'s transcript is searched once: the second /api/agents answer s
   } finally { fs.promises.stat = pst; fs.statSync = sst; await f.done(); }
 });
 
-// S13: scope/refusals.jsonl and slop/checks.jsonl were read and parsed whole in every /api/guard and /api/records answer (1.8 MB
+// S13: scope/refusals.jsonl and slop/checks.jsonl were read and parsed whole in every Slop and /api/records answer (1.8 MB
 // of checks on a live project); S13 read them once per change, guard-speed S1 (RM-b-82) not at all: the server follows them in memory
 // by their appended bytes (lib/slop/store.mjs). Counted by the census, which sees a read whole, not a follow.
-test('S13, guard-speed S1: the Guard and Records answers read neither scope/refusals.jsonl nor slop/checks.jsonl, an append included', async () => {
+test('S13, guard-speed S1: the Slop and Records answers read neither scope/refusals.jsonl nor slop/checks.jsonl, an append included', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, ref = path.join(S, 'scope', 'refusals.jsonl'), chk = path.join(S, 'slop', 'checks.jsonl');
   const row = why => JSON.stringify({ at: new Date().toISOString(), run: 'RUN-1', lane: 'seabed', tool: 'Edit', target: 'a.mjs', why }) + '\n';
-  const GETS = ['/api/guard?project=kestrel&part=header', '/api/records?project=kestrel'];
+  const GETS = ['/api/slop?project=kestrel&part=header', '/api/records?project=kestrel'];
   // how often each of the two logs was read, over both routes' answers so far
   const reads = async () => { const c = (await f.get('/api/speed')).data.census, n = { 'refusals.jsonl': 0, 'checks.jsonl': 0 };
-    for (const k of ['/api/guard', '/api/records']) for (const r of c[k]?.log_reads ?? []) if (path.basename(r.path) in n) n[path.basename(r.path)] += r.n;
+    for (const k of ['/api/slop', '/api/records']) for (const r of c[k]?.log_reads ?? []) if (path.basename(r.path) in n) n[path.basename(r.path)] += r.n;
     return n; };
   try {
     for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);   // each route's first answer is its warm-up: the census leaves it out
@@ -169,20 +169,19 @@ test('S13, guard-speed S1: the Guard and Records answers read neither scope/refu
   } finally { await f.done(); }
 });
 
-// guard-speed S2 (RM-b-82): the header (index.html guardHeader), Runs and Settings fetched the full Guard view - live 185 KB on norn. Each
-// now reads the header part: on 200 refused tool calls, every /api/guard answer they fetch stays within the route's KB
-test('guard-speed S2: the header, Runs and Settings read a Guard answer within its KB on 200 rows', async () => {
+// guard-speed S2 (RM-b-82): the page header (index.html slopHeader), Runs and Settings each fetched the full Slop view - live 185 KB on norn. The three
+// share the header part, which says each reason of a run once
+test('the page header, Runs and Settings read one Slop answer; 200 refused calls of one run for one reason are one chip in it', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), log = path.join(f.pa.state, 'scope', 'refusals.jsonl'), at = new Date().toISOString();
   fs.mkdirSync(path.dirname(log), { recursive: true });
-  fs.writeFileSync(log, Array.from({ length: 200 }, (_, i) => JSON.stringify({ at, run: 'RUN-2', lane: 'render', tool: 'Edit', target: `engine/lib/mod${i}.mjs`, why: `outside Scope (DIR-1) ${i}: `.padEnd(210, 'why it was refused, at the live length. ') }) + '\n').join(''));
-  const { loadTab, guardHeadUrl } = await import('../engine/dash/ui.mjs'), html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
-  const kb = {}, get = async u => { const x = await f.get(u); if (u.startsWith('/api/guard')) kb[u] = Buffer.byteLength(JSON.stringify(x.data)) / 1024; return x.data; };
+  fs.writeFileSync(log, Array.from({ length: 200 }, (_, i) => JSON.stringify({ at, run: 'RUN-2', lane: 'render', tool: 'Edit', target: `engine/lib/mod${i}.mjs`, why: 'outside Scope (DIR-1)' }) + '\n').join(''));
+  const { loadTab, slopHeadUrl } = await import('../engine/dash/ui.mjs'), html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
+  const asked = [slopHeadUrl('project=kestrel')], get = async u => { if (u.startsWith('/api/slop')) asked.push(u); return (await f.get(u)).data; };
   try {
     const runs = await loadTab('runs', 'kestrel', get), set = await loadTab('settings', 'kestrel', get);
-    for (const [u, n] of Object.entries(kb)) assert.ok(n <= BUDGETS.routes['/api/guard'].kb, `${u}: ${Math.round(n)} KB (budget ${BUDGETS.routes['/api/guard'].kb})`);
-    assert.equal(runs.guard.rows.filter(r => r.id.startsWith('R-')).length, 200, 'every row reaches the chips');
-    assert.ok(set.guard.rows.length >= 200);
-    assert.match(html, /function guardHeader\(\) \{[^]*?shared\(guardHeadUrl\(/, 'the header fetches the same part');
-    assert.deepEqual([guardHeadUrl('project=kestrel'), ...Object.keys(kb)], Array(2).fill('/api/guard?project=kestrel&part=header'), 'the three read one answer (joined in the page)');
+    assert.deepEqual(runs.chips.filter(c => c.run), [{ run: 'RUN-2', severity: 'medium', why: 'refused Edit: outside Scope (DIR-1)' }]);
+    assert.deepEqual(set.chips, runs.chips);
+    assert.match(html, /function slopHeader\(\) \{[^]*?shared\(slopHeadUrl\(/, 'the page header fetches the same part');
+    assert.deepEqual(asked, Array(3).fill('/api/slop?project=kestrel&part=header'), 'the three read one answer (joined in the page)');
   } finally { await f.done(); }
 });

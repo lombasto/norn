@@ -67,7 +67,7 @@ export const KINDS = {
   } },
   directive: { prefix: 'DIR-', file: 'records', events: {
     create: { from: null, to: 'active', roles: OWNER },
-    done: { from: ['active'], to: 'done', roles: [...CK, ...OWNER] },   // the owner's tap too: the last verdict on a Fix all closes it (POST /api/fixresult)
+    done: { from: ['active'], to: 'done', roles: [...CK, ...OWNER] },   // the owner's tap too: the verdict on a curation closes its order (POST /api/fixresult)
     supersede: { from: ['active'], to: 'superseded', roles: [...CK, ...OWNER] },
     revoke: { from: ['active'], to: 'revoked', roles: OWNER },
   } },

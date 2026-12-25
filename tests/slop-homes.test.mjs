@@ -52,7 +52,7 @@ test('note-on-demand: a large or cold block with no rule in a session file -> do
 });
 
 test('the five home checks (instrchecks 24-28) are listed by their plan name, the same records; nested-not-delivered measured from the per-run record', () => {
-  const chk = n => ({ id: `A-${n}`, check: n, key: `instr-c${n}`, why: `check ${n}`, places: [{ file: NOTE, line: 1 }], fix: { tier: 'card', action: 'do it', kind: 'drafts' } });
+  const chk = n => ({ id: `A-${n}`, check: n, key: `instr-c${n}`, why: `check ${n}`, places: [{ file: NOTE, line: 1 }], fix: { tier: 'card', action: 'do it' } });
   const h = recommend({ rows: ROWS, checks: [24, 25, 26, 27, 28, 3].map(chk), now: NOW });
   assert.deepEqual(h.findings.filter(a => a.home !== 'note-on-demand').map(a => [a.id, a.home]), [['A-24', 'rule-in-note'], ['A-25', 'note-no-index'], ['A-26', 'note-imported'], ['A-27', 'nested-misplaced'], ['A-28', 'nested-not-delivered']]);
   const m = of(recommend({ rows: ROWS, runs: RUNS, now: NOW }), 'nested-not-delivered');
@@ -78,7 +78,7 @@ test('guarantor-ready (off 14 days, a would-have, fixture green, replay in budge
   assert.deepEqual(of(h, 'guarantor-ready').map(a => a.fix.action), ['turn PH-x on']);
   assert.equal(of(recommend({ rules: [ready], rows: ROWS, guarantors: { 'PH-x': { off_since: ago(10), fixture: 'green', replay: true } }, now: NOW }), 'guarantor-ready').length, 0, '10 days is too early');
   assert.equal(of(recommend({ rules: [ready], rows: ROWS, guarantors: { 'PH-x': { off_since: ago(15), fixture: 'red', replay: true } }, now: NOW }), 'guarantor-ready').length, 0, 'a red fixture never');
-  assert.deepEqual(of(recommend({ rules: [noisy], rows: ROWS, guarantors: { 'PH-x': { findings: 6, waived: 3 } }, now: NOW }), 'guarantor-noisy').map(a => a.fix.ways), [['Back to watch', 'Fix its data']]);
+  assert.deepEqual(of(recommend({ rules: [noisy], rows: ROWS, guarantors: { 'PH-x': { findings: 6, waived: 3 } }, now: NOW }), 'guarantor-noisy').map(a => a.fix.action), ['put PH-x back to watch, or fix its data']);
   assert.equal(of(recommend({ rules: [noisy], rows: ROWS, guarantors: { 'PH-x': { findings: 6, waived: 2 } }, now: NOW }), 'guarantor-noisy').length, 0);
   const none = recommend({ rules: [ready, noisy, ...LIB], rows: ROWS, folders: { 'engine/lib': 40 }, now: NOW });
   assert.deepEqual(none.unmeasured, ['rule-home-folder', 'nested-not-delivered', 'guarantor-ready', 'guarantor-noisy'], 'no per-run record, no watch numbers: not measured, no finding guessed');

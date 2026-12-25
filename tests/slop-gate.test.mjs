@@ -17,7 +17,6 @@ import { openPrs, openProjectPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
-import { guardRows } from '../engine/lib/guard.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -267,11 +266,11 @@ test('D4 daily: a start that wrote no report by the next tick becomes a digest r
   assert.match(row.line, /slop daily: 1 start\(s\) since 2026-11-18T06:00:00\.000Z wrote no report/);
 });
 
-test('D6: the Guard names the real waiver command', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'lib', 'guardview.mjs'), 'utf8');
-  assert.ok(!src.includes('norn slop waive'), 'no command that does not exist');
-  assert.match(src, /norn rec add waiver/);
-  assert.equal(typeof guardRows, 'function');
+test('D6: a finding and a held branch name the real waiver command', () => {
+  for (const f of ['host.mjs', 'door.mjs']) {
+    const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'lib', 'slop', f), 'utf8');
+    assert.match(src, /norn rec add waiver/, f); assert.ok(!src.includes('norn slop waive'), `${f}: no command that does not exist`);
+  }
 });
 
 // S1a (SPEC 1.3 F1-F4, F7, F8): `norn slop check --diff` reads the range it names; a check that cannot run holds every door

@@ -41,7 +41,7 @@ test('the page and its action modules use confirmAct for confirmations', () => {
   assert.ok((h.match(/confirmAct\(\{ does: /g) ?? []).length >= 14, 'the 14 one-off confirms use the helper');
 });
 
-test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask first', t => {
+test('the new confirmations (owner Q-b-82): Run tick now and the Discard of a drafted change ask first', t => {
   const h = src('index.html');
   assert.match(h, /\$\('#tick'\)\.onclick = \(\) => \{ if \(!confirmAct\(\{ does: [^\n]*check-in/, 'Run tick now asks first: it starts paid work');
   const table = pageActions({ count() {} }), questions = [], calls = [], c = { S: {}, act: fn => fn(), post: (...a) => calls.push(a) };
@@ -51,7 +51,7 @@ test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask fi
     if (prompt === undefined) delete globalThis.prompt; else globalThis.prompt = prompt; });
   globalThis.confirm = globalThis.prompt = q => { questions.push(q); return null; };
   table.fixresult(b, c); table.stop(b, c);
-  assert.match(questions[0], /^Discard the fix from RUN-5/); assert.match(questions[1], /^Stop RUN-5 now: it ends where it is\. What is meant by it\?/);
+  assert.match(questions[0], /^Discard the draft of RUN-5/); assert.match(questions[1], /^Stop RUN-5 now: it ends where it is\. What is meant by it\?/);
   assert.deepEqual(calls, []);
   b.dataset.declined = '1'; table.fixresult(b, c);
   assert.equal(questions.length, 2, 'nothing to discard on a declined card');

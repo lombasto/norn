@@ -4,7 +4,7 @@
 // (/api/plan) and the advice cards. "Where the tokens went", "what each kind of work costs" and "API spend" are views of it, not pages
 // of their own. The advice icon at the top counts the open cards and opens them; Clear all keeps every setting (one decision each).
 // Data: /api/usage (engine/lib/cost.mjs per project) + the status strip (ctx.strip.usage: billing and the guard, machine-wide).
-import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, guardChip, filterChips, fmtTime, noCost } from '../cells.mjs';
+import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, findingsChip, filterChips, fmtTime, noCost } from '../cells.mjs';
 import { bars, meter } from '../widgets.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 
@@ -174,7 +174,7 @@ function stageCard(w, plan) {
 const rate = x => (fin(x) ? Math.round(100 * x) + ' %' : '-');
 const srcChip = r => (r.src === 'inferred' ? ' ' + chip('idle', 'inferred') : '');
 function classCard(c, adv = null) {
-  const advOn = cls => guardChip((adv?.cards || []).filter(x => x.id === cls && !x.decided).map(x => ({ severity: x.severity, why: x.title })), { tab: 'spend', sub: 'advice' });   // META-TEND P6: the chip in place
+  const advOn = cls => findingsChip((adv?.cards || []).filter(x => x.id === cls && !x.decided).map(x => ({ severity: x.severity, why: x.title })), { tab: 'spend', sub: 'advice' });   // META-TEND P6: the chip in place
   if (!c) return '';
   if (c.error) return `<div class="tablecard" id="spend-class"><h3>What each kind of work costs</h3><div class="small mute">${esc(c.error)}</div></div>`;
   const maxCost = Math.max(1, ...c.byClass.map(r => r.cost_per_done ?? 0), ...c.byClassModel.map(r => r.cost_per_done ?? 0));

@@ -2,7 +2,8 @@
 // question, enforce, audit, fixer and Resolved rows), the prose renderer's keys - their one source, every page reads them as ctx.prose
 // (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the agents' mails (GET /api/mail:
 // readable-text S8; X2d: the Records page's Mail kind), the owner's answer in a thread and the check-in
-// that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
+// that replies at once (replyNow), a directive, the first task, the taps on a draft (POST /api/audit: an audit hunk, POST /api/fixresult: a curated
+// file), and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the inbox panel's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
 // check-in flag is the controller's (/api/checkin is): read and set through cx.use('controller'). It imports neither server.mjs nor
@@ -33,9 +34,10 @@ import { docKey } from '../docparts.mjs';
 import { repoFile } from '../../lib/testtimes.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { enforceCardsAsync } from '../../lib/rules.mjs';
-import { auditsView, auditInputs } from '../../lib/audit.mjs';
+import { auditsView, auditInputs, acceptText } from '../../lib/audit.mjs';
+import { placeText } from '../../lib/advisory.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
-import { fixBatch, fixCards, fixInputs } from '../../lib/fixer.mjs';
+import { fixCards, fixInputs, verdictText } from '../../lib/fixer.mjs';
 import { stopsCheckins } from '../../lib/pausemode.mjs';
 import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
@@ -110,6 +112,9 @@ export default cx => {
     kept.set(id, { k, v, more: [...seen].filter(f => !files.includes(f)) });
     return v;
   }
+  // the drafts that wait for the owner's tap: the audit's hunks, the curated files. The rows and the taps read the same two sets
+  const auditCards = (p, items) => { const a = auditInputs(items); return keep(`audit ${p.state}`, `${p.root}\n${a.key}`, a.notes, read => auditsView(p, items, { readNotes: read }).cards); };
+  const curateCards = (p, items) => { const c = fixInputs(items); return keep(`fix ${p.state}`, `${p.root}\n${c.key}`, c.notes, read => fixCards(items, { root: p.root, readNotes: f => read(f) ?? '', readFile: read })); };
   // the fold's items -> possibleAnswers by Q, and the questions the Inbox lists: pure on the fold (a write folds a new object); the walk over
   // every item was 4 ms of each call on live state. held: a closed thread whose closing reply waits for the owner's seen (qthread.mjs
   // closingOf); resolved: the newest answered / applied, not held
@@ -170,12 +175,9 @@ export default cx => {
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
-    const ai = auditInputs(s.items), audits = await keep(`audit ${p.state}`, `${p.root}\n${ai.key}`, ai.notes, read => auditsView(p, s.items, { readNotes: read }).cards);
-    for (const c of audits) out.push({ type: 'audit', id: c.id, project: p.name, title: c.why, card: c, created: null });
-    // the fixer's result: one card per run (every file, every hunk; Apply all / Skip this file / Discard)
-    const fi = fixInputs(s.items), batch = fixBatch(policyOf(p).policy);
-    const fixes = await keep(`fix ${p.state}`, `${p.root} ${batch}\n${fi.key}`, fi.files, read => fixCards(s.items, { batch, root: p.root, readNotes: f => read(f) ?? '', readBrief: r => (r?.data?.brief ? read(r.data.brief) ?? '' : ''), readFile: read }));
-    for (const c of fixes) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
+    for (const c of await auditCards(p, s.items)) out.push({ type: 'audit', id: c.id, project: p.name, title: c.why, card: c, created: null });
+    // a curation's result: one card per run (each file's whole change; Apply all / Skip this file / Discard)
+    for (const c of await curateCards(p, s.items)) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Curation of ${c.curate}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
     // answered here, its home has not written it yet (qshown.mjs): it asks nobody any more, so it stands first among the resolved ones and says what it waits for. In the open list it read
     // "open" and counted as a question that needs the owner, who had just answered it
     for (const q of qs.open.filter(q => !asksOwner(s, q))) { const e = s.pending[q.id].findLast(x => x.ev === 'answer');
@@ -287,6 +289,31 @@ export default cx => {
         }
         const r = await rec(p, { kind: 'question', ev: 'say', id, by: 'dashboard', data: { text, via: 'dashboard' } });
         return { ...r, said: true, reply: await replyNow(p) };
+      },
+      // META-TEND P5: an audit hunk card's tap - accept (a decision + the directive the check-in applies) or decline (a decision)
+      'POST /api/audit': async ({ data }) => { const p = cx.projectOf(data);
+        if (!['accept', 'decline'].includes(data.verdict)) throw fail(400, 'verdict must be accept or decline');
+        const c = (await auditCards(p, st(p).items)).find(x => x.id === data.id);
+        if (!c) throw fail(409, 'That hunk is no longer open (decided already). Reload.');
+        const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'audit', advisory: c.id, question: `audit hunk ${c.id} (${c.run}): ${placeText(c.places[0])}`,
+          choice: data.verdict === 'accept' ? 'accepted: apply the hunk' : 'declined: keep the text', why: c.why } });
+        const d = data.verdict === 'accept' ? await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: acceptText(c).slice(0, 4000), via: 'dashboard' } }) : null;
+        return { ...r, directive: d?.id ?? null };
+      },
+      // a curated file's card: Apply all (less the skipped files) or Discard = ONE decision, with Apply also ONE directive (as an accepted audit hunk). Either way its order is done
+      'POST /api/fixresult': async ({ data }) => { const p = cx.projectOf(data), { items } = st(p);
+        if (!['apply', 'discard'].includes(data.choice)) throw fail(400, 'choice must be apply or discard');
+        const c = (await curateCards(p, items)).find(x => x.run === String(data.run));
+        if (!c) throw fail(409, 'That result is decided already. Reload.');
+        if (data.choice === 'apply' && c.state !== 'ready') throw fail(409, 'The run drafted nothing that applies: there is nothing to apply.');
+        const skip = (Array.isArray(data.skip) ? data.skip.map(String) : []).filter(x => c.files.some(f => f.file === x));
+        const n = c.files.filter(f => !skip.includes(f.file)).reduce((a, f) => a + f.n, 0), choice = data.choice === 'apply' && n ? 'apply' : 'discard';
+        const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall-result', directive: c.directive, run: c.run, choice, skipped_files: skip,
+          question: `Curation of ${c.curate} (${c.run}, ${c.directive}): ${c.n} hunk(s) in ${c.files.length} file(s)`,
+          why: choice === 'apply' ? `The owner applies ${n} hunk(s)${skip.length ? `; skipped: ${skip.join(', ')}` : ''}.` : c.state === 'declined' ? `The run changed nothing: ${c.why}`.slice(0, 600) : 'The owner discards the draft: nothing changes.' } });
+        const text = verdictText(c, { choice, skip }), d = text ? await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: text.slice(0, 4000), via: 'dashboard' } }) : null;
+        if (items[c.directive].state === 'active') await rec(p, { kind: 'directive', ev: 'done', id: c.directive, by: 'dashboard', data: { refs: [r.id] } });
+        return { ...r, directive: d?.id ?? null };
       },
       'POST /api/first-task': async ({ data }) => { const p = cx.projectOf(data);   // META-OOTB F-1: the owner's first task = a directive + lane `first` + its worktree / branch / brief
         const text = str(data.text, 'Task', 4000);

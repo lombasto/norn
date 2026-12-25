@@ -1205,30 +1205,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/fixall.test.mjs",
-   "wall_ms": 10426,
-   "cases_ms": 9006,
-   "outside_ms": 1420,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/fixcard.test.mjs",
-   "wall_ms": 10741,
-   "cases_ms": 8881,
-   "outside_ms": 1860,
-   "cases": 4,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/fixer-declines.test.mjs",
-   "wall_ms": 6451,
-   "cases_ms": 4004,
-   "outside_ms": 2447,
-   "cases": 6,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/fixer.test.mjs",
    "wall_ms": 6595,
    "cases_ms": 5142,
@@ -1306,30 +1282,6 @@
    "cases_ms": 594,
    "outside_ms": 1165,
    "cases": 8,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-dash.test.mjs",
-   "wall_ms": 9629,
-   "cases_ms": 6769,
-   "outside_ms": 2860,
-   "cases": 4,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-subviews.test.mjs",
-   "wall_ms": 16894,
-   "cases_ms": 15297,
-   "outside_ms": 1597,
-   "cases": 12,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-view.test.mjs",
-   "wall_ms": 483,
-   "cases_ms": 39,
-   "outside_ms": 444,
-   "cases": 5,
    "phase": "parallel"
   },
   {
@@ -2537,14 +2489,6 @@
    "wall_ms": 10394,
    "cases_ms": 9362,
    "outside_ms": 1032,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/slop-batches.test.mjs",
-   "wall_ms": 6121,
-   "cases_ms": 4897,
-   "outside_ms": 1224,
    "cases": 7,
    "phase": "parallel"
   },

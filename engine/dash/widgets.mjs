@@ -10,12 +10,14 @@ export const fin = v => typeof v === 'number' && Number.isFinite(v);
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
 export const exClass = ex => String(ex ?? '').startsWith('codex') ? 'codex' : ex === 'agy' ? 'agy' : !ex || ['claude', 'fake'].includes(ex) ? 'claude' : 'prov';
 const w = (v, max) => (fin(v) && max > 0 ? Math.max(0, Math.min(100, 100 * v / max)).toFixed(1) : '0');
+const tickAt = (mark, max) => (fin(mark) ? `<u style="left:${w(mark, max)}%"></u>` : '');
 
-/** rows [{ label, value, note?, cls? }] -> a ranked list; fmt(value) the number shown; max (default the largest value) */
-export function bars(rows, { fmt = String, max, id = '' } = {}) {
+/** rows [{ label, value, note?, cls? }] -> a ranked list; fmt(value) the number shown; max (default the largest value); mark = a value that every bar
+ *  shows as a tick (a limit). A value below 0 has no bar: its number says it */
+export function bars(rows, { fmt = String, max, mark = null, id = '' } = {}) {
   const m = max ?? Math.max(0, ...rows.map(r => (fin(r.value) ? r.value : 0)));
   return `<ol class="wbars"${id ? ` id="${esc(id)}"` : ''}>${rows.map(r => `<li><div class="wbl"><span class="wbn">${esc(r.label)}</span><b class="mono">${esc(fmt(r.value))}</b></div>
-    <div class="bar ${esc(r.cls ?? '')}"><i style="width:${w(r.value, m)}%"></i></div>${r.note ? `<div class="small mute wbnote">${r.note}</div>` : ''}</li>`).join('')}</ol>`;
+    <div class="bar ${esc(r.cls ?? '')}"><i style="width:${w(r.value, m)}%"></i>${tickAt(mark, m)}</div>${r.note ? `<div class="small mute wbnote">${r.note}</div>` : ''}</li>`).join('')}</ol>`;
 }
 
 /**
@@ -376,7 +378,7 @@ export function panelKey(s, k) {
 /** one value against a max -> a single bar, an optional tick at `mark` (a p90, a hand-off line); no data = a dash */
 export function meter(v, max, mark, cls = '') {
   if (!fin(v) || !fin(max) || max <= 0) return '<span class="mute">-</span>';
-  return `<div class="bar ${esc(cls)}" title="${esc(v)} of ${esc(max)}"><i style="width:${Math.min(100, 100 * v / max).toFixed(1)}%"></i>${fin(mark) ? `<u style="left:${Math.min(100, 100 * mark / max).toFixed(1)}%"></u>` : ''}</div>`;
+  return `<div class="bar ${esc(cls)}" title="${esc(v)} of ${esc(max)}"><i style="width:${w(v, max)}%"></i>${tickAt(mark, max)}</div>`;
 }
 
 /** minutes in the short form a narrow cell or an axis label reads: "56m", "3h", "1h40" */

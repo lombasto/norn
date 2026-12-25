@@ -1,6 +1,6 @@
 // The Context page (moved from ui.mjs, ui-context-docs): what every session loads before any work and what it costs - the summary
 // numbers once under the view switch, Per role / Per file / Growth / Check-ins per day, and the checks page one link away
-// (sub=checks: findings, repeats, audits, memory; the rules themselves are Docs > Rules). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
+// (sub=checks: findings, text to tighten, lint hints, repeats, audits, memory; the rules themselves are Docs > Rules). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
 // The shared steering-file cells (load words and chips, ~tokens, the memory gauge) live here; pages/docs.mjs imports them. The audit
 // and enforce cards and the severity chips are cards.mjs's (the Inbox shows the same cards).
 import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
@@ -8,8 +8,9 @@ import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, listedFiles, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
 import { ROLE_LABEL } from '../docparts.mjs';
-import { alsoOpened, loadWord, dayScope } from '../../lib/instrwords.mjs';
-import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
+import { alsoOpened, loadWord, dayScope, HINT_WORDS, TIGHTEN_WORDS } from '../../lib/instrwords.mjs';
+import { SEV_CHIP, auditCard, enforceCard, baseName } from '../cards.mjs';
+import { diffBlock } from '../diffview.mjs';
 import { pageProse, proseLine } from '../prose.mjs';
 
 // META-INSTRUCTIONS R1: every file that steers the agents - load class, ~size, what it cost today, drift, read-only hints; a row
@@ -20,8 +21,8 @@ const DRIFT_CHIP = { ok: 'ok', missing: 'bad', drift: 'bad', unmanaged: 'bad', s
 export const scopeLine = s => (s ? `<div class="small mute">${esc(s.trim())}</div>` : '');
 export const tk = n => (!fin(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // META-UX-BUILD S1: a rebuild in the worker (or the first scan) shows a chip, never a blank page; a part not here yet says so
-// each part's title names its id (no-shim S3c); the checks page waits on these two
-const INS_TITLE = { findings: 'Findings', repeats: 'Repeats' };
+// each part's title names its id (no-shim S3c); the checks page waits on these
+const INS_TITLE = { findings: 'Findings', suggest: 'Suggestions', hints: 'Hints', repeats: 'Repeats' };
 const insWait = k => `<div class="tablecard" id="ins-wait-${k}"><h3>${INS_TITLE[k]}</h3><p class="small mute inspart">loading ...</p></div>`;
 function insRefreshing(d, now) {
   if (d.pending) return `<div class="card" id="ins-refreshing">${chip('run', 'refreshing')} <b>The first scan of ${esc(d.project ?? 'this project')} is running</b> in the background
@@ -99,13 +100,13 @@ function ctxFile(d, now) {
    <div class="ctxmap" id="ins-filemap">${legend}${map}${mblk}</div>
    <div class="inswrap"><table class="instab" id="ins-table"><thead><tr><th>file</th><th>loaded</th><th>size</th><th>per day</th><th class="insopt">today</th><th class="insopt">changed</th></tr></thead><tbody>${rows + mrows || `<tr><td colspan="6" class="mute">no files in this group</td></tr>`}</tbody></table></div>${subMore(shown.length, xs.length)}</div>`;
 }
-// the worst offenders: the few files to look at first - what each costs a day and what to do about it, the worst problem first; "in Slop"
-// opens Slop at that file's row (&finding=<id>, bug 5)
+// the worst offenders: the few files to look at first - what each costs a day and what to do about it, the worst problem first; what a check
+// found is listed on the checks page, one tap away
 function ctxWorst(worst) {
   if (!worst.length) return `<div class="card" id="ins-worst">${chip('ok', 'all clear')} <b>No file needs attention.</b></div>`;
   const li = worst.map(({ r, adv, day }, i) => `<li class="insworst"><div class="insworsthead"><span class="insrank">${i + 1}</span> <button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}><b>${esc(r.name)}</b></button>
     <span class="small mute">${day ? `${tk(day)} tokens / day${dayScope(r)}` : `${tk(r.tokens)} tokens`} · ${esc([loadWord(r), alsoOpened(r)].filter(Boolean).join('; '))}</span></div>
-    <ul class="insadv">${adv.map(a => `<li>${chip(a.sev, a.sev === 'bad' ? 'fix' : a.sev === 'warn' ? 'improve' : 'minor')} ${esc(a.text)}${a.go ? ` <button class="lnk" ${goAttrs({ tab: a.go, sub: 'fix', finding: a.finding })}>in Slop</button>` : ''}</li>`).join('')}</ul></li>`).join('');
+    <ul class="insadv">${adv.map(a => `<li>${chip(a.sev, a.sev === 'bad' ? 'fix' : a.sev === 'warn' ? 'improve' : 'minor')} ${esc(a.text)}${a.checks ? ' <button class="lnk" data-act="sub" data-sub="checks">in the checks</button>' : ''}</li>`).join('')}</ul></li>`).join('');
   return `<div class="tablecard" id="ins-worst"><h3>Look at these first</h3><ol class="insworstlist">${li}</ol></div>`;
 }
 // Per role: ONE standing table (META-UX-BUILD S4: "Standing context (measured)" + "Standing context per role" were two views of it) -
@@ -134,18 +135,30 @@ function ctxRoles(d) {
    <div class="inswrap"><table class="instab" id="ctx-roles"><thead><tr><th>role</th><th>runs</th><th>turn 1</th><th class="insopt">cache create</th><th class="insopt">turns</th><th>cache reads</th><th>never called / run</th><th>$ / week</th><th>sessions today</th><th>~tokens from files</th></tr></thead><tbody>${rows || `<tr><td colspan="10">${dash}</td></tr>`}</tbody></table></div>
    ${m?.method ? `<div class="small mute" style="padding:6px 12px;overflow-wrap:anywhere">${esc(m.method)}</div>` : ''}</div>`;
 }
-// the checks page (one link from Context, not a sub-view): every check the Instructions tab showed, until the Slop slice moves them
+// the checks page (one link from Context, not a sub-view): what the free checks found in the files a session loads
 // px: the page's prose keys - a finding's why and fix, an audit card's why go through the inline renderer (readable-text S6)
 function ctxChecks(d, px) {
   const wait = k => d.parts_loading && d[k] === undefined;
-  return `<div class="small" id="ctx-checks-head"><button class="lnk" data-act="sub" data-sub="role">‹ Context</button> · <b>The checks</b> <span class="mute">of the files a session loads; tap a file to read it in Docs</span> · the lint's hints and the tightening candidates are rows in <button class="lnk" data-go="slop" data-gosub="fix">Slop › To fix</button></div>
+  return `<div class="small" id="ctx-checks-head"><button class="lnk" data-act="sub" data-sub="role">‹ Context</button> · <b>The checks</b> <span class="mute">of the files a session loads; tap a file to read it in Docs</span></div>
    ${insManaged(d.managed)}
    ${wait('findings') ? insWait('findings') : insFindings(d, px)}
+   ${wait('suggest') ? insWait('suggest') : insKinds('suggest', 'text to shorten or delete, the most tokens saved first; nothing is edited before you apply it', d.suggest, d.suggest_n, TIGHTEN_WORDS, x => x.class, insTighten(px), 'norn instructions suggest prints them all')}
+   ${wait('hints') ? insWait('hints') : insKinds('hints', 'what the lint found in the text, read-only', d.hints, d.hints_n, HINT_WORDS, x => x.kind, h => `${insAt(h.places[0])} ${proseLine(h.text, px)}`, 'norn instructions prints them all')}
    ${wait('repeats') ? insWait('repeats') : insRepeats(d.repeats)}
    ${insAudits(d.audits, px)}
    ${insMemory(d.memory_map)}
 `;
 }
+// one list of the scan under its kinds: each kind once with its count, its rows behind it
+const insAt = p => (p ? `<button class="lnk" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line })}>${esc(`${baseName(p.file)}${p.line ? `:${p.line}` : ''}`)}</button>` : '');
+function insKinds(part, sub, xs = [], n = xs.length, words, kindOf, row, rest) {
+  const by = new Map(); for (const x of xs) by.set(kindOf(x), [...(by.get(kindOf(x)) ?? []), x]);
+  const li = [...by].map(([k, ys]) => `<li><details class="insgroup"><summary><b>${int(ys.length)}</b> × ${esc(words[k] ?? k)}</summary><ul>${ys.map(y => `<li class="insfind">${row(y)}</li>`).join('')}</ul></details></li>`).join('');
+  return `<div class="tablecard" id="ins-${part}-card"><h3>${INS_TITLE[part]} <span class="mute small">${int(n)} · ${sub}</span></h3>${li ? `<ul>${li}</ul>` : '<p class="mute" style="padding:0 12px">none</p>'}${insMore(xs.length, n, rest)}</div>`;
+}
+// a tightening candidate: where, what it saves a day, why, what to do; its ready patch with the command that applies it (the owner's tap)
+const insTighten = px => x => `${insAt(x.places[0])} <span class="small mute">${x.saved_per_day ? `~${int(x.saved_per_day)} tokens / day · ` : ''}${esc(x.id)}</span> ${proseLine(x.why, px)}${x.head ? `<div class="small mute">"${esc(x.head)}"</div>` : ''}<div class="small">fix: <i>${proseLine(x.action, px)}</i></div>${x.patch
+  ? diffBlock({ patch: x.patch }, { title: baseName(x.places[0]?.file), sub: `norn instructions apply ${x.id}${x.owner_file ? ' --as owner' : ''}` }) : ''}`;
 // the rule chips on a file row (rowCounts: a rule counts on every row it sits in)
 function insRuleChips(c) {
   if (!c?.total) return '';
@@ -211,7 +224,7 @@ function insFindings(d, px) {
     }).join('');
     return `<li class="insfile"><div>${id ? `<button class="lnk" data-ins="${esc(id)}">${esc(name)}</button>` : `<b>${esc(name)}</b>`} ${cnt} <span class="inspath mute">${esc(p)}</span></div><ul>${rows}</ul></li>`;
   }).join('');
-  return `<div class="tablecard" id="ins-findings-card"><h3>Findings <span class="mute small">${int(d.findings_n ?? fs2.length)} · static checks, read-only</span></h3><ul id="ins-findings">${li}</ul>${insMore(fs2.length, d.findings_n ?? 0, 'Slop lists every one')}</div>`;
+  return `<div class="tablecard" id="ins-findings-card"><h3>Findings <span class="mute small">${int(d.findings_n ?? fs2.length)} · static checks, read-only</span></h3><ul id="ins-findings">${li}</ul>${insMore(fs2.length, d.findings_n ?? 0, 'a file in Docs shows all of its own')}</div>`;
 }
 // META-CHECKIN-DIET R1: per day "check-ins: n (m mechanical, k minor, j full)" - mechanical = a routine end the tick handled by code
 function insCheckins(days) {

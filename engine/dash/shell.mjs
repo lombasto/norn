@@ -160,8 +160,8 @@ export function stripPainter(put) {
 // PARTS), 'state' (the pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only
 // for its own keys. Lanes and Runs: 'mail' too - a mail to a lane is an item of its running run's checklist (progress.mjs runProgress)
 // (CI-47466891083). dash-speed S11a (RM-b-82, DEC-b-387): `derived` names its parts - a quiet Lanes page refetched 12 of 16 tabs at the
-// 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed),
-// guard both (the Guard's logs, guard.jsonl's alarms: the pages listing every part show either); the strip tells them apart.
+// 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed);
+// the strip tells them apart.
 export const PAGE_KEYS = Object.fromEntries(Object.entries(PAGES).map(([id, page]) => [id, page.keys]));
 // what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
 // from git, the plan, the clock's part, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live

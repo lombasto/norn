@@ -1,7 +1,7 @@
 // The Records page's routes (PLAN-W9 3.4, stage D4): the directives and decisions as list rows with their weight's counts (GET /api/records:
 // recordweight.mjs over the ledger, the runs' notes and the scope refusals; one page of the page's view and every count it shows, records-speed S1), one record whole when its drawer opens (GET /api/record: its
 // data, history and weight in full; S10a), a directive's revoke and a decision's overrule (its rows' two buttons). The
-// refusals are the core's (refusedOf: the Guard and Docs read them too, kept per change of the file). server.mjs loads it with every
+// refusals are the core's (refusedOf: the Slop part and Docs read them too, kept per change of the file). server.mjs loads it with every
 // module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the answer: the page
 // reads them as ctx.prose (GET /api/prose, readable-text S7).
 import { NID } from '../../lib/nid.mjs';

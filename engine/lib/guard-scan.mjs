@@ -1,6 +1,6 @@
 // The instruction-file scan OFF the dash request path (a big project: 20-50 s) - a worker thread of the dash (workerData { project, machine,
-// budget, home }: the server's own project, machine, budget and home, so a sandboxed dash never reads the real ones). META-TEND P6 started it for
-// the Guard; META-UX-BUILD S1: it is the ONE scan of the Instructions tab and the Guard. It posts the full view (its paragraphs as
+// budget, home }: the server's own project, machine, budget and home, so a sandboxed dash never reads the real ones). META-UX-BUILD S1: it is
+// the ONE scan of the Context and the Docs page. It posts the full view (its paragraphs as
 // entries, each file's per-line ages, a content hash) and keeps it at <state>/instructions-view.json, so a restarted dash answers at once from the last view.
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';

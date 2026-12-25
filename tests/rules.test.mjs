@@ -11,7 +11,6 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { instructionsView } from '../engine/lib/instructions.mjs';
 import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
-import { guardRows } from '../engine/lib/guardview.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
@@ -131,11 +130,11 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   assert.deepEqual(d.filter(a => a.key === 'rule-drift-policy').map(a => a.fix.patch), ['Controller hand-off: start no new step past ~90k; hand off at ~110k; never past ~150k. <!-- policy:context.controller -->'], 'the line says 300k, the policy says 110k; no drift where the policy writes no line');
   assert.ok(d.some(a => a.key === 'rule-drift-path' && a.places[0].line === 7 && /docs\/gone\.md/.test(a.why)), 'hole 4: points at code that is gone');
   // the speed_mode line: its settings are gone, so no Save updates it. In two files it is still one line to take out, not a rule to keep in one home
-  const dead = x => x.rules.advisories.filter(a => /SPEED MODE/.test(a.why)).map(a => [a.key, a.fix.ways, a.places.map(p => `${path.basename(p.file)}:${p.line}`)]);
-  assert.deepEqual(dead(v), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3']]]);
+  const dead = x => x.rules.advisories.filter(a => /SPEED MODE/.test(a.why)).map(a => [a.key, a.fix.action, a.places.map(p => `${path.basename(p.file)}:${p.line}`)]), marker = 'delete the line, or keep it as a line by hand without the marker';
+  assert.deepEqual(dead(v), [['rule-drift-marker', marker, ['common.md:3']]]);
   const more = w(path.join(f.repo, 'rules', 'more.md'), fs.readFileSync(path.join(f.repo, 'rules', 'common.md'), 'utf8').split('\n')[2] + '\n');
   f.p.rules_read_whole.push(more);
-  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3', 'more.md:1']]], 'the file git holds first');
+  assert.deepEqual(dead(view(f)), [['rule-drift-marker', marker, ['common.md:3', 'more.md:1']]], 'the file git holds first');
 });
 
 test('a line that says it is enforced: the writer lock of a worktree is known as what enforces it; a claim the scan finds nothing for says that nothing names it, not that nothing exists', () => {
@@ -144,7 +143,7 @@ test('a line that says it is enforced: the writer lock of a worktree is known as
   const v = view(f), claims = v.rules.advisories.filter(a => a.key === 'rule-drift-claim');
   assert.deepEqual(claims.map(a => a.places[0].line), [6]);
   assert.match(claims[0].why, /^says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "A hook blocks this/);
-  assert.deepEqual(guardRows({ ins: v }).filter(r => r.batch === 'rule-drift-claim|call').map(r => [r.title, r.ways]), [['Says it is enforced, nothing names by what', ['Name what enforces it', 'Drop the claim']]]);
+  assert.match(claims[0].fix.action, /^name what enforces it .*, or drop the claim$/);
   const r = v.rules.rules.find(x => /ONE writer/.test(x.text));
   assert.deepEqual([r.state, r.enforcement.kind, r.enforcement.target, path.basename(r.enforcement.path), r.fired], ['enforced', 'gate', 'norn run: one writer per worktree', 'wtlock.mjs', null]);
 });
@@ -231,11 +230,10 @@ test('Docs > Rules: every rule once, its home opens the reader at its line; the 
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
 });
 
-// "in Slop" beside a file's findings opens one of them; the scan named only a finding of the checks, so a file with none of those had no row to open
-test('a file that only the rule ledger has a finding on: Context counts it, and "in Slop" opens it', () => {
+test('a file that only the rule ledger has a finding on: Context counts it', () => {
   const f = fx(), solo = fwd(w(path.join(f.repo, '.claude', 'rules', 'solo.md'), `---\npaths: ["tests/**"]\n---\n- ${TRAILER}.\n`)).toLowerCase(), v = view(f);
   const on = xs => xs.filter(a => a.places.some(p => fwd(p.file ?? '').toLowerCase() === solo)).map(a => a.id), r = insPart(v, 'files').rows.find(x => fwd(x.path).toLowerCase() === solo);
-  assert.equal(on(v.rules.advisories).length, 1); assert.deepEqual([on(v.findings), r.findings, r.slop.finding], [[], 1, on(v.rules.advisories)[0]]);
+  assert.equal(on(v.rules.advisories).length, 1); assert.deepEqual([on(v.findings), r.findings], [[], 1]);
 });
 
 test('L-19: a corrupt rules.json throws and is not written back (the retired list is kept); a missing one is the first scan', () => {

@@ -74,7 +74,7 @@ test('what holds the next chop: the limit of the week, none by itself at 0, and 
   assert.equal(wait(pol(2)), null, 'one in the last 7 days, two allowed');
   assert.equal(wait(pol(1)), '1 started in the last 7 days, the limit is 1');
   for (const p of [{}, pol(0), { slop: { enabled: false, chops_per_week: 2 } }]) assert.match(wait(p), /^chops start by hand only/);
-  const on = 'one at a time: chop-2-y is still on its way';
+  const on = 'chop-2-y is still on its way, and chops go one at a time';
   assert.deepEqual([wait(pol(2), run('queued')), wait(pol(2), run('running')), wait(pol(2), run('exited'), dlv())], [on, on, on]);
   assert.equal(wait(pol(2), run('exited'), dlv('merged')), null, 'merged');
   assert.equal(wait(pol(2), run('exited')), null, 'a run that kept the code has nothing to merge');

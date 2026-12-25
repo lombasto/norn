@@ -23,7 +23,6 @@ import { loadState, homeOf, laneIdIn } from '../records.mjs';
 import { loadDeliverables } from '../deliverables.mjs';
 import { readBranches } from '../branches.mjs';
 import { landedOf, lastEv } from '../dlvmerge.mjs';
-import { placeOf } from '../advisory.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
 import { originOf } from './classes.mjs';
@@ -32,8 +31,8 @@ import { localMidnight } from '../clock.mjs';
 export const slopDir = state => path.join(state, 'slop');
 const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : JSON.parse(t); };   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
 export const slopFiles = state => [holdsFile(state), path.join(slopDir(state), 'report.json'), path.join(slopDir(state), 'series.json')];
-/** guard-speed S1: the logs the Slop page reads (checks, answers): the dashboard follows them in memory (store.mjs), never reads them whole */
-export const slopLogs = state => [checksFile(state), answersFile(state)];
+/** guard-speed S1: the logs the dashboard reads, by name: it follows them in memory (store.mjs), never reads them whole */
+export const slopLogs = state => ({ checks: checksFile(state), answers: answersFile(state), landings: landingsFile(state), chops: chopsFile(state) });
 function writeJ(f, v) { atomicWrite(f, JSON.stringify(v, null, 1), { dir: true }); }
 const holdsFile = state => path.join(slopDir(state), 'holds.json');
 const checksFile = state => path.join(slopDir(state), 'checks.jsonl');
@@ -53,7 +52,7 @@ export const slopChops = state => jsonLines(readText(chopsFile(state)));
 /** the blocks no active waiver covers */
 export const unwaived = (state, blocks, { now = Date.now() } = {}) => { const ws = activeWaivers(state, now); return blocks.filter(b => !ws.some(w => covers(w, b))); };
 // A BLOCK asks for a fix on its branch or a waiver, and either can change something only while the branch may still merge. A landed branch is never
-// checked again, so no clean check drops its hold: one branch's 283 blocks, let in by a one-day waiver, stood on the Slop page, in the red badge and as
+// checked again, so no clean check drops its hold: one branch's 283 blocks, let in by a one-day waiver, stood on the dashboard as
 // "HELD by slop" for 18 days after its PR merged.
 /** what says that a branch is over, from the files: the records, the deliverables, the tick's branch scan (the dashboard hands in its lane world, which has the same names) */
 function branchFacts(state) {
@@ -72,9 +71,8 @@ function branchEnd({ home, items, dlvs, git }) {
     return ended.length || (lanes.get(branch) ?? [items[laneIdIn(lane, home?.id)]]).every(l => l?.state === 'archived') ? 'over' : null;
   };
 }
-// the stored blocks repeat a finding at every line it stands on (87 findings of one branch were 283 blocks): one finding, with every place
-const once = blocks => [...Map.groupBy(blocks, b => b.fp).values()].map(([b, ...more]) => (more.length
-  ? { ...b, places: [...new Map([b, ...more].flatMap(x => x.places ?? [placeOf(x.file, x.line)]).map(p => [JSON.stringify(p), p])).values()] } : b));
+// the stored blocks repeat a finding at every line it stands on (87 findings of one branch were 283 blocks): each finding once
+const once = blocks => [...Map.groupBy(blocks, b => b.fp).values()].map(([b]) => b);
 /** the stored holds whose branch may still merge -> [[branch, hold]] */
 function standing(state, facts) {
   const held = Object.entries(slopHolds(state)); if (!held.length) return [];
@@ -87,25 +85,16 @@ export function openHolds(state, { facts = null, now = Date.now() } = {}) {
 }
 /** every stored check, oldest first: { branch, base, head, hash, lane, run, at, findings (the new ones, every level; a rule that could not run is one of them) } */
 export const slopChecks = state => jsonLines(readText(checksFile(state)));
-const lastChecks = checks => { const last = new Map(); for (const c of checks) if (c.branch) last.set(c.branch, c); return last; };
-const blocksOf = c => c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).map(f => f.fp);   // what held the merge: a rule in watch holds nothing
-/** the branches that are over, by their last stored check -> Map(branch -> { how: branchEnd's word, fps: the BLOCK findings it ended with }) */
-function endedChecks(checks, facts) {
-  const end = branchEnd(facts), out = new Map();
-  for (const [branch, c] of lastChecks(checks)) { const how = end(branch, c); if (how) out.set(branch, { how, fps: new Set(blocksOf(c)) }); }
-  return out;
-}
-/** the BLOCK findings that left with their branch -> Set(fp): the branch that had one last ended with it, so nobody fixed it (slophist.mjs). From the stored checks: the
- *  daily may have dropped the hold before a page looks */
-export function leftWithBranch(state, { checks = slopChecks(state), facts = branchFacts(state) } = {}) {
-  const ended = endedChecks(checks, facts), had = new Map(checks.flatMap(c => blocksOf(c).map(fp => [fp, c.branch])));
-  return new Set([...had].filter(([fp, branch]) => ended.get(branch)?.fps.has(fp)).map(([fp]) => fp));
+/** the BLOCK findings that came to main as they were -> Map(branch -> Set(fp)): what the last stored check of a branch now on main still had */
+function letIn(checks, facts) {
+  const end = branchEnd(facts), last = new Map(checks.filter(c => c.branch).map(c => [c.branch, c]));
+  return new Map([...last].filter(([branch, c]) => end(branch, c) === 'main').map(([branch, c]) => [branch, new Set(c.findings.filter(f => f.level === 'BLOCK' && !f.shadow).map(f => f.fp))]));   // a rule in watch held nothing
 }
 /** slopChecks for whoever counts how often a rule was broken (Docs > Rules, a proposal's brief, the daily's "Breaches in 7 d"): without the BLOCK findings that came to main as
  *  they were. Nobody had to fix those: a waiver let them in, or the check was wrong (87 of a rule's 98 "breaks" were one branch's "is not a norn command", of commands that exist) */
 export function breakChecks(state, { checks = slopChecks(state), facts = branchFacts(state) } = {}) {
-  const ended = endedChecks(checks, facts), letIn = c => { const e = ended.get(c.branch); return e?.how === 'main' ? e.fps : null; };
-  return checks.map(c => (letIn(c)?.size ? { ...c, findings: c.findings.filter(f => !letIn(c).has(f.fp)) } : c));
+  const passed = letIn(checks, facts);
+  return checks.map(c => (passed.get(c.branch)?.size ? { ...c, findings: c.findings.filter(f => !passed.get(c.branch).has(f.fp)) } : c));
 }
 
 // The same diff and selected rules, plus the routed voice when required. Unknown bases never prove a check.

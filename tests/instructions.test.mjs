@@ -15,12 +15,10 @@ import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
 import { plan } from '../engine/lib/setup.mjs';
 import { frontOf } from '../engine/lib/instrchecks.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, paragraphs, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
-import { guardRows, guardView } from '../engine/lib/guardview.mjs';
-import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
 import { whoLoads, loadWord } from '../engine/lib/instrwords.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
@@ -312,19 +310,15 @@ test('Context: in Health next to Usage (UX review 2), a one-project tab; rows wi
   assert.match(html, /id="panel-context"/);
   assert.match(html, /data-ins="a1"/); assert.match(html, /~1\.2k/); assert.match(html, /every session/); assert.match(html, /stale/);
   assert.match(html, /worker implementer \(claude\)/);
-  // META-UX-BUILD S5: the lint's hints are rows in Slop › To fix (moved, not gone); Context links there
-  assert.match(html, /data-go="slop" data-gosub="fix"/);
-  assert.ok(guardRows({ ins: VIEW }).some(r => r.id.startsWith('H-') && r.why === 'engine/missing.mjs does not exist'), 'the hint is a Slop row');
+  assert.match(html, /id="ins-hints-card"><h3>Hints[^]*?data-go="docs" data-goins="path:C:\/r\/CLAUDE\.md" data-goline="3"[^]*?<span class="ppath" data-path="engine\/missing\.mjs"[^]*?<\/span> does not exist/, 'a hint opens its file at its line; its path is a path chip');
   assert.match(html, /weighted by a fit to Claude/);
   const open = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nbody' } });   // META-UX-BUILD S3: a file opens in the Docs reader
   assert.match(open, /<h1 id="title">Title<\/h1>/); assert.match(open, /id="doc-body"/);
   // META-STANDING-CONTEXT R1: the measured header (turn 1 per role + the parts), the stale chip, the suggest list, an age badge per paragraph
   assert.match(html, /id="ctx-roles"/); assert.match(html, /check-ins/); assert.match(html, /~33\.0k/); assert.match(html, /skills list ~4\.3k/); assert.match(html, /\(fixed\)/);
   assert.match(html, /2 stale/);
-  // META-UX-BUILD S5: the tightening candidates are Slop rows (moved, not gone): the row keeps its patch and its apply command
-  const sv = { ...guardView(guardRows({ ins: VIEW })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
-  const slop = renderTab('slop', { ...guardSummary(sv), sub: 'fix', ...guardPart(sv, 'fix'), parts_loading: false }, {});
-  assert.match(slop, /id="slop-T-S-1"[^]*norn instructions apply S-1/); assert.match(slop, /~1800 tokens \/ day/, 'the tokens it saves a day'); assert.match(slop, /<span class="ppath" data-path="engine\/missing\.mjs"[^]*?<\/span> does not exist/, 'the hint (readable-text S6: its path is a path chip)');
+  // a tightening candidate says what it saves a day and keeps its patch with the command that applies it
+  assert.match(html, /id="ins-suggest-card"><h3>Suggestions[^]*?~1,800 tokens \/ day · S-1[^]*?older than <span class="pv">30\u00a0d<\/span>[^]*?fix: [^]*?delete it[^]*?norn instructions apply S-1/);
   const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', ages: [[2, 2], [70, 1]], paras: [{ anchor: 'p00000001', line: 1, end: 1, tokens: 2, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, tokens: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
   // doc-findings-view S1: every gutter number is coloured by its own line's age (f.ages); STALE is the paragraph's, on its strip segment
   assert.match(aged, /<span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span>/); assert.match(aged, /class="psg age-old stale" href="#docl-3"[^>]*title="[^"]*STALE"/); assert.match(aged, /old body/);
@@ -376,8 +370,8 @@ test('Context at 390 x 844 (phone): document scrollWidth == the viewport width, 
   const app = createDashboard({ projects: [f.p], machine: f.machine, budgetFile: path.join(f.base, 'budget.json'), platform: {} });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`;
-  // the instruction-file scan runs in a worker (META-UX-BUILD S1): until it lands, Slop has no H- / T- rows and Per file no rows,
-  // and the page's own 20 s wait below raced it (red on a clean main, "the instruction-file scan is running"). Wait for the scan.
+  // the instruction-file scan runs in a worker (META-UX-BUILD S1): until it lands, the checks and Per file have no rows, and the
+  // page's own 20 s wait below raced it (red on a clean main, "the instruction-file scan is running"). Wait for the scan.
   let l = await (await fetch(`${url}/api/instructions?project=kestrel`)).json();
   for (let i = 0; l.pending && i < 1200; i++) { await new Promise(r => setTimeout(r, 100)); l = await (await fetch(`${url}/api/instructions?project=kestrel`)).json(); }
   assert.equal(l.pending, false, `the instruction-file scan landed (${JSON.stringify(l.error ?? null)})`);
@@ -395,16 +389,16 @@ test('Context at 390 x 844 (phone): document scrollWidth == the viewport width, 
     const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
     const ev = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
     const wait = sel => ev(`new Promise(r => { const t0 = Date.now(); const go = () => document.querySelector(${JSON.stringify(sel)}) || Date.now() - t0 > 20000 ? setTimeout(() => r({
-      sw: document.documentElement.scrollWidth, w: innerWidth, rows: document.querySelectorAll('#ins-table tbody tr').length, hints: document.querySelectorAll('#slop-rows [id^="slop-H-"]').length,
-      body: !!document.querySelector('#doc-body'), sug: document.querySelectorAll('#slop-rows [id^="slop-T-"]').length, badges: document.querySelectorAll('#doc-body .dgut .dln[title]').length }), 300) : setTimeout(go, 100); go(); })`);
+      sw: document.documentElement.scrollWidth, w: innerWidth, rows: document.querySelectorAll('#ins-table tbody tr').length, hints: document.querySelectorAll('#ins-hints-card .insfind').length,
+      body: !!document.querySelector('#doc-body'), sug: document.querySelectorAll('#ins-suggest-card .insfind').length, badges: document.querySelectorAll('#doc-body .dgut .dln[title]').length }), 300) : setTimeout(go, 100); go(); })`);
     await send('Page.enable'); await send('Runtime.enable');
     for (const [wd, h, mobile] of [[390, 844, true], [1440, 900, false]]) {
       await send('Emulation.setDeviceMetricsOverride', { width: wd, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
       await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-      for (const sub of ['slop', 'file']) {   // META-UX-BUILD S4: the files in Per file. S5: the hints and Tighten are rows in Slop › To fix
-        await send('Page.navigate', { url: sub === 'file' ? `${url}/?project=kestrel&tab=context&sub=file` : `${url}/?project=kestrel&tab=slop&sub=fix` });
+      for (const sub of ['checks', 'file']) {
+        await send('Page.navigate', { url: `${url}/?project=kestrel&tab=context&sub=${sub}` });
         // META-CI-WORKCLASS R4 (DEC-336): this private CDP wait gets pg.go's loop report (slow -> stderr; a miss -> the assertion)
-        const step = mark(), m = await wait(sub === 'file' ? '#ins-table' : '#slop-rows [id^="slop-T-"]'), slow = await slowStep(step, `wait(${sub} at ${wd})`);
+        const step = mark(), m = await wait(sub === 'file' ? '#ins-table' : '#ins-suggest-card .insfind'), slow = await slowStep(step, `wait(${sub} at ${wd})`);
         if (!(sub === 'file' ? m.rows >= 15 : m.hints >= 3 && m.sug >= 1)) assert.fail(`${JSON.stringify(m)}
 ${slow ?? await loopReport(step)}`);
         if (mobile) assert.equal(m.sw, m.w, `no sideways scroll at ${wd} (${JSON.stringify(m)})`); else assert.ok(m.sw <= m.w, `no sideways scroll at ${wd} (a desktop scrollbar takes its width) ${JSON.stringify(m)}`);
@@ -435,7 +429,6 @@ test('suggest dropped-but-used: a full role lists what a lean what-if drops of i
   assert.deepEqual(d.map(x => `${x.role} ${x.what} ${x.name}`).sort(), ['worker skill superpowers:systematic-debugging', 'worker tool ScheduleWakeup'], JSON.stringify(d));
   assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.places.length === 0), 'a what-if row: no saving, the profile it was checked against');
   assert.equal(s[0].class, 'dropped-but-used', 'the safety rows come before every tightening row');
-  assert.ok(TIGHTEN_FIX['dropped-but-used']?.title, 'the Slop page has its batch title');
   // a role already on a profile that drops skills: checked against that profile, not a what-if
   const tight = suggest({ ...none, profiles: { ...none.profiles, worker: { name: 'tight', skills: false } },
     standing: S1({ worker: USED({ tools: { Bash: { calls: 40, sessions: 3 }, Skill: { calls: 2, sessions: 2 } }, skills: { 'kestrel-tests': { calls: 2, sessions: 2 } }, subagents: {} }) }) });
@@ -548,4 +541,22 @@ test('keepSection: a hard-stop or safety section never moves; a read-whole file 
   assert.deepEqual(sectionsOf(text).map(s => keepSection(text, s)), [null, 'it is in a hard-stop / safety section (Hard stops)', null, null, 'it is in a hard-stop / safety section (Safety notes)']);
   const whole = '# Guide\nEvery worker reads this file whole.\n## State\n- done\n';
   assert.deepEqual(sectionsOf(whole).map(s => keepSection(whole, s)), ['the file says it is read whole', 'the file says it is read whole']);
+});
+
+test('suggest never proposes moving a block out of a file read whole or out of a hard-stop section: trim in place', () => {
+  const dir = mkTmp('fx-sug-'), big = 'word '.repeat(420).trim();
+  const whole = path.join(dir, 'RULES.md'), safety = path.join(dir, 'GUIDE.md'), free = path.join(dir, 'NOTES.md');
+  fs.writeFileSync(whole, `# Rules\n\nEvery worker reads this file whole.\n\n${big}\n`);
+  fs.writeFileSync(safety, `# Guide\n\n## Hard stops\n\n${big}\n\n## Style\n\nCheck-ins: read the ledger first.\n`);
+  fs.writeFileSync(free, `# Notes\n\n${big}\n\nCheck-ins: read the ledger first.\n`);
+  const rows = [whole, safety, free].map((p, i) => ({ id: `f${i}`, path: p, name: path.basename(p), loads: [{ class: 'session' }] }));
+  const paras = new Map(rows.map(r => [r.id, paragraphs(fs.readFileSync(r.path, 'utf8'), null)]));
+  const perDay = new Map(rows.map(r => [r.id, { loads: 3, byRole: { checkin: 2, worker: 1 } }]));
+  const s = suggest({ rows, paras, perDay });
+  const of = (p, cls) => s.find(x => x.places[0]?.file === p && x.class === cls);
+  assert.match(of(whole, 'large').action, /^trim it in place.*the file says it is read whole/);
+  assert.match(of(safety, 'large').action, /^trim it in place.*hard-stop \/ safety section \(Hard stops\)/);
+  assert.match(of(safety, 'one-role').action, /^move it to the checkin prompt/, 'outside the hard-stop section a move is still proposed');
+  assert.match(of(free, 'large').action, /^move it to an on-demand file/);
+  for (const x of s.filter(x => x.places[0]?.file === whole)) assert.doesNotMatch(x.action, /^move/);
 });

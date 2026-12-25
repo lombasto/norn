@@ -1,5 +1,12 @@
 // Who loads an instruction file, in words, from its scan row (instructions.mjs discover): one set for the pages (Docs, Context) and for `norn instructions`,
-// which said "every session" of a file the pages gave to the check-ins. Pure, no I/O: the browser loads it.
+// which said "every session" of a file the pages gave to the check-ins; and the names of the lint's hints and of the tightening candidates
+// (instructions.mjs lint, suggest). Pure, no I/O: the browser loads it.
+/** a lint hint's kind in words */
+export const HINT_WORDS = { 'missing-path': 'Names a path that does not exist', 'unknown-command': 'Names a norn command that does not exist',
+  'stale-citation': 'Cites a revoked or superseded record', duplicate: 'The same paragraph twice' };
+/** a tightening candidate's class in words */
+export const TIGHTEN_WORDS = { superseded: 'Cites a record no longer in force', duplicate: 'A duplicate paragraph', stale: 'A stale paragraph',
+  'one-role': 'A one-role paragraph every session loads', large: 'A large block loaded every time', 'dropped-but-used': 'A launch profile drops what a role called' };
 /** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
 export const waitsIn = r => (r.folder ? `${r.folder.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase()}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
 const CLI_WORD = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini' };

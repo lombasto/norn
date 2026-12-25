@@ -73,7 +73,7 @@
 </aside>
 <script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
-import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, guardHeadUrl, pageFn, pageState, pageQuery, selectPage } from '/ui.mjs';
+import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount, slopHeadUrl, pageFn, pageState, pageQuery, selectPage } from '/ui.mjs';
 import { rmUrlHash, parseRmHash, renderRmEditor, rmEditBody, rmFind } from '/pages/roadmap.mjs';
 import { esc, fmtTime, setHomeNames, setModelAliases, setPauses } from '/cells.mjs';
 import { useCounter } from '/usecount.mjs';
@@ -100,7 +100,7 @@ import { lightFind } from '/docparts.mjs';
 import { mapMessage } from '/pages/code.mjs';
 import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
-import { badgeCount, orcBadge, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
+import { orcBadge, orcLine, mayAppear, stillOnly, createStage, avoidRects, MOODS, YELL, BURST_LOOPS, moodBurst, playStrip, framePos } from '/norn/orc.mjs';
 import { createScheduler, play, rowKeys, enterNew } from '/norn/motion.mjs';
 import { routeTab, pageActions, renderBar, renderMore, stripPainter, renderCog, renderVersion, renderReach, renderReachPop, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey, panelKey } from '/widgets.mjs';
@@ -109,7 +109,7 @@ import { createPicFail } from '/pics.mjs';   // pictures-view S4
 import { createPicView } from '/picview.mjs';   // pictures-view S3: a picture opens full size inside the page
 import { createWindow, questionOf, FEED_KEYS, needsMark } from '/cwindow.mjs';
 import { inboxPanel } from '/pages/inbox.mjs';
-import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, guardDue, reloadHold, newerLine } from '/home.mjs';
+import { checkinBody, pickProject, slashMenu, sendKey, sendingRow, createOutbox, pendingDirRow, createPost, createGet, samePaint, mayKeep, slopDue, reloadHold, newerLine } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -130,21 +130,13 @@ placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record
 // up at each call: a test wraps it)
 const get = createGet({ fetch: (u, o) => fetch(u, o) }).get;
 // CI-47602361825: a render joins a read of the same URL that a render it overtook still waits on (a stream poke's render, then a tap 41 ms
-// later on a slow runner, sent /api/strip and /api/guard twice: sched.drop only covers the pokes still waiting). A read is joinable only
+// later on a slow runner, sent /api/strip twice: sched.drop only covers the pokes still waiting). A read is joinable only
 // while nothing it may predate happened: a stream event (stale(): every sched.poke) or a POST (at its start and its end) drops them all
 const flying = new Map(), stale = () => flying.clear();
 const shared = u => { let q = flying.get(u); if (!q) { q = get(u).finally(() => { if (flying.get(u) === q) flying.delete(u); }); flying.set(u, q); } return q; };
 // inbox-live S4: every POST goes through home.mjs createPost - a token refused after a dashboard restart is renewed from this origin and the
 // send goes once more (fetch looked up at each call: a test wraps it); a send settling may free a waiting self-reload (newerSoon)
 const P = createPost({ fetch: (u, o) => fetch(u, o), token: TOKEN }), post = (p, body) => { stale(); return P.post(p, body).finally(() => { stale(); newerSoon(0); }); };
-// META-UX-BUILD S6: the sheet's ticks live in S.fixall (a re-render keeps them); the count = ticked + picked findings
-const fxKeys = () => { if (S.fixall) S.fixall.keys = new Set([...document.querySelectorAll('#fixall input[data-fx-key]:checked')].map(x => x.dataset.fxKey)); };
-function fxCount() {
-  const sum = q => [...document.querySelectorAll(q)].reduce((a, x) => a + Number(x.dataset.n || 0), 0);
-  const n = sum('#fixall input[data-fx-key]:checked') + sum('#fixall [data-act=fx-way][aria-pressed=true]'), o = $('#fx-n'), b = document.querySelector('#fixall [data-act=fixall-send]');
-  if (o) o.textContent = n; if (b && !S.fixall?.sent) b.disabled = !n;
-  const r = $('#fx-runs'); if (r) { const m = Math.ceil(n / Number(r.dataset.batch)); r.textContent = `${m} fixer run${m === 1 ? '' : 's'}`; }   // S7: the real number of runs before the tap
-}
 // META-UX-BUILD S7: the result card's "Skip this file" toggles live in S.fxSkip (run -> files; a re-render keeps them); Apply all n counts the rest
 function fxPaint() {
   for (const c of document.querySelectorAll('.fxcard')) {
@@ -153,7 +145,6 @@ function fxPaint() {
     const k = c.querySelector('.fx-kept'); if (k) { k.textContent = n; k.closest('button').disabled = !n; }
   }
 }
-document.addEventListener('change', e => { if (e.target.matches?.('#fixall input[data-fx-key]')) { fxKeys(); fxCount(); } });
 const err = m => { $('#error').textContent = m || ''; $('#error').style.display = m ? 'block' : 'none'; };
 const modes = ['system', 'light', 'dark'];
 // UI redesign item 2: Look and Theme are two buttons at the top of Settings (pages/settings.mjs lookBar), per browser; S.theme feeds their words
@@ -184,40 +175,39 @@ async function header(g = get, keep = false) {
   return ov;
 }
 function statusLine(ov) { $('#status').innerHTML = checkinStatus({ ...ov, now: new Date(S.at).toISOString() }, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; }
-// ---- META-TEND P6: SloppaChoppa (DEC-264). The badge = warn-level findings new since this browser last opened the Guard (Settings mood
-// colour on, RM-b-33: the project's open count in its mood band colour); a click calls
-// him up (always); he pops up by himself only when Settings turns pop-ups on, per orc.mjs mayAppear. Per browser: the Guard's last
-// open, the day's appearances and the findings he already showed. /api/guard never blocks a render (fetched beside it). ----
+// ---- META-TEND P6: SloppaChoppa (DEC-264). His bubble = how much of the weekly growth limit is used (Settings mood colour, RM-b-33: in its
+// mood band's colour); a click calls him up (always); he pops up by himself only when Settings turns pop-ups on and the code is over the limit,
+// once a day (orc.mjs mayAppear). Per browser: the day he last did, the growth last painted. The Slop header part never blocks a render
+// (fetched beside it). ----
 const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) ?? 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } return v; };
 const orcKey = k => `meta-orc-${k}:${S.project}`;
 const keyed = () => Date.now() - (S.keyAt || 0) < 4000;   // a key pressed a moment ago
 const typing = () => { const a = document.activeElement; return !!a?.matches?.('textarea, input[type=text], input[type=search], input:not([type]), [contenteditable=true]') || keyed(); };
 document.addEventListener('keydown', () => { S.keyAt = Date.now(); }, true);
-const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.guard?.voice?.popups ?? 'off', motion()), onAct: g => goTo(g),
+const ORC = createStage({ url: n => assetUrl('orc-96-' + n), still: () => stillOnly(S.slopHead?.voice.popups ?? 'off', motion()), onAct: () => goTo({ tab: 'slop' }),
   avoid: () => avoidRects([$('[data-act="chat-send"]'), $('#bbar'), $('#cwin')]) });
 // RM-b-33 S3 (DIR-b-5): the furious yell - a burst of the yell strips in the two face slots (orc.mjs moodBurst decides, playStrip steps,
-// ~3 s), then the furious face again: no loop runs past it (DEC-683). The last painted count per project sits in meta-orc-n, so a reload
+// ~3 s), then the furious face again: no loop runs past it (DEC-683). The last painted growth per project sits in meta-orc-net, so a reload
 // is not a rise. A repaint keeps a running burst's frame; one that changes the band, the project or the look stops it.
 const YELLS = [['orc-32-yell', 'o32'], ['orc-16-yell', 'o16']], H = { key: '', stop: null, i: -1 };
 function yellFrame() { if (H.i < 0) return; for (const [a, c] of YELLS) { const im = $(`#orc img.${c}`); if (im) { im.src = assetUrl(a); im.style.objectFit = 'cover'; im.style.objectPosition = framePos(YELL.length, H.i); } } }
 function yellStop() { H.stop?.(); H.stop = null; H.i = -1; }
 function paintOrc() {
-  const b = $('#orc'), g = S.guard;
-  b.hidden = !g || g.slop === false || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
+  const b = $('#orc'), g = S.slopHead;
+  b.hidden = !g?.slop || !S.project || S.project === 'all';   // META-BETA-PREP: the project's SloppaChoppa switch off = no orc
   if (b.hidden) { yellStop(); H.key = ''; return; }
-  const o = orcBadge({ rows: g.rows, seenAt: Number(ls(orcKey('seen'))) || 0, total: g.total ?? 0, voice: g.voice ?? {}, scanned: g.scanned && fmtTime(g.scanned) });   // RM-b-33: the count, classes, words and face (orc.mjs)
-  const n = g.total ?? 0, prev = ls(orcKey('n')), key = `${S.project}|${o.mood}|${look()}`;
-  if (key !== H.key) yellStop(); H.key = key; if (prev !== n) ls(orcKey('n'), n);
-  b.setAttribute('aria-label', o.label); b.title = o.title;
-  b.innerHTML = look() === 'norn' ? `${assetImg(o.faces[0], 'o32')}${assetImg(o.faces[1], 'o16')}${o.badge ? `<span class="${o.badge}">${o.n}</span>` : ''}` : `<span class="${o.text}">Choppa${o.n ? ' ' + o.n : ''}</span>`;
-  if (look() === 'norn' && moodBurst({ prev, n, band: MOODS.indexOf(o.mood), on: !!(g.voice?.mood_frenzy && g.voice?.mood_face), motion: motion() })) {
+  const o = orcBadge(g), n = g.growth.net, prev = ls(orcKey('net')), key = `${S.project}|${o.mood}|${look()}`;   // RM-b-33: the percent, classes, words and face (orc.mjs)
+  if (key !== H.key) yellStop(); H.key = key; if (prev !== n) ls(orcKey('net'), n);
+  b.setAttribute('aria-label', o.label); b.title = o.label;
+  b.innerHTML = look() === 'norn' ? `${assetImg(o.faces[0], 'o32')}${assetImg(o.faces[1], 'o16')}${o.shown ? `<span class="${o.badge}">${o.shown}</span>` : ''}` : `<span class="${o.text}">Choppa${o.shown ? ' ' + o.shown : ''}</span>`;
+  if (look() === 'norn' && moodBurst({ prev, n, band: MOODS.indexOf(o.mood), on: g.voice.mood_frenzy && g.voice.mood_face, motion: motion() })) {
     yellStop(); H.stop = playStrip(YELL, BURST_LOOPS, i => { if (!motion()) { yellStop(); paintOrc(); return; } H.i = i; yellFrame(); }, () => { H.stop = null; H.i = -1; paintOrc(); });
   } else yellFrame();
 }
-// RM-18 S1: the bar in its Norn colours; Health's colour needs the Guard rows, so the bar repaints (alone) when they land
+// RM-18 S1: the bar in its Norn colours; Health's colour needs the Slop header part, so the bar repaints (alone) when it lands
 // NORN-UI-NAV: the bar and the More sheet (shell.mjs) paint from the static page list - at boot, before any fetch - and repaint when the
 // needs count or a Health state lands; the strip paints "…" until /api/strip answers
-const health = () => healthStates({ usage: S.usage, rows: S.guard?.rows ?? null });
+const health = () => healthStates({ usage: S.usage, head: S.slopHead });
 // a repaint swaps the nodes (outerHTML): a focused tab, More or sheet link would drop the focus to <body> (CI-45772325077: a stream
 // poke right after Escape took it from More), so the element with the same id, or the sheet link with the same href, takes it back
 function paintNav() { const o = { project: S.project, needs: S.needs, health: health(), open: !!S.moreOpen, goto: { text: (a => a?.value || '')(document.activeElement?.closest?.('[data-goto]') ? document.activeElement : $('#goto')), miss: S.gotoMiss } }, a = document.activeElement;
@@ -235,32 +225,22 @@ function moreShow(on, back = true) { S.moreOpen = on; $('#more-sheet').hidden = 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.moreOpen) { e.stopPropagation(); moreShow(false); } }, true);
 // a tap outside closes the sheet; on a phone the header controls are part of More (body.more), so a tap there (Pause, Look) keeps it
 document.addEventListener('click', e => { if (S.moreOpen && !e.target.closest(matchMedia('(max-width:700px)').matches ? '#more-sheet, #tab-more, header' : '#more-sheet, #tab-more')) moreShow(false, false); }, true);
-function guardHeader() {
-  if (!S.project || S.project === 'all') { S.guard = null; paintOrc(); return; }
+function slopHeader() {
+  if (!S.project || S.project === 'all') { S.slopHead = null; paintOrc(); return; }
   const want = S.project;
-  shared(guardHeadUrl(`project=${encodeURIComponent(want)}`)).then(g => { if (S.project !== want) return; S.guard = g; if (S.tab === 'slop') ls(orcKey('seen'), Date.now()); paintNav(); paintOrc(); popUp(); }).catch(() => {});
+  shared(slopHeadUrl(`project=${encodeURIComponent(want)}`)).then(h => { if (S.project !== want) return; S.slopHead = h; paintNav(); paintOrc(); popUp(); }).catch(() => {});
 }
-function callUp() {
-  if (S.guard?.slop === false) return;
-  if (ORC.on()) { ORC.hide(); return; }
-  const rows = S.guard?.rows || [], fresh = badgeCount(rows, Number(ls(orcKey('seen'))) || 0);
-  ORC.show({ line: orcLine({ rows, fresh, pending: S.guard?.pending }), action: bestAction(rows) });
-}
+function callUp() { if (ORC.on()) ORC.hide(); else if (S.slopHead?.slop) ORC.show(orcLine(S.slopHead.growth)); }
 function popUp() {
-  const g = S.guard; if (!g || g.slop === false) return;
-  const log = ls(orcKey('log')) || {};
-  const m = mayAppear({ mode: g.voice?.popups ?? 'off', cap: g.voice?.daily_cap ?? 3, log, rows: g.rows, typing: typing(), onStage: ORC.on() });
-  if (!m.ok) return;
-  ls(orcKey('log'), logAppearance(log, m.row.id));
-  const rows = [m.row, ...g.rows.filter(r => r !== m.row)];
-  ORC.show({ line: orcLine({ rows, fresh: badgeCount(g.rows, Number(ls(orcKey('seen'))) || 0) || 1 }), action: bestAction(rows) });
+  const { slop, voice, growth } = S.slopHead, day = slop && mayAppear({ mode: voice.popups, growth, last: ls(orcKey('day')), typing: typing(), onStage: ORC.on() });
+  if (day) { ls(orcKey('day'), day); ORC.show(orcLine(growth)); }
 }
-// a Guard row / chip: the tab that fixes it, opened at its file + line, its doc, or its element
+// a finding's chip: the tab that fixes it, opened at its file + line, its doc, or its element
 // META-UX-BUILD S3: a file (an Instructions file link, a doc) opens in the Docs reader at its line
 function goTo(g) {
-  if (S.moreOpen) moreShow(false, false); selectPage(S, routeTab(g.tab), g.sub || null); S.finding = g.finding || null; S.findScroll = !!S.finding;
+  if (S.moreOpen) moreShow(false, false); selectPage(S, routeTab(g.tab), g.sub || null);
   const file = g.ins ? g.ins : g.path ? `path:${g.path}` : g.doc !== undefined && g.doc !== '' ? `doc-${g.doc}` : null;
-  if (file) { S.tab = 'docs'; S.doc = file; S.docLine = Number(g.line) || null; S.docScroll = !!S.docLine; S.docFind = g.finding || null; }   // doc-findings-view S3: a place link (Slop, the pinned bar) opens the file pinned
+  if (file) { S.tab = 'docs'; S.doc = file; S.docLine = Number(g.line) || null; S.docScroll = !!S.docLine; S.docFind = g.finding || null; }   // doc-findings-view S3: a place link (Context, the pinned bar) opens the file pinned
   if (g.jump) S.jump = g.jump;
   history.pushState(null, '', tabUrl()); render();
 }
@@ -312,10 +292,10 @@ async function render(force = false, why = []) {
     // click's own task, so its start is the click; a stream's re-render, a repaint of the same tab, the first load and a hidden page are
     // no switch the owner waits on, and send nothing
     const t0 = !why.length && S.lastTab && (S.project ? S.tab : 'adopt') !== S.lastTab && !document.hidden ? performance.now() : null;
-    // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Guard header on a direct render, `all` and the key `guard` only
+    // NORN-UI-NAV: a pulse = the strip only. dash-speed S11d: the Slop header part on a direct render, `all` and the key `slop` only
     // a strip-only poke's read is shared (joinable): a tap while it is out joins it as it joins a page render's (CI 48668431867: a state
     // event pokes only the strip of a page whose keys lack 'state', and the tap sent a second /api/strip)
-    const re = refetchFor(S.tab, why, S.sub); if (!re.page) { if (guardDue(why)) guardHeader(); if (re.strip) await header(shared, true); return; }
+    const re = refetchFor(S.tab, why, S.sub); if (!re.page) { if (slopDue(why)) slopHeader(); if (re.strip) await header(shared, true); return; }
     const keep = mayKeep(why, force); if (!keep) S.shown = null;   // S11d: a direct, forced or record-poked render always paints, and so does any render after it (S.shown: the reads the last
     // paint used; not S.painted, paintMain's html that keeps the code map's frame - one field for both repainted the map on every render)
     if (!why.length) sched.drop();   // dash-latency: this direct render's fetches leave after the waiting pokes, so they cover them (one strip fetch)
@@ -327,10 +307,10 @@ async function render(force = false, why = []) {
     const tab = S.project ? S.tab : 'adopt';
     if (S.setReview && tab !== 'settings') invalidateReview(S, $);
     if (tab === 'settings' && S.setProject !== S.project) { discardSettings(); S.setProject = S.project; }
-    const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
+    const want = loadTab(tab, S.project, pg, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, limit: S.subLimit, case: S.case, file: S.codeFile, dwarf: S.dwarf, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading, laneShow: S.laneShow, place: S.place });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
-    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (guardDue(why)) guardHeader();
+    step('render:header'); const hd = header(g, keep).catch(e => err('Status failed: ' + e.message)); if (slopDue(why)) slopHeader();
     S.tab = tab;
     // dash-speed S11e (Q-b-164 held-off): a direct render to another page this one painted before paints that page's last content at
     // once, under #main[data-stale] with its controls off (staleMark), then waits on the fresh read; that paint (or the 304's) clears the
@@ -342,7 +322,7 @@ async function render(force = false, why = []) {
     if (seq !== S.renderSeq) return;
     // S11d: a stream render whose page reads were all 304 (the objects the last paint used) on the same tab and view paints nothing:
     // the scroll, the focus and the drafts stay as they are. Not while the page shown still waits on its parts (S.last.parts_loading:
-    // partsFetch failed, or its paint was dropped): this repaint is what calls partsFetch again (CI 47704699669: Slop › To fix stayed
+    // partsFetch failed, or its paint was dropped): this repaint is what calls partsFetch again (CI 47704699669: a view stayed
     // "loading" 20 s, every stream render a 304 that painted nothing)
     const shown = { key: `${S.project}|${S.tab}`, reads };
     if (keep && !S.last?.parts_loading && samePaint(S.shown, shown)) { S.lastTab = S.tab; staleMark(false); err(''); document.body.dataset.ready = S.tab; return; }
@@ -354,7 +334,7 @@ async function render(force = false, why = []) {
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; if (S.tab !== 'settings') { staleMark(false); S.mainKey = hk; } paintMain(d); S.shown = shown;   // S.shown after the paint: a paint that threw is never "the same" as the next
     if (S.tab !== 'settings') { S.held.delete(hk); S.held.set(hk, d); if (S.held.size > 8) S.held.delete(S.held.keys().next().value); }   // S11e: the last 8 pages painted, the oldest out first
     if (t0 !== null && S.tab !== 'settings' && !was) play([$('#main')], 'swap');   // S14: a tab switch fades the new page in (after its paint: no old data shown first)
-    if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
+    if ((S.tab === 'context' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a rule's home / a finding opens its line
     // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
     // record / question is marked on every paint, so a live repaint keeps the mark (no page CSS for it in this stage: the inline accent bar)
@@ -373,8 +353,8 @@ async function render(force = false, why = []) {
 // #main (the Adopt answers / path / line ticks, a list filter ...) is kept in S.drafts at each
 // keystroke and put back after the paint, with the focus and the caret. A draft outlives a tab switch; the action that sends it
 // drops it (draftDrop). A control whose value is already rendered from S keeps only its focus and caret: the roadmap filters
-// (S.rm), the settings search and rows (S.setQ, the Settings diff), action checkboxes (data-act / data-fx-key).
-const DRAFT_SKIP = '[data-rmf], [data-set-search], [data-key], [data-act], [data-fx-key]';
+// (S.rm), the settings search and rows (S.setQ, the Settings diff), action checkboxes (data-act).
+const DRAFT_SKIP = '[data-rmf], [data-set-search], [data-key], [data-act]';
 const draftEl = el => !!el?.matches?.('#main textarea, #main input:not([type=button],[type=submit],[type=hidden],[type=file])');
 const ticked = el => el.type === 'checkbox' || el.type === 'radio';
 function draftKey(el) {   // its id, else its name + data-* keys under the nearest id (a versioned card's data-sha too: a new version drops the tick)
@@ -445,7 +425,6 @@ function paintMain(d) {
   for (const id of edits) { const w = document.getElementById(id)?.closest('details.dwedit'); if (w) w.open = true; }
   if (fx) { const q = document.querySelector(fxSel); if (q) { q.focus(); q.setSelectionRange(...fx); } }   // a filter box keeps its focus and caret
   if (S.tab === 'roadmap') document.documentElement.style.setProperty('--rm-top', ($('header')?.offsetHeight || 0) + 'px');   // S2b: the board's heads stick under the header
-  if (S.tab === 'slop' && S.findScroll && $('#main .grow.hit')) { S.findScroll = false; $('#main .grow.hit').scrollIntoView({ block: 'center' }); }   // &finding=: its row, once its part has painted
   if (S.tab === 'roadmap' && S.rmJump && S.rm.item) { S.rmJump = false; document.getElementById('rm-' + (S.rm.proj ? S.rm.proj + '.' : '') + S.rm.item)?.scrollIntoView({ block: 'center' }); }
   enterNew(host, had);
 }
@@ -696,7 +675,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 const ACTS = pageActions(useCount);
 const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
 const C = { S, render, get, post, $, go: goTo, act, err, step, tabUrl, sanitize, openStream, openSrc, ridGo, moreShow, reloadKeep, picView, dvOpen, pausePaint,
-  lanesRepaint, runsRepaint, F, feedGo: (p, r) => feedGo(p, r), fxKeys, fxCount, fxPaint,
+  lanesRepaint, runsRepaint, F, feedGo: (p, r) => feedGo(p, r), fxPaint,
   adoptGo, loadProjects, paintMain, draftDrop, rmSet, openRmEd, submitRmEd,
   cwin, cwDrop: id => cwin.drop(id), chatBox, draftNote, pickNow, chatSend, chatOut, chatView, dirSend, dirOut, paintDup,
   settingsOpen, settingsClose, discardSettings, setFilter, dirty, choose, reachCheck, reachShow, remotePair, remoteTurn,
@@ -939,7 +918,7 @@ const wkOrder = () => S.projects.map(p => p.name);
 // header-agents S8: the synced homes' lines fold to their sign (base.css .fold) below 1280 px and where the header has no room for them: the Check-ins
 // buttons then run out of their box, over the phone icon. Measured, since the project's name, the lane and the look decide how much it takes
 function foldSynced() { const c = $('#workers').classList, b = $('#ckbox'); c.remove('fold'); c.toggle('fold', innerWidth < 1280 || b.scrollWidth > b.clientWidth); }
-{ const room = new ResizeObserver(() => setTimeout(foldSynced)); for (const q of ['header', '#orc']) room.observe($(q)); }   // the window, the docked chat, the look; the orc comes with the guard's answer. Not in the observer's own step: a fold changes the height it watches
+{ const room = new ResizeObserver(() => setTimeout(foldSynced)); for (const q of ['header', '#orc']) room.observe($(q)); }   // the window, the docked chat, the look; the orc comes with the Slop header's answer. Not in the observer's own step: a fold changes the height it watches
 function paintWorkers() {
   const w = $('#workers'), t = document.createElement('template'); if (!w) return;
   if (S.wkPanel && S.wkFrom?.project !== S.project) { S.wkPanel = null; S.wkFrom = null; }   // header-agents S9: a project change closes the panel

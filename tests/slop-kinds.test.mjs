@@ -12,7 +12,6 @@ import { masked, commentsIn } from '../engine/lib/slop/lang/index.mjs';
 import { depsOf } from '../engine/lib/slop/kinds.mjs';
 import { eslintConfig, astGrepOut } from '../engine/lib/slop/tools.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 
@@ -211,9 +210,6 @@ test('S6 places: K9, K10 and K27 carry every place they name as data; msg and fi
   fs.mkdirSync(path.join(state, 'code')); fs.writeFileSync(path.join(state, 'code', 'signals.json'), JSON.stringify({ sha: 'abcdef012345', at: '2026-01-02T00:00:00.000Z', basis: 'measured', files: fx.signals }));
   assert.deepEqual(run('K27', fx, { state }), [{ file: 'src/a.mjs', fp: '5d368a47786ff0a4', places: [p('src/a.mjs'), p('src/b.mjs')],
     msg: 'src/a.mjs usually changes with src/b.mjs (5 of 6 landings); src/b.mjs is not in this branch (measured from git at abcdef012345)' }]);
-  // the Slop page's rows (guardRows): a held block lists the places the finding carries; one naming none has its own
-  const one = { rule: 'K1', file: 'engine/lib/c.mjs', line: 4, msg: 'x', fp: 'f0' }, rows = guardRows({ holds: [{ branch: 'feat/x', blocks: [{ rule: 'K10', ...k10[1] }, one] }] });
-  assert.deepEqual(rows.map(r => [r.id, r.places]), [['S-05d4d625363da5af', k10[1].places], ['S-f0', [p('engine/lib/c.mjs', 4)]]]);
 });
 // slop-env-ci S1 (DEC-a-843): K21 sees a read through another name for the environment in the same file - a copy (`{ ...process.env }`,
 // also a filtered one, mergeq's runGate), a reference (`const e = process.env`) and a destructuring - and nothing new on an object that

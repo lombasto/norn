@@ -16,7 +16,7 @@ import { locReport, formatLoc } from './loc.mjs';
 import { readGrowth, growthLimit, growthWords } from './growth.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { dailyReport } from './daily.mjs';
-import { CHOP, chopsOf, chopOnItsWay, chopWait, lookForChop, skipChop, startChop, dailyChop } from './chop.mjs';
+import { CHOP, chopsOf, chopOnItsWay, wayWords, chopWait, lookForChop, skipChop, startChop, dailyChop } from './chop.mjs';
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 import { metaCli } from '../checkins.mjs';
@@ -104,7 +104,7 @@ function ruleCmd(f, project, state, { env, out, err }) {
 /** `norn slop chop`: the next target and what holds it; --start and --skip act on it (the Slop page's two buttons are this command too) */
 function chopCmd(f, p, state, { env, out, err, cli }) {
   const no = w => { err(`refused: ${w}`); return 3; }, by = f.as || env.META_ROLE || 'owner', on = f.start && chopOnItsWay(state, chopsOf(state).started);
-  if (on) return no(`one at a time: ${on.lane} is still on its way`);
+  if (on) return no(wayWords(on));
   const look = lookForChop(p, state), t = look.target, next = l => (l.target ? `next: ${l.target.words}` : 'no target');
   if ((f.start || f.skip) && (!t || (f.target ?? t.key) !== t.key)) return no(next(look));
   if (f.start) { const r = startChop(p, state, look, { by, cli }); if (!r.run) return no(r.why); out(`${r.lane}: queued (${r.run}): ${t.words}`); return 0; }

@@ -218,7 +218,7 @@ test('check 17: a closed lane named in brackets is where a rule comes from, no f
   w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Wait for a task you started: its run ends with no result (old-lane-7 RUN-296 (the second), 2026-11-19). Record the result.', '- Never leave a lock behind (one held the merges for an hour,',
     '  old-lane-7 RUN-9), and say who holds it.', '- Rebase on old-lane-7 first (it is long).', '- Merge in two steps: a) old-lane-7, b) the rest.', '- Say it once (it was told', '  to old-lane-7 and', '  its merge run), then stop.', '- A bracket that nobody closes (as here', '- hides no line after it: old-lane-7.', ''].join('\n'));
   const xs = by(staticChecks(discover(p, { home, git: false }), { project: p, home, items }), 17).filter(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md'));
-  assert.deepEqual(xs.map(x => [x.places[0].line, x.fix.action, x.fix.ways]), [5, 6, 11].map(n => [n, "take the lane's name out, or move the line to the lane's notes if it is only about that lane", ["Take the lane's name out", 'Move it: it is only about that lane']]));
+  assert.deepEqual(xs.map(x => [x.places[0].line, x.fix.action]), [5, 6, 11].map(n => [n, "take the lane's name out, or move the line to the lane's notes if it is only about that lane"]));
 });
 
 // "13 never line(s): bind the rule with a hook" counted a line that only says where the rule stands
@@ -238,7 +238,7 @@ test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-impo
   w(path.join(root, 'engine', 'lib', 'x.mjs'), '// x\n'); w(path.join(root, 'web', 'app.js'), '// app\n');
   const p = { name: 'h', root: fwd(root), state }, f = staticChecks(discover(p, { home, git: false }), { project: p, home });
   const one = (n, re) => { const xs = by(f, n).filter(x => !re || re.test(x.places[0].file)); assert.equal(xs.length, 1, `check ${n}`); return xs[0]; };
-  for (const n of [24, 25, 26, 27, 28]) assert.ok(CHECKS[n].title.includes(['rule-in-note', 'note-no-index', 'note-imported', 'nested-misplaced', 'nested-not-delivered'][n - 24]), `check ${n} carries its plan name`);
+  for (const n of [24, 25, 26, 27, 28]) assert.ok(CHECKS[n].includes(['rule-in-note', 'note-no-index', 'note-imported', 'nested-misplaced', 'nested-not-delivered'][n - 24]), `check ${n} carries its plan name`);
   const rin = one(24);
   assert.match(rin.places[0].file, /docs\/agents\/a\.md$/); assert.equal(rin.places[0].line, 3); assert.match(rin.fix.action, /move the rule/);
   assert.match(one(25).places[0].file, /docs\/agents\/b\.md$/);
@@ -277,7 +277,7 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.match(html, /id="ins-findings"/);
   // DEC-273: one row per file x check (count + the check's title), its lines in an expandable list - not one row per line
   const groups = new Set(v.findings.flatMap(f => f.places.filter(q => q.file).map(q => `${q.file}|${f.check}`)));   // listed under every file it has a place in
-  assert.equal((html.match(/class="insgroup/g) || []).length, groups.size);
+  assert.equal((html.slice(html.indexOf('id="ins-findings"'), html.indexOf('id="ins-suggest-card"')).match(/class="insgroup/g) || []).length, groups.size);
   assert.ok(groups.size < v.findings.length, 'the toy has a check with several lines in one file');
   assert.match(html, /<details class="insgroup[^"]*"><summary>[\s\S]*?C\d+[\s\S]*?<\/summary>/);
   assert.ok(v.findings.every(f => f.surface), 'each finding carries its check title');

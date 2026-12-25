@@ -9,7 +9,7 @@
 export const TYPES = { js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2', png: 'image/png' };
 export const typeOf = f => TYPES[f.split('.').pop()];
 export const SERVED = {
-  root: ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'guardparts.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs',
+  root: ['ui.mjs', 'docs.mjs', 'prose.mjs', 'ledger.mjs', 'adopt.mjs', 'home.mjs', 'shell.mjs', 'cells.mjs', 'cards.mjs', 'widgets.mjs', 'insparts.mjs', 'subviews.mjs', 'docparts.mjs', 'activity.mjs', 'testparts.mjs', 'srchistory.mjs', 'diffview.mjs', 'goto.mjs', 'confirm.mjs', 'chatview.mjs', 'cwindow.mjs',
     'icons.mjs',   // cw-looks B1: the one icon set (shell.mjs's page bar, cwindow.mjs's window)
     'usecount.mjs',   // RM-a-95 S2: the page's own use counter
     'pics.mjs',   // pictures-view S2: the one picture strip

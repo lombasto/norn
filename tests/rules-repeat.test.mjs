@@ -56,7 +56,7 @@ test('near copies of one directive: the card asks to fold them into the newest, 
   assert.match(c[0].why, /^the same directive said 3 times \(DIR-3, DIR-7, DIR-12\)/);
   assert.match(c[0].why, /fold them into DIR-12/i);
   assert.doesNotMatch(c[0].why, /Make it|still broken/);
-  assert.deepEqual(c[0].fix.ways, ['Fold into DIR-12', 'Keep them apart']);
+  assert.match(c[0].fix.action, /supersede the older by DIR-12; one directive stays$/);
   assert.match(c[0].fix.patch, /norn rec supersede DIR-3 --by DIR-12/);
   assert.match(c[0].fix.patch, /norn rec supersede DIR-7 --by DIR-12/);
   assert.match(c[0].approve, /^Fold \(advisory A-[0-9a-f]+, the repeat detector\): the same directive said 3 times/);

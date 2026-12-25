@@ -5,7 +5,7 @@ import { findingCount, filesAbove } from './docparts.mjs';
 import { whoLoads } from '../lib/instrwords.mjs';
 
 export const INS_PARTS = ['files', 'repeats', 'findings', 'hints', 'suggest', 'items'];
-// suggest 30 = the Tighten list's length; hints / findings: the first 60 / 120 (Slop lists every finding)
+// what the checks page draws of a list: the first 30 of the tightening candidates (the most tokens saved first), 60 hints, 120 findings; each part carries the full count
 // context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
 // items of each launch profile (the card "Loaded, never called"; the rest counted, and in the figures)
 export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 };
@@ -52,16 +52,15 @@ export function insPart(v, name, { role = null } = {}) {
 /** [id, label]: the 4 sub-views of Context (the stop rule: never a fifth) */
 export const CONTEXT_SUBS = [['role', 'Per role'], ['file', 'Per file'], ['growth', 'Growth'], ['checkins', 'Check-ins per day']];
 /** the parts each Context view loads beyond the summary (checks = the page one link away, not a sub-view) */
-// META-UX-BUILD S5: hints and suggest (Tighten) are Slop rows now - the checks page no longer loads them
 // context-breakdown S2: Per role loads each drawn role's items part; the name carries its query (the loader asks for &part=<name>)
 export const ITEM_ROLES = ['chat', 'checkin', 'worker', 'merge'];
-export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => !['hints', 'suggest', 'items'].includes(k)) : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
+export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => k !== 'items') : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
 const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // Per file: which files to look at first, and what to do about each. A file's cost per day = the scan's tokens_day, the figure the Docs
 // reader prints too; its findings are the ones that reader shows. Advice is plain: one line per problem, the worst first.
 export const FILE_BUDGET = 3000;   // a file every session loads, past this many tokens, is a candidate to slim (audit.mjs AUDIT_BUDGET_TOKENS)
 export const perDay = r => r.tokens_day ?? 0;
-/** a file row -> [{ sev: bad | warn | idle, text, go?, finding? (the Slop row it opens at) }] (empty = nothing to do); days = the view's
+/** a file row -> [{ sev: bad | warn | idle, text, checks? (true: the checks page lists them) }] (empty = nothing to do); days = the view's
  *  stale_days (r.stale counts paragraphs by age or by a cited record: no measure says whether a run read one) */
 export function fileAdvice(r, days = 30) {
   const out = [], st = r.standing_tokens ?? r.tokens ?? 0;
@@ -69,9 +68,9 @@ export function fileAdvice(r, days = 30) {
   if (r.generated && ['drift', 'missing', 'unmanaged'].includes(r.drift)) out.push({ sev: 'bad', text: 'a generated copy out of sync with its source: regenerate it' });
   if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `${whoLoads(r)} loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
-  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
-  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.finding });
-  if (r.hints) out.push({ sev: 'idle', text: `${r.hints} lint hint${r.hints > 1 ? 's' : ''}`, go: 'slop', finding: r.slop?.hint });
+  if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} older than ${days} days and not confirmed, or citing a replaced record: confirm or delete ${r.stale > 1 ? 'them' : 'it'}`, checks: true });
+  if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''}`, checks: true });
+  if (r.hints) out.push({ sev: 'idle', text: `${r.hints} lint hint${r.hints > 1 ? 's' : ''}`, checks: true });
   return out;
 }
 const SEV_W = { bad: 3, warn: 2, idle: 1 };

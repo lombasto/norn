@@ -1,6 +1,5 @@
-// META-BETA-PREP (DIR-52): ONE per-project switch turns all of SloppaChoppa off - no run-end check, no merge hold, no code rows in
-// the Guard, no orc in the header / Guard / pop-ups (the Guard stays a plain list with a plain count). Temp git repos, sandboxed HOME,
-// the fake executor.
+// META-BETA-PREP (DIR-52): ONE per-project switch turns all of SloppaChoppa off - no run-end check, no merge hold, no daily report, no orc in
+// the header and no pop-up; its page says that it is off. Temp git repos, sandboxed HOME, the fake executor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +11,7 @@ import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { tickSlop } from '../engine/lib/slop/daily.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { guardGet, guardPage } from './helpers/guard-page.mjs';
+import { renderTab } from '../engine/dash/ui.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -100,35 +99,26 @@ test('off: no daily slop report from the tick and no SloppaChoppa line in the di
   assert.ok(digest(state, { ...p, policy: {} }, { now: Date.now(), dlv: [] }).sections.slop, 'on: the hold line is there');
 });
 
-test('off: /api/guard has no code rows and says slop off; the Guard page is a plain list with a plain count, no SloppaChoppa', { timeout: 60000 }, async () => {
-  // CI-47683043985: no instruction scan in this test's life (insTtlMs Infinity: the first scan too - its at is 0, so any finite ttl
-  // starts it). The counts below are the hold and the model advice only; a scan landing mid-test (a fast runner) added its findings to them.
+test('off: the header part says so and names no held branch, the Slop page says how to switch it on; on again, the hold shows', { timeout: 60000 }, async () => {
+  // no instruction scan in this test's life (insTtlMs Infinity: the first scan too - its at is 0, so any finite ttl starts it): CI-47683043985
   const f = await fixture({ project: { policy: { lanes: {}, slop: { enabled: false } } }, dash: { insTtlMs: Infinity } });
+  const part = async name => (await f.get(`/api/slop?project=kestrel&part=${name}`)).data, head = async () => { const h = await part('header'); return [h.slop, h.chips.filter(c => c.run).map(c => c.why)]; };
+  const page = async () => renderTab('slop', { ...(await part('growth')), sub: 'growth' }, { project: 'kestrel', look: 'norn', art: true });
   try {
     writeHold(f.pa.state);
-    let g = await guardGet(f, 'header');   // guard-speed S2b: the rows as the header reads them, the counts from Per type, the page from its parts
-    assert.equal(g.slop, false);
-    assert.ok(!g.rows.some(r => r.type === 'code'), 'no slop rows');
-    assert.ok(!(await guardGet(f, 'types')).types.rows.some(t => t.type === 'code'), 'no code type in the counts either');
-    const html = await guardPage(f, { project: 'kestrel', look: 'norn', art: true });
-    assert.ok(!/SloppaChoppa|orc-|slop-popups/.test(html), 'no orc, no pop-up line, no SloppaChoppa words');
-    // bddb2b4c (ui-spend-slop): the page has no banner (slop-orc) and no plain-list card (slop-plain), on or off; the count is Per type's
-    for (const id of ['slop-count-types', 'slop-rows']) assert.ok(html.includes(`id="${id}"`), id);
-    assert.match(html, /id="slop-count-types"><h2>Open per type <span class="mute small">1 open finding · /, 'a plain count: the hold is not counted');
+    assert.deepEqual(await head(), [false, []]);
+    const off = await page(); assert.match(off, /id="slop-off"/); assert.doesNotMatch(off, /orc-/);
     const v = (await f.get('/api/settings?project=kestrel')).data;
     const r = await f.post('/api/settings', { project: 'kestrel', version: v.version, changes: { 'policy.slop.enabled': true } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    g = await guardGet(f, 'header');
-    assert.equal(g.slop, true);
-    assert.ok(g.rows.some(r => r.type === 'code'), 'on again: the recorded finding shows');
-    assert.equal((await guardGet(f, 'types')).types.rows.find(t => t.type === 'code').open, 1);
-    assert.match(await guardPage(f), /id="slop-S-fp1"[^]*id="slop-count-types"><h2>Open per type <span class="mute small">2 open findings · /, 'on again: the finding has its row and its count');
+    assert.deepEqual(await head(), [true, ['K15: merge debris']]);
+    assert.doesNotMatch(await page(), /id="slop-off"/);
   } finally { await f.done(); }
 });
 
-test('off: the header orc and every pop-up stay away (index.html reads the one switch from /api/guard)', () => {
+test('off: the header orc and every pop-up stay away (index.html reads the one switch from the header part)', () => {
   const html = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'dash', 'index.html'), 'utf8');
-  assert.match(html, /function paintOrc\(\) \{[^}]*b\.hidden = !g \|\| g\.slop === false/, 'the header orc hides when off');
-  assert.match(html, /function popUp\(\) \{\s*const g = S\.guard; if \(!g \|\| g\.slop === false\) return;/, 'no pop-up when off');
-  assert.match(html, /function callUp\(\) \{\s*if \(S\.guard\?\.slop === false\) return;/, 'no call-up when off');
+  assert.match(html, /function paintOrc\(\) \{[^}]*b\.hidden = !g\?\.slop \|\| /, 'the header orc hides when off');
+  assert.match(html, /function popUp\(\) \{\n[^\n]* day = slop && mayAppear\(/, 'no pop-up when off');
+  assert.match(html, /function callUp\(\) \{ if \(ORC\.on\(\)\) ORC\.hide\(\); else if \(S\.slopHead\?\.slop\) ORC\.show\(/, 'no call-up when off');
 });

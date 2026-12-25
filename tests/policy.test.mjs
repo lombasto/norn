@@ -160,18 +160,18 @@ test('dwarves S5b: policy.crew.memory - default off; a yes / no Settings row rig
   assert.equal(crewMemoryOn({}),false,'missing = the default (off)'); assert.equal(crewMemoryOn({crew:{memory:true}}),true); assert.equal(crewMemoryOn({crew:{memory:'yes'}}),false,'only true turns it on');
 });
 
-// RM-b-33 S1 (owner DIR-b-5): the header mood - its top end, three edges (% of the top) and the colour switch, one Settings sub (voice/mood)
-test('the mood settings save and read back: policy.voice.mood_top, the three edges, policy.voice.mood_colour; edges not strictly rising, or the top edge at or past 100, are refused',()=>{
-  const keys=['policy.voice.mood_colour','policy.voice.mood_top','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
+// RM-b-33 S1 (owner DIR-b-5): the header mood - three edges (% of the growth limit) and the colour switch, one Settings sub (voice/mood)
+test('the mood settings save and read back: the three edges and policy.voice.mood_colour; edges not strictly rising, or at 0, are refused; the settings of the old open-findings count are gone',()=>{
+  const keys=['policy.voice.mood_colour','policy.voice.mood_uneasy','policy.voice.mood_angry','policy.voice.mood_furious'];
   for(const k of keys){const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['voice','mood']);assert.equal(scopeOf(k),'project');assert.match(s.readers[0],/^dashboard header /,k+' names its reader');}
   const b=merged(budget(),policy()),view=settingsView(b);
-  assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,100,25,50,75],'the defaults fill a missing policy block');
-  const r=applySettings(b,{'policy.voice.mood_top':40,'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':90,'policy.voice.mood_colour':false});
-  assert.deepEqual(r.policy.voice,{popups:'off',daily_cap:3,mood_colour:false,mood_face:true,mood_frenzy:true,mood_top:40,mood_uneasy:10,mood_angry:30,mood_furious:90});
-  assert.throws(()=>applySettings(b,{'policy.voice.mood_angry':25}),e=>e.status===400&&/rise/.test(e.message),'an edge equal to the one below');
-  assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':60}),e=>e.status===400,'an edge above the next');
-  assert.throws(()=>applySettings(b,{'policy.voice.mood_furious':100}),e=>e.status===400,'the top edge at 100');
-  assert.throws(()=>applySettings(b,{'policy.voice.mood_top':0}),e=>e.status===400);
+  assert.deepEqual(keys.map(k=>view.find(x=>x.key===k).value),[true,50,75,100],'the defaults fill a missing policy block');
+  const r=applySettings(b,{'policy.voice.mood_uneasy':10,'policy.voice.mood_angry':30,'policy.voice.mood_furious':120,'policy.voice.mood_colour':false});
+  assert.deepEqual(r.policy.voice,{popups:'off',mood_colour:false,mood_face:true,mood_frenzy:true,mood_uneasy:10,mood_angry:30,mood_furious:120},'an edge may be past the limit');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_angry':50}),e=>e.status===400&&/rise/.test(e.message),'an edge equal to the one below');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':80}),e=>e.status===400,'an edge above the next');
+  assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':0}),e=>e.status===400);
+  for(const k of ['policy.voice.mood_top','policy.voice.daily_cap','policy.fixer.batch'])assert.ok(!SETTINGS.some(x=>x.key===k),k);
 });
 
 // RM-b-33 S2: his header face follows the band - one switch beside the colour, in the same sub, read by the dashboard header
