@@ -238,8 +238,8 @@ const RE = { fence: /^([ \t]*)(`{3,}|~{3,})(.*)$/, head: /^ {0,3}#{1,6}(?:[ \t]|
   item: /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/, quote: /^ {0,3}>/, tsep: /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/ };
 const indentOf = l => l.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
 const blank = l => !l.trim();
-/** a file's lines as the reader numbers them: a final newline ends the last line, it opens no empty one */
-export const fileLines = text => { const ls = String(text ?? '').split(/\r?\n/); if (ls.length > 1 && ls.at(-1) === '') ls.pop(); return ls; };
+/** a file's lines as the reader numbers them: a final newline ends the last line, it opens no empty one; an empty file has none */
+export const fileLines = text => { const ls = String(text ?? '').split(/\r?\n/); if (ls.at(-1) === '') ls.pop(); return ls; };
 
 /** lines -> [{ kind (blank | heading | para | item | quote | table | rule | mark | code), line, end, depth, lang?, indent? }] in file order */
 export function lineUnits(lines) {

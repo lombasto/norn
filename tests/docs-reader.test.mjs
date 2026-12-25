@@ -68,6 +68,7 @@ const SIXTY = ['---', 'name: fixture', 'description: every unit kind', '---', '#
 test('line units: every line of the file in exactly one unit, in order, joined back the file; nested items keep their depth, a fence in a list, frontmatter', () => {
   const lines = fileLines(SIXTY), u = lineUnits(lines);
   assert.equal(lines.length, 60, 'a final newline opens no 61st line');
+  assert.deepEqual(['', '\n', 'a', 'a\n', null].map(x => fileLines(x).length), [0, 1, 1, 1, 0], 'an empty file has no line');
   assert.deepEqual(u.flatMap(x => Array.from({ length: x.end - x.line + 1 }, (_, i) => x.line + i)), Array.from({ length: 60 }, (_, i) => i + 1), 'each line once, in order');
   assert.equal(u.map(x => lines.slice(x.line - 1, x.end).join('\n')).join('\n') + '\n', SIXTY, 'the units put back together are the file');
   const at = n => u.find(x => x.line === n);
