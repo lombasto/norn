@@ -194,6 +194,15 @@ for (const after of ['decision', 'directive', 'brief', 'link']) test(`interrupte
   assert.ok(p.parts.every(x => x.status === 'skipped' || x.applied?.sha === x.sha));
 });
 
+test('apply on home b: the first task\'s lane is linked as b\'s on an item that home a has already', async () => {
+  const s = sample(), a = path.join(s.b, 'home-a'), to = path.join(s.state, 'homes', 'a'), W = data => record(a, { kind: 'item', ev: 'create', by: 'owner', data }, { views: false }).id;
+  for (const [d, id] of [[a, 'a'], [s.state, 'b']]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a' })); }
+  const theirs = W({ kind: 'item', title: 'Export to CSV', parent: W({ kind: 'theme', title: 'T' }), links: [] });
+  fs.mkdirSync(to, { recursive: true }); for (const f of ['home.json', 'roadmap.jsonl']) fs.copyFileSync(path.join(a, f), path.join(to, f));
+  adoptStart(s.state, { project: s.load(), by: 'owner' }); adoptDecide(s.state, { part: 'first', verdict: 'approve', pick: proposalOf(s.state).parts.find(x => x.id === 'first').lines[0].id, by: 'owner' });
+  await adoptApply(s.state, { project: s.load(), by: 'owner', metaRoot: s.b });
+  assert.deepEqual(readEvents(recordsFile(s.state, 'item')).filter(e => e.ev === 'link').map(e => [e.id, e.data.links]), [[theirs, ['lane:b/export-to-csv']]]);
+});
 test('apply: roadmap -> RM records (migration, legacy_by), RULES.md + rules_read_whole, merge.gate, profile DEC, first-task lane; the repo is untouched; a second adoption adds 0', async () => {
   const s = sample(), head = git(s.root, 'rev-parse', 'HEAD');
   adoptStart(s.state, { project: s.load(), by: 'owner' });
