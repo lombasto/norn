@@ -289,6 +289,16 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   return { lane: B, into: K, since_run, file: fwd(file), sources: sources.map(({ text: _t, ...s }) => s), moved, linked, lane_before: was, lane_after: after,
     ...(links_refused.length ? { links_refused } : {}), ...(refusedWhy ? { archive_refused: refusedWhy.slice(0, 300) } : {}), branch: f.branch, tip: f.tip, commits_n: f.commits.length, commits: f.commits.slice(0, 20), keep_worktree: f.keepWt };
 }
+/** the links the fold (its args a) added taken off -> the words for each that stays */
+function unlinkFolded(state, a, by) {
+  const { items } = loadRoadmap(state), stays = [];
+  for (const id of a.linked || []) {
+    const it = items[id], waits = it?.pending?.find(e => e.ev === 'link');
+    if (it?.links.includes(`lane:${a.into}`)) setLink(state, id, `lane:${a.into}`, false, by);
+    else if (waits) stays.push(`${id}: its link to lane ${a.into} waits for home ${waits.primary} and stays - take it off once that home has answered`);   // a link that no item holds yet cannot be taken off (records.mjs)
+  }
+  return stays;
+}
 /** SPEC 4A.4 undo of an applied fold (its args a): B unarchived or unparked, the moved runs that have not started withdrawn and B's own
  *  queued again from their kept specs, the links the fold added taken off; the prompt line goes with the undone action, the fold file stays
  *  (a copy) -> the words for what stays */
@@ -309,12 +319,7 @@ export function undoFold(state, a, { col, by }) {
     record(state, { kind: 'run', ev: 'withdraw', id: m.to, by, data: { intent: { kind: 'superseded', run: next }, why: `fold undone (${col})`, next } });
     out.push(`${m.from} queued again on lane ${a.lane} as ${next}`);
   }
-  const R = loadRoadmap(state);
-  for (const id of a.linked || []) {
-    const it = R.items[id], waits = it?.pending?.find(e => e.ev === 'link');
-    if (it?.links.includes(`lane:${a.into}`)) setLink(state, id, `lane:${a.into}`, false, by);
-    else if (waits) out.push(`${id}: its link to lane ${a.into} waits for home ${waits.primary} and stays - take it off once that home has answered`);   // a link that no item holds yet cannot be taken off (records.mjs)
-  }
+  out.push(...unlinkFolded(state, a, by));
   if (a.tip && a.keep_worktree && git1(a.keep_worktree, ['merge-base', '--is-ancestor', a.tip, 'HEAD']) !== null)
     out.push(`a run on lane ${a.into} already merged ${a.branch ?? a.lane}: the merge commit stays; lane ${a.lane} continues from its own branch`);
   return out;
