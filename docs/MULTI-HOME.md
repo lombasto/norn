@@ -143,6 +143,9 @@ A lane whose branch is predicted to conflict with another home's open branch car
   takes it. The Ledger page has a Homes block (head, last fetch, last record) and a Claims block. `norn runs --homes` lists the other homes' runs.
 - **Roadmap lane links.** On home a, type this home's lane as `lane:x` or `lane:a/x`, and home b's as `lane:b/x`. The link is stored
   the way the item's home types its lanes: its own lanes bare, another home's with the prefix. A lane that is not known here is refused.
+- **A lane handed to the other home.** Park this home's lane with words that name that home, such as `norn rec park L:x --why "home b took
+  this lane over"`; that home then opens its own lane `x`. What this home asks or decides on `x` from then on is about `b/x`, at both homes.
+  A lane that is parked for another reason, or taken up again, stays this home's.
 - **Mail.** `norn mail --to RUN-b-12`, `lane:b/x` or `role:checkin@b` reaches the other home's run, lane or check-in at its next sync
   pass.
 - **The controller's wake.** While it waits on runs, the controller's session keeps `norn wait` (engine/lib/wake.mjs) running in the
