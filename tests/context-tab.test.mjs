@@ -159,7 +159,8 @@ test('Per file: the map groups are its filter chips; every block and every name 
   const page = () => renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false });
   try {
     ctxView.show = 'all';
-    let html = page();
+    let html = page(); const above = [{ path: 'C:/host/CLAUDE.md', tokens: 1400, got: ['2 of 2 workers'] }];
+    assert.deepEqual([html, renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false, above })].map(h => h.match(/<b>measured<\/b> <span class="mute">([^<]*)</)[1]), ['skills and MCP servers, per session', 'skills, MCP servers and the files of folders above, per session']);
     assert.match(html, /class="fchips ctxshow" role="group" aria-label="Files"/);
     for (const [k, n] of [['session', 5], ['role', 1], ['on-demand', 1], ['top', 2], ['all', 7]]) assert.match(html, new RegExp(`data-act="ctx-show" data-show="${k}" aria-pressed="${k === 'all'}">[^<]+<b>${n}</b>`), k);
     assert.match(renderTab('context', { ...s, measured, sub: 'file', rows: [row('one', 'a.md', 'session', 100, { findings: 1 })], parts_loading: false }), / · 1 finding">a\.md</);

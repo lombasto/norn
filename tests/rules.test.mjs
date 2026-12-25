@@ -135,7 +135,7 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   assert.deepEqual(dead(v), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3']]]);
   const more = w(path.join(f.repo, 'rules', 'more.md'), fs.readFileSync(path.join(f.repo, 'rules', 'common.md'), 'utf8').split('\n')[2] + '\n');
   f.p.rules_read_whole.push(more);
-  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
+  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3', 'more.md:1']]], 'the file git holds first');
 });
 
 test('a line that says it is enforced: the writer lock of a worktree is known as what enforces it; a claim the scan finds nothing for says that nothing names it, not that nothing exists', () => {
