@@ -86,7 +86,7 @@ test('a home that only opens PRs: the end opens the lane\'s PR itself (followerP
 
 // the pass says a result once, in the tick's log; the command, asked again by hand, then said "nothing on its path to main" of a lane whose PR is open, and of one GitHub had refused (25 December)
 test('a home that only opens PRs: asked again, norn lane land says the PR it opened, or why there is none, and the tick\'s pass stays silent', () => {
-  const r = rig(), a = r.lane('a', 1), b = r.lane('b', 1), no = args => (args[1] === 'create' ? { code: 1, out: '', err: 'GraphQL: too many pull requests' } : fakeGh()(args));
+  const r = rig(), [, b] = ['a', 'b'].map(n => r.lane(n, 1)), no = args => (args[1] === 'create' ? { code: 1, out: '', err: 'GraphQL: too many pull requests' } : fakeGh()(args));
   const land = (lane, gh) => landLane(r.project, r.state, { lane, leader: { leader: false, why: 'merge leader is a' }, git: ghGit(), gh, door: null, spawnMergeq: spawns() }), gh = fakeGh(), first = land('a', gh).at(-1), n = gh.calls.length;
   assert.match(first, /^a: PR OPENED /); assert.deepEqual(land('a', gh), ['a: PR OPENED https://github.com/o/r/pull/7: lane/a -> o/r main']); assert.equal(gh.calls.length, n, 'its note says it: no gh call');
   const refused = land('b', no).at(-1); assert.match(refused, /^b: NOT OPENED lane\/b: .*too many pull requests/); assert.deepEqual(land('b', no), [refused]);
