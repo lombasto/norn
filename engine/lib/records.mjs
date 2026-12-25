@@ -333,8 +333,8 @@ export function laneHere(it, home, items) {
   return laneNameIn(laneIdIn(l, [home.id, ...lanesOn.get(items)].find(h => means(items[laneIdIn(l, h)])) ?? by), home.id);
 }
 const lanesOn = new WeakMap();   // a fold's items -> the homes with a lane in them
-/** lane x's home gave it to the home of lane y, which has its name: x was put aside before y was made and never taken up again */
-export const gaveAway = (x, y) => { const aside = x?.history.slice(x.history.findLastIndex(h => ['create', 'unpark', 'unarchive'].includes(h.ev)) + 1).find(h => ['park', 'archive'].includes(h.ev)); return !!aside && Date.parse(aside.ts) <= Date.parse(y?.created); };
+/** lane x's home gave it to the home of lane y, which has its name: before y was made x was put aside with words that name that home (a pause is not a gift), and never taken up again */
+export const gaveAway = (x, y) => { const to = new RegExp(`\\bhome ${homePart(y?.id.slice(2))}\\b`, 'i'); return !!x && x.history.slice(x.history.findLastIndex(h => ['create', 'unpark', 'unarchive'].includes(h.ev)) + 1).some(h => ['park', 'archive'].includes(h.ev) && to.test(h.data?.why) && Date.parse(h.ts) <= Date.parse(y?.created)); };
 export const roleAddrIn = (role, h) => `role:${role}${h ? '@' + h : ''}`;   // a role's mail address: role:checkin, or role:checkin@a in a home
 export const roleAddr = (role, stateDir) => roleAddrIn(role, homeOf(stateDir)?.id);
 // The next number of a kind: a home counts its own prefix (the bare home also its bare ids), so RM-47 and RM-a-47 never both
