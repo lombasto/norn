@@ -159,6 +159,11 @@ test('checks 6 and 11: of a CLAUDE.md in git and an AGENTS.md that is not, the s
   assert.deepEqual(said()[1].slice(1), ['MEMORY.md:1 restates AGENTS.md:2', 'git does not hold AGENTS.md: put the rule in a file that it holds; let the memory line point to that']);
   const f = () => staticChecks(discover(p, { home, git: false }), { project: p, home });
   assert.equal(by(f(), 7).find(x => /shadows AGENTS\.md/.test(x.why)).fix.action, 'move shared lines into a file that git holds (it does not hold AGENTS.md); keep only personal ones here');
+  // a CLAUDE.md in git that only imports the file git does not hold: no other checkout has a rule at all
+  w(path.join(repo, 'CLAUDE.md'), '@AGENTS.md\n'); w(path.join(repo, 'CLAUDE.local.md'), '@AGENTS.md\n');
+  assert.deepEqual(by(f(), 9).filter(x => x.severity !== 'count').map(x => [path.basename(x.places[0].file), x.severity, x.why, x.fix.action]),
+    [['CLAUDE.md', 'medium', 'imports @AGENTS.md, which git does not hold: a new lane worktree, CI and other clones load nothing from this line', 'put AGENTS.md in git, or move its rules that still apply into CLAUDE.md']]);
+  fs.rmSync(path.join(repo, 'CLAUDE.local.md')); w(path.join(repo, 'CLAUDE.md'), '# CLAUDE.md\n');
   fs.rmSync(path.join(repo, 'AGENTS.md'));   // the advice followed: check 12 asked for the file back, in a project whose git ignores it
   assert.deepEqual([...by(f(), 11), ...by(f(), 12)], []);
   w(path.join(repo, '.gitignore'), ''); assert.equal(by(f(), 12).length, 1);
