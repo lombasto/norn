@@ -2,9 +2,9 @@
 
 A rule is a data file: an id, a level (`BLOCK`, `WARN`, `TREND`, `LIST`), a kind, that kind's parameters and a fixture with a
 `hit` and a near-miss `miss` (each a base and a head tree). Every rule, a project's own too, carries `explain`: `what` (the finding in plain
-words), `why` (why the rule exists) and `fix` (what to do). A rule without all three does not load. `norn slop check`, the run-end
-resume prompt and the Slop page show it under the finding, with the one way it may stay as it is: the waiver command, or, for a
-finding of the second voice, its author's answer. A finding on a generated
+words), `why` (why the rule exists) and `fix` (what to do). A rule without all three does not load. `norn slop check`, the refusal of
+`norn done` and the run-end resume prompt show it under the finding, with the one way it may stay as it is: the waiver command, or, for
+a finding of the second voice, its author's answer. A finding on a generated
 file (a pack `norn gen` writes, a lock file) or a test fixture says so: its line carries `(generated)` / `(fixture)`, `--json` an
 `origin`, and one more line says what that means for fixing it (generated: fix the generator or its input, not the file; fixture:
 the file is test data on purpose - fix the test or waive). One function decides it from the path: `originOf` in
@@ -294,7 +294,7 @@ run is a finding at the rule's own level.
 | G4 | BLOCK | a chop (its brief has a `Chop:` line, `chop.mjs`) that takes out fewer net code lines than `threshold`; one finding, file `*`. Only `norn done` has the brief: at a door and in `norn slop check` the rule finds nothing | 1 |
 
 A function or file already over that grows a little is not a finding: the daily keeps the standing numbers per day (`series.json`
-`structure`, Slop > By age) and counts each landing's moves (new, crossed, grew, file). The size line is a plain line with no WARN word.
+`structure`, Slop > Growth) and counts each landing's moves (new, crossed, grew, file). The size line is a plain line with no WARN word.
 G1's fingerprint is its file and function name (an unnamed one: its first line), not its numbers, so a waiver outlives an edit of the
 body; G2's is the file; G3's the branch. Their share of merges: `norn slop replay G1 --as G1,G2,G3 --last 50 --budget`; their new findings in
 30 days: `norn slop rules`.

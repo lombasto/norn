@@ -158,18 +158,18 @@ The dashboard says these words and only these; a count of the same thing comes f
 - **Run** (`RUN-n`): one session of an agent on a lane, from start to end. The Runs page lists them; the status strip's "running" counts
   runs in flight against the caps. **Worker** appears only in the cap names (`max_claude_workers`, `merge_workers`): the most runs at once.
   The Workers box shows the merge slot apart ("merge 1/1"): the merges in it are not counted against `max_claude_workers`.
-- **Needs you**: an inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do.
+- **Needs you**: an inbox row that waits for you - an open question, a curated file to apply, an approval card, a login or setup to do.
   Answered questions (waiting for the next check-in), model advice and an enforce card already
   asked for (its directive exists) are listed in the inbox panel for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the window's bar and its Inbox button, the page
   title, the controller window's "needs you" filter and the project picker all show it (`tests/dash-counts.test.mjs`). Pending chat approvals in the controller thread
   are counted beside it by name ("+ n to approve"). The Roadmap says it of an item only for a linked question among those rows; an item held by a parked lane reads "parked".
-- **Finding**: one open problem a check reports (instruction files, memory, rules, docs, tests, models, code checks). The **Slop** page
-  lists every open finding; "slop" names the page, never a count. A **new finding** is one at warn level (medium or high) first seen
-  since the last baseline - the Slop count, SloppaChoppa's line and his badge all say "new finding". A code finding explains
-  itself (RM-27): under its row, what was found, why the rule exists, what to do, and the waiver path (`norn rec add waiver`). The text
-  is the rule's `explain` in `engine/lib/slop/rules/<id>.json`, the same text `norn slop check` prints; a rule without it does not load.
-- **Hunk**: one proposed edit to one file, shown as a diff (a fixer result or an audit card). A finding can need several hunks; Apply
-  counts hunks, the Slop counts count findings.
+- **Finding**: one open problem a check reports, shown where it is fixed: a file's on Context > Checks and beside its line in Docs, a run's
+  (a code finding that holds its branch, a call the scope hook refused) as a chip on its row and a list in its drawer
+  (`engine/lib/pagechips.mjs`). No page lists them all. What a code finding means and what to do (RM-27) is its rule's `explain` in
+  `engine/lib/slop/rules/<id>.json`, printed under it by `norn slop check` and to the run that must fix it; a rule without it does not load.
+- **Growth**, **chop**: the **Slop** page's words. Growth = the lines of code main gained in 7 days, tests, docs and config apart; SloppaChoppa's
+  badge is its percent of the limit. A chop = one run that takes one piece of old slop out.
+- **Hunk**: one proposed edit to one file, shown as a diff (a curated file or an audit card). Apply counts hunks.
 - **Directive / Decision / Question** (`DIR-n` / `DEC-n` / `Q-n`): the record kinds; the Records page lists the first two.
 
 ## Status colours (UX review 3)
@@ -191,13 +191,13 @@ folded), refresh(p), polled(p), sig(p), close(), share }`; a `path/*` key gets t
 project state says `stateless` (no snapshot primed), one that reads every project `every`; a POST waits in the serial queue unless it
 says `free`; `prime` adds the module's files to a GET's snapshot (`primeFor`: the core's files + every module's prime); another page's
 share is `cx.use(name)`. A key in two modules or a use of a name no module has stops the start. The GETs, by module:
-- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`, `/api/mail` (Records' Mail kind); `routes/records.mjs`: `/api/records` (the list rows),
+- `routes/shell.mjs`: `/api/projects`, `/api/strip`; `routes/inbox.mjs`: `/api/inbox`, `/api/handedit/diff`, `/api/mail` (Records' Mail kind) (and `POST /api/audit`, `POST /api/fixresult`: the tap on an audit's hunk, on a curated file); `routes/records.mjs`: `/api/records` (the list rows),
   `/api/record?id=` (one record whole, its drawer)
 - `routes/lanes.mjs`: `/api/lanes`, `/api/lane`, `/api/branches`, `/api/deliverables`, `/api/plan`; `routes/roadmap.mjs`: `/api/roadmap`
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
 - `routes/controller.mjs`: `/api/home`, `/api/chat/tail` and the chat POSTs (its lines and live events ride `/api/stream`), `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
-- `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/guard?part=` - a part is required (`summary`, `header` - the rows the header, Runs and Settings read -, `fix`, `types`, `rules`, `age`, `sheet`; none or another: 400 naming them) (and `POST /api/slop/rules`: the rule files' Record as found / Accept a hand edit / Undo, lib/slop/rulestore.mjs); `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
-- `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs` (and `POST /api/docs/propose`, free: Docs > Rules' "Propose a guarantor"); `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
+- `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/slop?part=` - a part is required (`growth`, `chops`, `rules`: a view each; `header`: what the page header, Runs and Settings read; none or another: 400 naming them) (and `POST /api/slop/chop`: find, start or skip the next chop, `norn slop chop` in a child; `POST /api/slop/rules`: the rule files' Record as found / Accept a hand edit / Undo, lib/slop/rulestore.mjs); `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
+- `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs` (and `POST /api/curate`: "Curate this file"; `POST /api/docs/propose`, free: Docs > Rules' "Propose a guarantor"); `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
 - `routes/stream.mjs`: `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it)
 - `routes/remote.mjs`: `/api/remote` (and the desktop's `POST /api/remote/pair`, `/revoke`, `/on`, `/off`); `routes/guarantor.mjs`: `POST /api/guarantor`
 - `routes/speed.mjs`: `/api/speed`, `/api/timing`, `/api/test/block` (test only); `routes/files.mjs`: `/` (the page), `/api/token`, the
