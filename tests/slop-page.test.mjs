@@ -1,6 +1,7 @@
 // The Slop page: its three views from what Norn has stored (lib/slop/view.mjs), the parts of GET /api/slop, the chop's three buttons (POST /api/slop/chop: the
 // command `norn slop chop` in a child, a stand-in here), and the header part, which carries the warnings that other pages show in place (lib/pagechips.mjs).
 // The rule table: slop-ruleset.test; the picking of a chop: chop.test; the limit in the queue: growth-limit.test. Sandbox only (the shared dashboard fixture).
+// reads: engine/dash/routes/slop.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

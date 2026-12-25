@@ -21,9 +21,8 @@ export const writeGrowth = (state, g) => writeJson(growthFile(state), g);
 /** the limit in force: 0 = none (not set, or SloppaChoppa off for the project) */
 export const growthLimit = pol => (slopOn(pol) ? Math.max(0, Number(pol?.slop?.growth_per_week) || 0) : 0);
 
-const num = n => n.toLocaleString('en-US');
 /** "+2,081 lines of code on main in 7 d, limit 3,000": the one form of the number (the tick's log, norn slop loc, a held run's term) */
-export const growthWords = (g, limit) => `${g.net > 0 ? '+' : ''}${num(g.net)} lines of code on main in 7 d${limit ? `, limit ${num(limit)}` : ''}`;
+export const growthWords = (g, limit) => `${g.net > 0 ? '+' : ''}${g.net.toLocaleString('en-US')} lines of code on main in 7 d${limit ? `, limit ${limit.toLocaleString('en-US')}` : ''}`;
 
 // a Scope entry can hold code: neither it nor what lies under it is of another class ("tests" is a folder of tests, "engine" one of code)
 const holdsCode = s => [s, `${s}/x`].every(p => classOf(p) === 'code');

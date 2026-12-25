@@ -14,6 +14,7 @@ import path from 'node:path';
 import { gitRun } from './check.mjs';
 import { classOf } from './classes.mjs';
 import { hostWrite, slopChops } from './host.mjs';
+import { num } from './loc.mjs';
 import { mainTip } from './runend.mjs';
 import { symbols } from '../codegraph.mjs';
 import { RANK_FILE } from '../coderank.mjs';
@@ -34,7 +35,7 @@ export const CHOP_KINDS = Object.freeze({ never: 'Never runs', copies: 'Same job
  *  that go when one copy stays; starts: the files that start one program themselves; fixes, fix_share: the landings with a fix in 90 days, and their share
  *  of the file's landings; fix_days: one fixed longer ago has settled */
 export const CHOP = Object.freeze({ copy_tokens: 12, copy_lines: 40, starts: 10, fixes: 8, fix_share: 2 / 3, fix_days: 30, quiet_days: 90, facts: 12 });
-const DAY = 864e5, num = n => n.toLocaleString('en-US'), tick = f => `\`${f}\``, some = (xs, n = CHOP.facts) => [...xs.slice(0, n), ...(xs.length > n ? [`${xs.length - n} more`] : [])];
+const DAY = 864e5, tick = f => `\`${f}\``, some = (xs, n = CHOP.facts) => [...xs.slice(0, n), ...(xs.length > n ? [`${xs.length - n} more`] : [])];
 const names = fs_ => (fs_.length > 3 ? `${fs_.length} files` : `${fs_.slice(0, -1).map(tick).join(', ')} and ${tick(fs_.at(-1))}`);
 
 // ---------- the finders: each -> [{ kind, key (what makes it the same target tomorrow), size, words, facts }] or { why } (it could not look) ----------

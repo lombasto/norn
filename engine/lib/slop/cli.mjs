@@ -117,7 +117,7 @@ function chopCmd(f, p, state, { env, out, err, cli }) {
 }
 
 /** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named), cli: the Norn CLI a chop's run is queued through } */
-export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null, cli = metaCli(META_BIN) } = {}) {
+export function slopCmd(argv, { env = process.env, out, err = console.error, where = () => null, cli = metaCli(META_BIN) } = {}) {
   const verb = argv[0];
   let f;
   try {
