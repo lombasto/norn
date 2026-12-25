@@ -1,8 +1,7 @@
 // Who loads an instruction file, in words, from its scan row (instructions.mjs discover): one set for the pages (Docs, Context) and for `norn instructions`,
 // which said "every session" of a file the pages gave to the check-ins. Pure, no I/O: the browser loads it.
-const fwd = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
 /** where an in-a-folder file waits for a run: its folder, or the paths a .claude/rules file names */
-export const waitsIn = r => (r.folder ? `${fwd(r.folder).replace(/\/$/, '')}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
+export const waitsIn = r => (r.folder ? `${r.folder.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase()}/` : (r.loads || []).flatMap(s => s.paths || []).join(', ') || './');
 const CLI_WORD = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini' };
 export const cliWord = f => CLI_WORD[f] ?? f;   // an own-account executor: its id
 // "full " / "minor " when only that kind of check-in loads the file, else ''

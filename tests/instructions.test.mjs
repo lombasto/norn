@@ -538,7 +538,7 @@ test('H2 homes: a nested file is on-read with its folder; a docs/agents note is 
   assert.equal(b.index, null, 'an item whose first backticked path is not the note is no index line');
   assert.equal(c.kind, 'note'); assert.equal(c.load, 'session', 'an @ import loads it at start'); assert.ok(c.loads.some(s => s.via));
   const L = LOADS.indexOf.bind(LOADS);
-  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(loadWord(at('sub/CLAUDE.md')), 'in a folder');
+  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(loadWord(at('web/CLAUDE.md')), 'in a folder');
 });
 
 // doc-findings-view S5 r2: keepSection = keepIn for one section of a file (the curation brief's NEVER MOVE mark): a hard-stop / safety
