@@ -7,7 +7,7 @@
 import { localDay } from './clock.mjs';
 import { LIVE, endAt } from './runchain.mjs';
 
-const bareLane = s => String(s).replace(/^L:/, '').split('/').pop();   // a scope names a lane with or without its home
+export const bareLane = s => String(s).replace(/^L:/, '').split('/').pop();   // a scope names a lane with or without its home
 const briefName = r => String(r.data.brief ?? '').split(/[\\/]/).pop();
 /** What the records say of a Fix all order d (data.fixall = the decision of its Send): the engine starts its fixer runs, never more than the owner's
  *  taps approved, and each result waits for a verdict -> { runs (oldest first), live (the one queued or running, or null), ran (those that use up

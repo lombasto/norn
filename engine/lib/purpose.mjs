@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { isMergeRun } from './checkins.mjs';
 import { laneIndex } from './laneindex.mjs';
+import { bareLane } from './inforce.mjs';
 
 export const NO_DRIVER = 'no recorded driver';
 const num = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
@@ -50,9 +51,9 @@ export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTit
   const heads = laneBriefFiles(name, items, briefsDir, ix).map(f => ({ file: f, head: briefTitle(f) })).filter(b => b.head);
   const headIds = pre => [...new Set(heads.flatMap(b => idsIn(b.head, pre)))];
   const rm = rmOf(name, runs, heads, roadmap);
-  // dir: scoped to the lane or named in a brief heading, not superseded (its restatement is scoped too)
+  // dir: scoped to the lane (with or without its home, as inforce.mjs reads a scope) or named in a brief heading, not superseded (its restatement is scoped too)
   const dirs = all.filter(d => d.kind === 'directive' && !d.superseded_by && d.state !== 'revoked'
-    && ((d.data?.scope || []).includes(name) || headIds('DIR').includes(d.id))).sort((a, b) => num(a.id) - num(b.id));
+    && ((d.data?.scope || []).some(s => bareLane(s) === bareLane(name)) || headIds('DIR').includes(d.id))).sort((a, b) => num(a.id) - num(b.id));
   const qs = rm.length || dirs.length ? [] : ix.records(name).filter(x => x.kind === 'question' && x.state === 'open' || x.kind === 'decision')
     .sort((a, b) => num(a.id) - num(b.id));
   const sources = [
