@@ -70,6 +70,11 @@ test('row 2b: a rule that gives its kinds of finding levels of their own says th
   assert.match(line('LJ', { level: 'WARN' }), /^WARN \(no-unused-vars, .*config-changed BLOCK\) built-in, WARN here, WARN \(8 kinds BLOCK\) on the PR job$/);
 });
 
+test('an entry of overrides.json written by hand with no parameters ("params": null) loads', () => {
+  const dir = mkTmp('slop-null-'), rows = o => { fs.mkdirSync(path.join(dir, 'rules', 'slop'), { recursive: true }); fs.writeFileSync(ovFile(dir), JSON.stringify(o)); return byId(ruleTable({ projectDir: dir })); };
+  assert.equal(rows({ K16: { level: 'BLOCK', params: null } }).get('K16').levels.split(' ')[0], 'BLOCK');
+});
+
 test('row 3: a rule the patch disables is a row that says off', () => {
   const k11 = byId(ruleTable({ projectDir: PROJ })).get('K11');
   assert.ok(k11, 'K11 is a row (effectiveRules drops it)');

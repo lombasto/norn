@@ -118,7 +118,8 @@ function checkPatch(id, p, r) {
 }
 // a rule under its patch entry. A level set for the project is the level of every finding of the rule: each kind its file names takes it (the names stay,
 // shadow_rules '*' goes by them), except the kinds the patch's own params give one (levels; K4: tests_level)
-function patched(r, { level, params = {}, ...p }) {
+function patched(r, { level, params: own, ...p }) {
+  const params = own ?? {};
   const levels = { ...r.levels, ...(level && r.levels ? Object.fromEntries(['*', ...(LINTERS[r.tool]?.unparsed ? [PARSE] : []), ...Object.keys(r.levels)].map(k => [k, level])) : {}), ...params.levels };
   return { ...r, ...params, ...(r.levels || params.levels ? { levels } : {}), ...(level ? { level } : {}), ...(level && r.tests_level && !params.tests_level ? { tests_level: level } : {}), ...('shadow' in p ? { shadow: !!p.shadow } : {}), ...('enabled' in p ? { enabled: !!p.enabled } : {}) };
 }
