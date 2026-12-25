@@ -540,7 +540,7 @@ function applySettingsRaw(b,changes,extra={}){const all=settingsFor(extra),pv=ex
   {const [had,rd]=[was,out.policy].map(p=>String(p.slop?.voice_reader??'default').split(' ')[0]);   // the second voice's named reader: a known executor allowed to do review (voice.mjs voiceRoute never routes another)
     if(rd!=='default'){if(rd!==had&&![...rankNames(pv,extra),...Object.keys(BUILTIN)].includes(rd))throw fail(`policy.slop.voice_reader: ${rd} is not an executor of this project`);
       if(refused('review',rd,had))throw fail(`policy.slop.voice_reader: ${rd} is not allowed to do review work (its allowed classes: ${classes(rd)}) - pick another reader or widen ${rd}'s allowed classes first`);}}
-  {const v=out.policy.voice;if(!(v.mood_uneasy<v.mood_angry&&v.mood_angry<v.mood_furious))throw fail(`policy.voice: the mood edges must rise (yellow ${v.mood_uneasy} < orange ${v.mood_angry} < red ${v.mood_furious}, % of the growth limit)`);}   // RM-b-33: moodBand counts edges reached
+  {const v=out.policy.voice,edge=k=>/^policy\.voice\.mood_(uneasy|angry|furious)$/.test(k);if(Object.keys(changes).some(edge)&&!(v.mood_uneasy<v.mood_angry&&v.mood_angry<v.mood_furious))throw fail(`policy.voice: the mood edges must rise (yellow ${v.mood_uneasy} < orange ${v.mood_angry} < red ${v.mood_furious}, % of the growth limit)`);}   // RM-b-33: moodBand counts edges reached. Only a save that sets an edge is judged: one that stood out of order refused every Save of its project
   for(const [a,c] of Object.entries(out.policy.context))if(!(c.no_new_step_k<=c.handoff_k&&c.handoff_k<=c.hard_max_k))throw fail(`context.${a}: no-new-step <= hand-off <= hard max`);
   return out;
 }

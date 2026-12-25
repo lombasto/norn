@@ -171,6 +171,9 @@ test('the mood settings save and read back: the three edges and policy.voice.moo
   assert.throws(()=>applySettings(b,{'policy.voice.mood_angry':50}),e=>e.status===400&&/rise/.test(e.message),'an edge equal to the one below');
   assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':80}),e=>e.status===400,'an edge above the next');
   assert.throws(()=>applySettings(b,{'policy.voice.mood_uneasy':0}),e=>e.status===400);
+  const old=merged(budget(),{...policy(),voice:{mood_furious:60}});   // set in the old unit, a count of open findings: under the orange edge's default now
+  assert.equal(applySettings(old,{'policy.voice.mood_colour':false}).policy.voice.mood_colour,false,'a save that sets no edge is not refused for the edges that stand');
+  assert.throws(()=>applySettings(old,{'policy.voice.mood_uneasy':40}),e=>/rise/.test(e.message));
   for(const k of ['policy.voice.mood_top','policy.voice.daily_cap','policy.fixer.batch'])assert.ok(!SETTINGS.some(x=>x.key===k),k);
 });
 
