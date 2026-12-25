@@ -50,13 +50,35 @@ test('row 2: a rule the patch relevels shows both levels and names the patch as 
   assert.deepEqual(k12.patch, ['exclude'], 'a parameter the patch sets is named by its key');
   const k22 = byId(ruleTable({ projectDir: PROJ })).get('K22');
   assert.deepEqual([k22.state, k22.patch], ['watch', ['shadow']]);
-  assert.match(k22.levels, /^BLOCK built-in, BLOCK watch here, BLOCK on the PR job$/);
+  assert.equal(k22.levels, 'BLOCK (watch in ts, py, rs) built-in, BLOCK watch here, BLOCK (watch in ts, py, rs) on the PR job');
+});
+
+test('row 2b: a rule that gives its kinds of finding levels of their own says them: short beside the id, by name in the longer line', () => {
+  const rows = byId(ruleTable()), pick = id => { const r = rows.get(id); return [r.level, r.base, r.pr, r.levels]; }, all = w => [w, w, w, w];
+  assert.deepEqual(pick('LR'), all('BLOCK (no-evidence WARN)'));
+  // 24 December: ten rules read BLOCK alone in a project of Python and Rust, whose files they only watch
+  const k4 = 'BLOCK (tests-only export WARN, watch in py, rs, ts)'; assert.deepEqual(pick('K4'), ['BLOCK (tests-only export WARN)', 'BLOCK (tests-only export WARN)', k4, k4]);
+  assert.deepEqual([pick('K2'), pick('K19')], ['BLOCK', 'WARN'].map(l => [l, l, `${l} (watch in py, rs, ts)`, `${l} (watch in py, rs, ts)`]), 'at any level: the door and the merge\'s report leave out what a rule only watches');
+  assert.deepEqual(pick('LJ').slice(0, 3), all('WARN (8 kinds BLOCK)').slice(1));
+  assert.match(rows.get('LJ').levels, /^WARN \(no-unused-vars, .*no-console, .*parse, config-changed BLOCK\)$/);
+  const line = (id, patch, copy = null) => { const d = mkTmp('slop-2b-'); putIn(d, { 'rules/slop/overrides.json': JSON.stringify({ [id]: patch }) }); return byId(ruleTable({ projectDir: d, copy })).get(id).levels; };
+  assert.equal(line('LR', { level: 'WARN' }), 'BLOCK (no-evidence WARN) built-in, WARN here, BLOCK (no-evidence WARN) on the PR job');
+  assert.equal(line('LR', { level: 'WARN' }, renderRulesCopy({ LR: { level: 'WARN' } }, {})), 'BLOCK (no-evidence WARN) built-in, WARN here, WARN on the PR job', 'the published copy carries it');
+  assert.equal(line('K4', { level: 'TREND' }), `${k4} built-in, TREND (watch in py, rs, ts) here, ${k4} on the PR job`, 'an export only tests use too');
+  assert.equal(line('K4', { shadow: true }), `${k4} built-in, BLOCK (tests-only export WARN) watch here, ${k4} on the PR job`);
+  assert.equal(line('K2', { params: { shadow_langs: ['ts'] } }), 'BLOCK (watch in py, rs, ts) built-in, BLOCK (watch in ts) here, BLOCK (watch in py, rs, ts) on the PR job', 'two languages promoted here');
+  assert.match(line('LJ', { level: 'WARN' }), /^WARN \(no-unused-vars, .*config-changed BLOCK\) built-in, WARN here, WARN \(8 kinds BLOCK\) on the PR job$/);
+});
+
+test('an entry of overrides.json written by hand with no parameters ("params": null) loads', () => {
+  const dir = mkTmp('slop-null-'), rows = o => { fs.mkdirSync(path.join(dir, 'rules', 'slop'), { recursive: true }); fs.writeFileSync(ovFile(dir), JSON.stringify(o)); return byId(ruleTable({ projectDir: dir })); };
+  assert.equal(rows({ K16: { level: 'BLOCK', params: null } }).get('K16').levels.split(' ')[0], 'BLOCK');
 });
 
 test('row 3: a rule the patch disables is a row that says off', () => {
   const k11 = byId(ruleTable({ projectDir: PROJ })).get('K11');
   assert.ok(k11, 'K11 is a row (effectiveRules drops it)');
-  assert.deepEqual([k11.state, k11.patch, k11.levels], ['off', ['enabled'], 'BLOCK built-in, off here, BLOCK on the PR job']);
+  assert.deepEqual([k11.state, k11.patch, k11.levels], ['off', ['enabled'], 'BLOCK (watch in ts, py, rs) built-in, off here, BLOCK (watch in ts, py, rs) on the PR job']);
 });
 
 test('the 30-day counts: new findings (distinct, by rule and its sub-rules) and the waivers in force', () => {
@@ -83,7 +105,7 @@ test('row 4: `norn slop rules --json` and the Rules part of /api/guard hold the 
     assert.deepEqual([byId(cli.rows).get('K16').found, byId(cli.rows).get('K16').waivers], [1, 1], 'the stored check and the waiver record');
     let text = ''; slopCmd(['rules'], { out: s => { text += s + '\n'; }, err: s => assert.fail(s), where });
     assert.match(text, /^K16 +WARN +BLOCK built-in, WARN here, BLOCK on the PR job · patch: level/m);
-    assert.match(text, /^K11 +off +BLOCK built-in, off here, BLOCK on the PR job · patch: enabled/m);
+    assert.match(text, /^K11 +off +BLOCK \(watch in ts, py, rs\) built-in, off here, BLOCK \(watch in ts, py, rs\) on the PR job · patch: enabled/m);
     assert.match(text, /^P-hide +BLOCK +BLOCK here, not on the PR job/m);
     assert.match(text, /slop rules: \d+ rules \(\d+ built-in, 2 project\), 4 patched \(K11 K12 K16 K22\), 1 off/);
   } finally { await f.done(); }
@@ -113,8 +135,8 @@ test('row 5: the "In a project rule?" column of rules/README.md equals PROJECT_K
 
 // a rules part as the route answers it: two rows of the table, the model one with its thumbs
 const tablePart = () => ({ ledger: null, rows: [], n: 0, linters: null, table: [
-  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
-  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 0, waivers: 0, precision: { rated: 20, up: 18, precision: 0.9, suggest: 'BLOCK' } }] });
+  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
+  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', here: 'WARN watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 0, waivers: 0, precision: { rated: 20, up: 18, precision: 0.9, suggest: 'BLOCK' } }] });
 
 test('row 6: Slop > Rules shows the table; the second-voice card is gone, its numbers are in the model rows', () => {
   const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
@@ -145,6 +167,7 @@ test('row 6b: at 390 px Slop > Rules does not scroll sideways', { skip: skipWhy,
 // ---------- slop-rules-ui S2: the switch - one writer (check.mjs overridePlan), one record (a decision of lane slop-rules) ----------
 const ovFile = dir => path.join(dir, 'rules', 'slop', 'overrides.json');
 const ovText = dir => (fs.existsSync(ovFile(dir)) ? fs.readFileSync(ovFile(dir), 'utf8') : null);
+const K16_OUT = loadRules().find(r => r.id === 'K16').exclude;
 const slopDecisions = state => Object.values(loadState(state).items).filter(i => i.kind === 'decision' && i.data?.lane === 'slop-rules');
 // one POST of the switch on the dash fixture's project folder (a copy of tests/fixtures/slop-project's rules: K16 WARN, K11 off, K12 exclude, K22 watch)
 async function switched(body, fn) {
@@ -179,7 +202,7 @@ test('S2 row 4: the page\'s from is stale: 409, nothing written', () => switched
   const lv = await f.post('/api/guarantor', { project: 'kestrel', id: 'K16', from: 'on', was: 'BLOCK', to: 'on', level: 'TREND', why: 'w' });
   assert.equal(lv.status, 409); assert.match(lv.data.error, /K16 is WARN now, not BLOCK: reload/);
   const same = await f.post('/api/guarantor', { project: 'kestrel', id: 'K16', from: 'on', to: 'on', level: 'WARN', why: 'w' });
-  assert.equal(same.status, 409); assert.match(same.data.error, /K16 is on WARN already/);
+  assert.equal(same.status, 409); assert.match(same.data.error, /K16 is WARN already/);
   assert.equal(ovText(dir), before); assert.deepEqual(slopDecisions(f.pa.state), []);
 }));
 
@@ -187,7 +210,7 @@ test('S2 row 5: the decision holds before and after; the file\'s new text is exa
   assert.equal(r.status, 200, JSON.stringify(r.data));
   const [d] = slopDecisions(f.pa.state), s = d.data.slop_rule;
   assert.deepEqual([d.id, d.by, d.data.question, d.data.choice], [r.data.decision, 'dashboard', 'slop rule K16', 'WARN -> BLOCK watch']);
-  assert.deepEqual([s.id, s.from, s.to], ['K16', { state: 'on', level: 'WARN', exclude: null }, { state: 'watch', level: 'BLOCK', exclude: null }]);
+  assert.deepEqual([s.id, s.from, s.to], ['K16', { state: 'on', level: 'WARN', exclude: K16_OUT }, { state: 'watch', level: 'BLOCK', exclude: K16_OUT }], 'the paths the rule leaves out, its file\'s own list too');
   assert.equal(s.before, before); assert.equal(ovText(dir), s.after, 'the file is exactly after');
   assert.deepEqual(JSON.parse(s.after).K16, { shadow: true }, 'the level equals the file\'s: only the shadow stays in the patch');
   const row = byId(ruleTable({ projectDir: dir })).get('K16');
@@ -199,11 +222,29 @@ test('S2 row 5: the decision holds before and after; the file\'s new text is exa
 
 test('S2 row 7: off, watch, a lower level or a new exclude from a role that is not the owner or the controller (the check-in) is refused by the record; tightening is not', () => {
   const state = mkTmp('slop-s2-rec-'), dec = (by, from, to) => () => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: 'slop rule K16', choice: 'x', why: 'w', slop_rule: { id: 'K16', from, to, before: null, after: '{}\n' } } });
-  const on = { state: 'on', level: 'BLOCK', exclude: null };
+  const on = { state: 'on', level: 'BLOCK', exclude: [] };
   for (const to of [{ ...on, state: 'off' }, { ...on, state: 'watch' }, { ...on, level: 'WARN' }, { ...on, exclude: ['gen/**'] }]) assert.throws(dec('checkin', on, to), /only the owner or the controller loosens a slop rule/, JSON.stringify(to));
   assert.doesNotThrow(dec('controller', on, { ...on, level: 'WARN' })); assert.doesNotThrow(dec('dashboard', on, { ...on, state: 'off' }));
   assert.doesNotThrow(dec('checkin', { ...on, level: 'WARN' }, on), 'BLOCK again: the check-in may (a worker writes no decision at all)');
+  assert.doesNotThrow(dec('checkin', { ...on, exclude: ['gen/**'] }, on), 'fewer paths left out');
+  assert.throws(dec('controller', on, { ...on, exclude: null }), /slop_rule\.to\.exclude must be the list of globs the rule leaves out/);
   assert.throws(dec('controller', on, { ...on, state: 'maybe' }), /slop_rule\.to\.state must be one of on \| watch \| off/);
+});
+
+// 24 December: "no list of the project's own" was compared, not the paths left out: a check-in could not take back what the project left out on top of the file's list
+test('S2 row 7b: a check-in may have fewer paths left out than now, never more: the rule file\'s own list counts on both sides', () => {
+  const dir = withRules(mkTmp('slop-s2-lists-')), state = mkTmp('slop-s2-lists-rec-'), own = ['**/vendor/**', '**/third_party/**'];
+  const change = (id, now, exclude, by = 'checkin') => () => {
+    fs.writeFileSync(ovFile(dir), JSON.stringify(now ? { [id]: { params: { exclude: now } } } : {}));
+    const { from, to, before, after } = overridePlan(dir, id, { params: { exclude } });
+    record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${id}`, choice: 'x', why: 'w', slop_rule: { id, from, to, before, after } } });
+  };
+  assert.deepEqual(loadRules().filter(r => ['K2', 'T3'].includes(r.id)).map(r => [r.id, r.exclude ?? null]), [['K2', own], ['T3', null]]);
+  assert.doesNotThrow(change('T3', ['gen/**'], null), 'the file leaves nothing out: gen/ is read again');
+  assert.doesNotThrow(change('K2', [...own, 'gen/**'], null), 'back to the file\'s two folders: gen/ is read again');
+  assert.doesNotThrow(change('K2', null, []), 'nothing left out any more');
+  for (const list of [null, own]) assert.throws(change('K2', [], list), /may not take K2 from on BLOCK to on BLOCK with exclude \*\*\/vendor\/\*\*, \*\*\/third_party\/\*\*;/, 'the file\'s two folders are left out again');
+  assert.throws(change('T3', null, ['gen/**']), /with exclude gen\/\*\*;/); assert.doesNotThrow(change('K2', [], null, 'controller'));
 });
 
 test('S2: norn slop rule <id> is the controller\'s path - the same check, a decision by --as, then the file', () => {
@@ -220,6 +261,24 @@ test('S2: norn slop rule <id> is the controller\'s path - the same check, a deci
   assert.match(norn('K16', '--level', 'WARN', '--as', 'controller').stderr, /--why is required/);
 });
 
+test('S2: a level set for a rule whose kinds have levels of their own is a change also when it is the word of its file; none is the way back, and only the owner or the controller may take either', () => {
+  const root = mkTmp('slop-s2-kinds-'), dir = path.join(root, 'projects', 'kestrel'), state = path.join(root, 'state'), said = [];
+  fs.mkdirSync(path.dirname(ovFile(dir)), { recursive: true }); fs.mkdirSync(state);
+  const rule = (as, ...a) => slopCmd(['rule', ...a, '--as', as, '--why', 'w'], { env: {}, out: s => said.push(s), err: s => said.push(s), where: () => ({ project: { name: 'kestrel', project_dir: dir, root: null }, state }) });
+  const last = () => said.at(-1), entry = id => JSON.parse(ovText(dir))[id], levels = () => { const s = slopDecisions(state).at(-1).data.slop_rule; return [s.from.level, s.to.level]; };
+  assert.equal(rule('checkin', 'LR', '--level', 'WARN'), 2); assert.match(last(), /only the owner or the controller loosens a slop rule/, 'every clippy diagnostic from BLOCK to WARN');
+  assert.equal(rule('controller', 'LR', '--level', 'WARN'), 0, last()); assert.match(last(), /^slop rule LR: BLOCK \(no-evidence WARN\) -> WARN \(DEC-/);
+  assert.deepEqual([entry('LR'), levels()], [{ level: 'WARN' }, ['BLOCK', 'WARN']], 'the record holds the kind that loses most');
+  assert.equal(rule('controller', 'LR', '--level', 'BLOCK'), 0, last()); assert.deepEqual(entry('LR'), { level: 'BLOCK' }, 'no-evidence too');
+  assert.equal(rule('checkin', 'LR', '--level', 'none'), 2, 'back to its file: no-evidence from BLOCK to WARN');
+  assert.equal(rule('checkin', 'LJ', '--params', '{"shadow_rules":["no-console","*"]}'), 2, 'a kind of finding that holds a merge put in watch'); assert.match(last(), /only the owner or the controller changes the parameters of a slop rule/);
+  assert.equal(entry('LJ'), undefined, 'refused: nothing written'); assert.equal(rule('controller', 'LJ', '--params', '{"shadow_rules":["no-console","*"]}'), 0, last());
+  assert.equal(rule('controller', 'LR', '--level', 'none'), 0, last()); assert.match(last(), /^slop rule LR: BLOCK -> BLOCK \(no-evidence WARN\) \(DEC-/);
+  assert.equal(entry('LR'), undefined, 'the rule file\'s own levels: no entry');
+  assert.equal(rule('controller', 'LS', '--level', 'WARN'), 0, last()); assert.equal(rule('controller', 'LS', '--level', 'BLOCK'), 0, last());
+  assert.equal(entry('LS'), undefined, 'a rule whose kinds all have the level goes back by its name, as a plain rule does');
+});
+
 test('S2: each row of Slop > Rules carries its Change - the other states and levels on the switch act, what the row shows as from / was', async () => {
   const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
   const k11 = html.slice(html.indexOf('id="slop-rule-K11"'), html.indexOf('id="slop-rule-M1"'));
@@ -227,6 +286,15 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   assert.doesNotMatch(k11, /data-to="on">|data-level="WARN"/, 'not the state or level it has');
   const { acts } = await import('../engine/dash/pages/slop-acts.mjs');
   assert.equal(typeof acts['slop-rule'], 'function', 'the act is in the page\'s acts table');
+  // the real rows: LR's kinds have two levels, so both are a change; LP's have one; a level set here has a way back to the file's own levels
+  const dir = mkTmp('slop-s2-page-'); putIn(dir, { 'rules/slop/overrides.json': JSON.stringify({ LJ: { level: 'WARN' }, K1: { level: 'WARN' } }) });
+  const all = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: { ...tablePart(), table: ruleTable({ projectDir: dir }) }, parts_loading: false }, { project: 'kestrel' });
+  const row = id => { const s = all.slice(all.indexOf(`id="slop-rule-${id}"`)); return s.slice(0, s.indexOf('</tr>')); }, offers = id => [...row(id).matchAll(/data-level="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(['LR', 'LP', 'K2', 'LJ', 'K1'].map(id => [id, ...offers(id)]), [['LR', 'BLOCK', 'WARN', 'TREND', 'LIST'], ['LP', 'WARN', 'TREND', 'LIST'], ['K2', 'WARN', 'TREND', 'LIST'], ['LJ', 'BLOCK', 'TREND', 'LIST', 'none'], ['K1', 'BLOCK', 'TREND', 'LIST']]);
+  assert.match(row('LJ'), /data-level="none">the file&#39;s own levels</);
+  assert.match(all, /Its level is the one its findings get; brackets name the kinds of finding with another level, and the languages in whose files it only watches\./, 'the table\'s help reads the brackets');
+  assert.match(all, /A rule that is on and fails while it runs holds the merge whatever its level; a model rule does not, a growth rule only at BLOCK\./, 'as check.mjs couldNotRun');
+  assert.deepEqual(['K2', 'LR'].map(id => row(id).replace(/<details[^]*/, '').replace(/^[^]*<\/td>/, '').replace(/<[^>]+>/g, '').trim()), ['BLOCK (watch in py, rs, ts)', 'BLOCK (no-evidence WARN)'], 'an unpatched row says its level once');
 });
 
 // ---------- slop-rules-ui S4: the published copy (slop-rules.json) - read at the merge base, guarded by K29, a row on the list ----------
@@ -241,7 +309,7 @@ function copyRepo(base, head, dir = mkTmp('slop-s4-repo-')) {
 const rawRule = id => JSON.parse(fs.readFileSync(path.join(PROJ, 'rules', 'slop', `${id}.json`), 'utf8'));
 const k29 = () => loadRules().filter(r => r.id === 'K29');
 const slopDec = (state, id, after, by = 'controller') => record(state, { kind: 'decision', ev: 'create', by, data: { lane: 'slop-rules', question: `slop rule ${id}`, choice: 'x', why: 'w',
-  slop_rule: { id, from: { state: 'on', level: 'BLOCK', exclude: null }, to: { state: 'on', level: 'WARN', exclude: null }, before: null, after } } });
+  slop_rule: { id, from: { state: 'on', level: 'BLOCK', exclude: [] }, to: { state: 'on', level: 'WARN', exclude: [] }, before: null, after } } });
 
 test('S4 row 1: a check with no project folder runs the copy at the merge base - its patch and its P- rules; a branch\'s own copy does not count', () => {
   const copy = renderRulesCopy({ K1: { level: 'WARN' } }, { 'P-retired': rawRule('P-retired') }), head = { 'notes.txt': 'a line \n', 'docs/guide.md': '# Guide\n\nRun `oldtool stop`.\n' };
@@ -251,6 +319,9 @@ test('S4 row 1: a check with no project folder runs the copy at the merge base -
   assert.deepEqual(pub('P-retired'), ['BLOCK'], 'a P- rule of the copy runs with no project folder');
   const self = copyRepo({ 'docs/guide.md': '# Guide\n' }, { ...head, 'slop-rules.json': copy }), own = found(self);
   assert.deepEqual([own('K1'), own('P-retired')], [['BLOCK'], []], 'a copy the branch adds counts once it is on the merge base, not before');
+  const lint = (run, side) => (run.tool === 'eslint' && side === 'head' ? JSON.stringify([{ filePath: 'a.mjs', messages: [{ ruleId: 'no-console', line: 1, column: 1, message: 'Unexpected console statement.' }] }]) : NO_TOOL(run));
+  const lj = found(copyRepo({ 'slop-rules.json': renderRulesCopy({ LJ: { level: 'WARN' } }, {}), 'a.mjs': 'export {};\n' }, { 'a.mjs': 'console.log(1);\n' }), { tool: lint });
+  assert.deepEqual(lj('LJ/no-console'), ['WARN'], 'a level in the copy is the level of every finding of its rule, one its file gives BLOCK too');
   const folder = found(self, { projectDir: PROJ });
   assert.deepEqual([folder('K1'), folder('P-retired')], [['BLOCK'], ['BLOCK']], 'with a project folder the folder is the source');
 });
@@ -271,8 +342,8 @@ test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules 
   const copy = renderRulesCopy({ K16: { level: 'WARN' }, K22: { shadow: true }, K12: { params: { exclude: ['**/vendor/**', 'gen/**'] } }, K2: { level: 'WARN' } }, { 'P-hide': rawRule('P-hide'), 'P-gone': { ...rawRule('P-retired'), id: 'P-gone' } });
   const rows = byId(ruleTable({ projectDir: PROJ, copy })), pick = id => { const r = rows.get(id); return [r.copy, r.pr, r.holds, r.levels]; };
   assert.deepEqual(pick('K16'), ['same', 'WARN', 'every check', 'BLOCK built-in, WARN here, WARN on the PR job'], 'the copy carries the patch: the PR job runs it too');
-  assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK', 'this machine'], 'off in the folder, not in the copy');
-  assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN'); assert.match(rows.get('K2').levels, /, WARN on the PR job$/);
+  assert.deepEqual(pick('K11').slice(0, 3), ['differs', 'BLOCK (watch in ts, py, rs)', 'this machine'], 'off in the folder, not in the copy');
+  assert.equal(rows.get('K2').copy, 'differs'); assert.equal(rows.get('K2').pr, 'WARN (watch in py, rs, ts)'); assert.match(rows.get('K2').levels, /, WARN \(watch in py, rs, ts\) on the PR job$/);
   assert.deepEqual(pick('P-hide'), ['same', 'BLOCK', 'every check', 'BLOCK here, BLOCK on the PR job'], 'a P- rule in the copy runs on the PR job');
   assert.deepEqual(pick('P-retired'), ['differs', null, 'this machine', 'BLOCK here, not on the PR job']);
   assert.deepEqual([rows.get('P-gone').state, ...pick('P-gone')], ['off', 'differs', 'BLOCK', 'the PR job', 'not in the project folder, BLOCK on the PR job'], 'a P- rule only the copy has is a row');
@@ -281,7 +352,7 @@ test('S4 row 3: the copy and the folder disagreeing is a row on norn slop rules 
   // the CLI reads the copy at main's tip of the project's repo
   const repo = copyRepo({ 'slop-rules.json': copy }, {});
   let text = ''; assert.equal(slopCmd(['rules'], { out: s => { text += s + '\n'; }, err: s => assert.fail(s), where: () => ({ project: { name: 'k', project_dir: PROJ, root: repo }, state: null }) }), 0);
-  assert.match(text, /^K11 +off +BLOCK built-in, off here, BLOCK on the PR job · patch: enabled .*· differs from slop-rules\.json at main$/m);
+  assert.match(text, /^K11 +off +BLOCK \(watch in ts, py, rs\) built-in, off here, BLOCK \(watch in ts, py, rs\) on the PR job · patch: enabled .*· differs from slop-rules\.json at main$/m);
   assert.doesNotMatch(text.split('\n').find(l => l.startsWith('K16 ')), /differs/);
   assert.match(text, /the PR job runs slop-rules\.json at main; 4 differ from it \(K11 K2 P-retired P-gone\): they hold here until the copy's PR lands/);
 });

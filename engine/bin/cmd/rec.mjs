@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { qShown } from '../../lib/qshown.mjs';
-import { record, refreshViews, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, SEEN_MIN, isoSec } from '../../lib/records.mjs';
+import { record, refreshViews, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, laneHere, homeOf, SEEN_MIN, isoSec } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { unanswered } from '../../lib/qthread.mjs';
 import { writeQueueView } from '../../lib/runs.mjs';
@@ -212,10 +212,11 @@ export function recCmd(argv, env, out, err) {
       if (kind && !KINDS[kind]) throw new Usage(`--kind must be Q|DEC|DIR|L|RUN`, cmd);
       // answer-pending: a question's words on this home; inbox-thread S4: owner_wrote = its owner messages no reply has followed, marked
       // with the controller's to-do words (mcp.mjs OWNER_WROTE) - never "waiting", which names an answer waiting for its home
-      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i), owner_wrote: unanswered(i).length } : {});
-      const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
-      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown({ ...i, history }) })), null, 1));
-      else for (const i of items) { const s = shown(i); out(`${i.id}\t${s.shown?.short ?? i.state}${s.owner_wrote ? ` - ${OWNER_WROTE}` : ''}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  ')); }
+      // lane: the one the record names, as this home types it (another home's x is a/x)
+      const v = st(), home = homeOf(state), laneOf = i => laneHere(i, home, v.items), shown = i => (i.kind === 'question' ? { shown: qShown(v, i), owner_wrote: unanswered(i).length } : {});
+      const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || laneOf(i) === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
+      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...(i.data.lane ? { lane: laneOf(i) } : {}), ...shown({ ...i, history }) })), null, 1));
+      else for (const i of items) { const s = shown(i); out(`${i.id}\t${s.shown?.short ?? i.state}${s.owner_wrote ? ` - ${OWNER_WROTE}` : ''}${i.review ? ' reviewed' : ''}\t${laneOf(i) ?? ''}\t${title(i)}`.replace(/\t/g, '  ')); }
       return 0;
     }
     if (cmd === 'show') {
@@ -272,7 +273,7 @@ export function recCmd(argv, env, out, err) {
       if (dup) ev.data.distinct_from = [dup.id];
     }
     if (cmd === 'add question' && !flags.new) {   // DIR-b-38: a question the lane already holds open from the same file + section (origin, or a file#section source)
-      const src = sourceOf(ev.data), open = openFromSource(st().items, ev.data.lane, src);
+      const { items } = st(), home = homeOf(state), src = sourceOf(ev.data), open = openFromSource(items, ev.data.lane, src, { laneOf: i => laneHere(i, home, items) });
       if (open.length) { err(`error: ${open.map(q => `${q.id} (${q.data.title})`).join(', ')} open from ${src.file}#${src.section}: it restates an open question: supersede that one, or --new`); return 3; }
     }
     let views = { refused: [] };

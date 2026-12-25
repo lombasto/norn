@@ -379,6 +379,11 @@ test('settings get / dry-run / set through policy validation; ledger tail; check
   assert.equal(bad.isError, true); assert.equal(bad.structuredContent.code, 2);
   assert.deepEqual((await m.tool('norn_status', { view: 'ledger', tail: 2 })).structuredContent.lines, ['l2', 'l3']);   // lane-collide S2a: norn_ledger is a view
   await m.close();
+  const mf = projectFile(root, 'mono', { subdir: 'apps/alpha' }), s = server(['--project', mf, '--profile', 'controller'], env); await s.init();   // a project in a subfolder: its scope guard is on until off is stored
+  assert.deepEqual((await s.tool('norn_settings', { get: ['policy.dod.scope'] })).structuredContent.values, { 'policy.dod.scope': 'on' });
+  assert.deepEqual((await s.tool('norn_settings', { set: { key: 'policy.dod.scope', value: 'off' } })).structuredContent.diff, [{ key: 'policy.dod.scope', from: 'on', to: 'off' }]);
+  assert.equal(JSON.parse(fs.readFileSync(mf, 'utf8')).policy.dod?.scope, 'off');
+  await s.close();
   const c = server(['--project', pf, '--profile', 'checkin'], env); await c.init();
   assert.ok(!(await c.tool('norn_settings', { get: ['max_claude_workers'] })).isError);
   assert.equal((await c.tool('norn_settings', { set: { key: 'max_claude_workers', value: 1 } })).structuredContent.code, 2);

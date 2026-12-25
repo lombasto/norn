@@ -1,5 +1,5 @@
 // RM-34: why a lane exists - its driver, derived from the records (no hand-kept field): the objective in one line and where it is
-// written. Pure over a loadState() fold + a foldRoadmap() fold; the brief's first heading comes from the caller's briefTitle(path)
+// written. Pure over a loadState() fold + a loadRoadmap() read (its links name this home's lanes bare); the brief's first heading comes from the caller's briefTitle(path)
 // (the dash primes the files first: no sync read in a GET). Order of the sources (the first one that exists names the objective):
 //   rm    the roadmap items that link the lane (lane:<name>) or one of its runs (run:RUN-n, the launcher's --item link), and the RM-n
 //         ids in the heading of a brief the lane ran (a brief names its item: "task lane-purpose S1 (RM-34) - ...")
@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { isMergeRun } from './checkins.mjs';
 import { laneIndex } from './laneindex.mjs';
+import { bareLane } from './inforce.mjs';
 
 export const NO_DRIVER = 'no recorded driver';
 const num = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
@@ -25,15 +26,15 @@ const q = s => encodeURIComponent(s);
 // a landing run (MERGE, a re-staged MERGE2, a deliverable's conflict `resolve`) runs a brief about the merge, not the lane's objective
 const landing = d => isMergeRun(d) || /^(merge\d*|resolve)$/i.test(String(d?.stage ?? ''));
 const taskBriefs = (name, ix) => [...new Set(ix.runs(name).filter(r => r.data.brief && !landing(r.data)).map(r => r.data.brief))];
-/** the brief files laneDriver may read for lane `name`, newest first (the dash primes them before the call); ix = laneIndex(items), built once by a caller that reads many lanes */
+/** the brief files laneDriver may read for lane `name`, newest first (the dash primes them before the call); ix = laneIndex(items, home), built once by a caller that reads many lanes */
 export const laneBriefFiles = (name, items = {}, briefsDir = null, ix = laneIndex(items)) => { const f = taskBriefs(name, ix); return f.length ? f : briefsDir ? [path.join(briefsDir, `${name}.md`)] : []; };
 const base = f => String(f).split(/[\\/]/).pop();   // a run's brief path is Windows-style (backslashes) on any platform
 
 /**
  * laneDriver(name, { items, roadmap, briefTitle, briefsDir, project }) -> { objective (one line) | null, sources: [{ kind, id, title, href }],
- * finding: NO_DRIVER | null }. items = loadState(...).items; roadmap = foldRoadmap(...) ({ items }); briefTitle(path) -> the brief's first
+ * finding: NO_DRIVER | null }. items = loadState(...).items; roadmap = loadRoadmap(...) ({ items }); briefTitle(path) -> the brief's first
  * heading | null (missing); briefsDir = the project's briefs_dir (the lane's own brief); project = the dashboard's ?project= (hrefs);
- * ix = laneIndex(items) (laneindex.mjs), passed by a caller that reads many lanes, else built here.
+ * ix = laneIndex(items, home) (laneindex.mjs), passed by a caller that reads many lanes or a synced project; else built here, for a solo dir.
  * href: rm -> the Roadmap item, dir / dec -> Records, q -> the controller window's inbox panel on it (#q=, X2d), brief / doc -> the Docs viewer (key brief:<file> / doc:<path>).
  */
 // rm: lane links, then run links (newest run first), then the ids a brief heading names; a dropped item drives nothing
@@ -50,9 +51,9 @@ export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTit
   const heads = laneBriefFiles(name, items, briefsDir, ix).map(f => ({ file: f, head: briefTitle(f) })).filter(b => b.head);
   const headIds = pre => [...new Set(heads.flatMap(b => idsIn(b.head, pre)))];
   const rm = rmOf(name, runs, heads, roadmap);
-  // dir: scoped to the lane or named in a brief heading, not superseded (its restatement is scoped too)
+  // dir: scoped to the lane (with or without its home, as inforce.mjs reads a scope) or named in a brief heading, not superseded (its restatement is scoped too)
   const dirs = all.filter(d => d.kind === 'directive' && !d.superseded_by && d.state !== 'revoked'
-    && ((d.data?.scope || []).includes(name) || headIds('DIR').includes(d.id))).sort((a, b) => num(a.id) - num(b.id));
+    && ((d.data?.scope || []).some(s => bareLane(s) === bareLane(name)) || headIds('DIR').includes(d.id))).sort((a, b) => num(a.id) - num(b.id));
   const qs = rm.length || dirs.length ? [] : ix.records(name).filter(x => x.kind === 'question' && x.state === 'open' || x.kind === 'decision')
     .sort((a, b) => num(a.id) - num(b.id));
   const sources = [

@@ -191,7 +191,7 @@ test('norn tests index / for / run --changed on a pytest + cargo repo: one index
   assert.equal(norn('for', 'pond/water.py', 'src/vault.rs'), 0, errs.join('\n'));
   assert.ok(lines.includes('pytest: python -m pytest tests/test_water.py') && lines.includes('cargo: cargo test -p bank --test hold'), lines.join('\n'));
   assert.ok(lines.includes('pytest runs on python (from PATH)'), lines.join('\n'));
-  w('pond/water.py', 'def flow(x):\n    return x * 1\n'); g('checkout', '-q', '-b', 'lane'); g('commit', '-qam', 'change');
+  w('pond/water.py', 'def flow(x):\n    return x * 1\n'); w('pond/lone.py', 'X = 2\n'); g('checkout', '-q', '-b', 'lane'); g('commit', '-qam', 'change');
   assert.equal(norn('run', '--changed', '--base', 'main'), 0, errs.join('\n'));
-  assert.match(lines.join('\n'), /1 test file\(s\) inferred[\s\S]*pytest: python -m pytest tests\/test_water\.py[\s\S]*pytest runs on python \(from PATH\)/);
+  assert.match(lines.join('\n'), /1 test file\(s\) inferred[^\n]*; no test found that imports pond\/lone\.py - run them with their runner:\n[\s\S]*pytest: python -m pytest tests\/test_water\.py[\s\S]*pytest runs on python \(from PATH\)/);
 });

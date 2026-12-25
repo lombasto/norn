@@ -10,14 +10,17 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { suiteKind, testsFor, repoFile, classify, pythonOf } from '../engine/lib/testtimes.mjs';
 import { gitHistory, copyPaste, tickTests, testsCmd } from '../engine/lib/testscli.mjs';
+import { enforcers } from '../engine/lib/rules.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 test.after(cleanTmp);
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const NORN = path.join(REPO, 'engine', 'bin', 'norn.mjs');
-const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+const gitIn = repo => (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', windowsHide: true }).trim();
+// what a check leaves for the Tests page
+const leftBy = st => { const f = path.join(st, 'tests', 'advisories.json'); assert.ok(fs.existsSync(f), 'a check that ran leaves its result'); return JSON.parse(fs.readFileSync(f, 'utf8')); };
 const initRepo = repo => { const g = gitIn(repo); g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '-A'); g('commit', '-q', '-m', 'base'); return g; };
-const IMPACT = { at: '2026-11-19T10:00:00Z', sha: 'abc123', suite: 'node:test', sources: { 'engine/x.mjs': ['tests/a.test.mjs', 'tests/b.test.mjs'], 'engine/z.mjs': ['tests/a.test.mjs'] } };
+const IMPACT = { at: '2026-11-19T10:00:00Z', sha: 'abc123', suite: 'node:test', sources: { 'engine/x.mjs': ['tests/a.test.mjs', 'tests/b.test.mjs'], 'engine/z.mjs': ['tests/a.test.mjs'] }, uncovered: ['engine/none.mjs'] };
 const GIT = { at: '2026-11-19T10:00:00Z', points: [{ day: '2026-11-18', sha: 'a', tests: 961, test_lines: 200, code_lines: 400, test_files: 9 }, { day: '2026-11-19', sha: 'b', tests: 805, test_lines: 150, code_lines: 400, test_files: 8 }] };
 
 test('classify: tests by path convention (tests/, *.test.*, test_*.py, *_test.rs); vendor and non-source skipped', () => {
@@ -63,9 +66,9 @@ test('norn tests check: no test file changed says so; a changed test file that r
   const norn = (...a) => spawnSync(process.execPath, [NORN, 'tests', ...a, '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'tests', 'x.test.mjs'), "import test from 'node:test';\ntest('x', () => {});\n");
-  const g = initRepo(repo);
+  const g = initRepo(repo), first = g('rev-parse', '--short=12', 'HEAD');
   let r = norn('check', '--base', 'HEAD');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/); const none = leftBy(st); assert.deepEqual([none.base, none.files, none.list], [first, [], []], 'the base is kept as its commit: HEAD is another one tomorrow');
   const dup = "test('y', () => { const r = run(['a', 'b', 'c'], { cwd: dir, env: { A: 1, B: 2 } }); assert.equal(r.code, 0); assert.match(r.out, /ok/); });\n";
   fs.writeFileSync(path.join(repo, 'tests', 'y.test.mjs'), dup + dup);
   g('add', '-A'); g('commit', '-q', '-m', 'y');
@@ -73,8 +76,15 @@ test('norn tests check: no test file changed says so; a changed test file that r
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 changed test file\(s\), 1 advisory finding\(s\) - advisory, never a merge block/);
   assert.match(r.stdout, /NEW tests-copy-paste tests\/y\.test\.mjs, tests\/y\.test\.mjs:\d+: \d+(\.\d)?% of its tokens/);
   const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
-  assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], ['HEAD~1', ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
+  assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], [first, ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
   assert.equal(norn('check').status, 2, 'check needs --base');
+  r = norn('check', '--base', 'gone'); assert.deepEqual([r.status, r.stderr.trim().split('\n').length], [2, 1], r.stderr); assert.match(r.stderr, /^error: check: --base gone is no commit here$/m);
+  assert.deepEqual(leftBy(st), adv, 'a check that did not run leaves the last one\'s result');
+  // a lane that takes main in, not committed: its own commit is under test against main; main merged into it is what a merge run's check has, whose base is HEAD
+  g('checkout', '-q', '-b', 'lane', 'HEAD~1'); fs.writeFileSync(path.join(repo, 'tests', 'z.test.mjs'), "import test from 'node:test';\ntest('z', () => {});\n"); g('add', '-A'); g('commit', '-q', '-m', 'z');
+  g('merge', '-q', '--no-commit', '--no-ff', 'main');
+  const left = base => { norn('check', '--base', base); const x = leftBy(st); return [x.base, x.head, !!x.merge]; }, [main, lane] = ['main', 'lane'].map(x => g('rev-parse', '--short=12', x));
+  assert.deepEqual([left('main'), left('HEAD')], [[main, lane, false], [lane, main, true]]);
   for (const gone of ['measure', 'lean', 'gate', 'mutation']) assert.match(norn(gone).stderr, new RegExp(`unknown verb ${gone}`));
 });
 
@@ -106,12 +116,22 @@ test('a pytest project: check judges a changed pytest file anywhere in the folde
   assert.ok(adv.list[0].places.slice(1, -1).every(p => p.file === 'tests/sub/test_y.py' && p.line >= 1 && p.note === 'clone') && !adv.list[0].items, 'each clone line is a place; no items');
 });
 
-// a folder that is neither suite: check still says nothing was checked (exit 0)
-test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked', () => {
+// a folder that is neither suite: check says nothing was checked (exit 0), and so does the Tests page: never that no check ran, nor a count of findings
+test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked, on the page too', async () => {
   const root = mkTmp('meta-tt-none-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   fs.mkdirSync(repo); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); initRepo(repo);
   const r = spawnSync(process.execPath, [NORN, 'tests', 'check', '--base', 'HEAD', '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo, windowsHide: true });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: .*neither a node:test suite .* nor a pytest suite .* - nothing checked/);
+  const { renderTab } = await import('../engine/dash/ui.mjs'), advisories = leftBy(st);
+  const page = renderTab('tests', { project: 'x', suite: false, git: null, alerts: [], advisories, commands: {}, sub: 'suite' }, {});
+  assert.match(page, /id="tests-adv"><h3>Last merge check [^]*\d\d:\d\d · [0-9a-f]{12} · copy-paste, advisory[^]*no test suite it can read in the project's folder: nothing was compared/); assert.doesNotMatch(page, /no merge check yet/);
+  assert.match(page, /<b class="mono">-<\/b><span class="small mute">last merge check findings/);
+  const merge = renderTab('tests', { project: 'x', suite: true, git: null, alerts: [], advisories: { at: advisories.at, base: 'aaaaaaaaaaaa', head: 'bbbbbbbbbbbb', merge: true, files: ['tests/a.test.mjs'], list: [] }, commands: {}, sub: 'suite' }, {});
+  assert.match(merge, /\d\d:\d\d · bbbbbbbbbbbb merged into aaaaaaaaaaaa · 1 changed test file\(s\) · copy-paste/, 'a merge names both commits, not one of them and HEAD');
+  const bare = path.join(root, 'bare'); fs.mkdirSync(bare); spawnSync('git', ['init', '-q', bare], { windowsHide: true });
+  const said = []; assert.equal(testsCmd(['check', '--base', 'HEAD', '--repo', bare], { out: l => said.push(l), err: l => said.push(l), where: () => ({ state: path.join(root, 'bare-state'), project: null }) }), 0);
+  assert.match(said.join('\n'), / - nothing checked$/, 'a repository with no commit yet has no HEAD to name');
+  assert.equal(enforcers({ root: repo, state: st }).gates.find(g => g.name === 'norn tests check').fired(), null, 'a check that compared nothing held no rule');
 });
 
 // Sappers RUN-154: the scope hook sends `node --test FILE` to `norn tests run FILE` in any repo, so a named node:test file runs whatever the
@@ -127,6 +147,17 @@ test('norn tests run FILE in a repo with no tests/*.test.mjs: a node:test file r
   assert.ok(lines.some(l => /^pass tools\/a\.test\.mjs /.test(l)), lines.join('\n'));
   assert.equal(await norn('tools/b.mjs'), 2);
   assert.match(errs.join('\n'), /tools\/b\.mjs/);
+});
+
+// the light pick knows a test by its name or a direct import: one that starts the changed file as a program is not in it, so the line says what was looked for
+test('norn tests run --changed: a changed module no test is named after or imports is named with what was looked for, never as one without a test', async () => {
+  const root = mkTmp('meta-tt-chg-'), repo = path.join(root, 'repo'), lines = [];
+  fs.mkdirSync(path.join(repo, 'tests'), { recursive: true }); fs.mkdirSync(path.join(repo, 'lib'));
+  fs.writeFileSync(path.join(repo, 'lib', 'tool.mjs'), "console.log('one');\n");
+  fs.writeFileSync(path.join(repo, 'tests', 'starts.test.mjs'), "import test from 'node:test';\nimport { spawnSync } from 'node:child_process';\ntest('starts it', () => { spawnSync(process.execPath, ['lib/' + 'tool' + '.mjs']); });\n");
+  initRepo(repo)('checkout', '-q', '-b', 'lane'); fs.writeFileSync(path.join(repo, 'lib', 'tool.mjs'), "console.log('two');\n");
+  assert.equal(await testsCmd(['run', '--changed', '--base', 'main', '--repo', repo], { out: l => lines.push(l), err: l => lines.push(l), where: () => ({ state: path.join(root, 'state'), project: null }), env: {} }), 0, lines.join('\n'));
+  assert.match(lines[0], /: 0 test file\(s\) by policy\.tests\.mode = light; no test found that is named after lib\/tool\.mjs or imports it directly \(left to CI\)$/);
 });
 
 // RM-35 page-row: in a run `norn tests run --page FILE` runs the ONE browser test file the branch changed with its browser rows on, once per
@@ -155,9 +186,9 @@ test('norn tests run --page in a run: the changed page file runs once with the b
   await refused('RUN-p4', /exactly one/, '--page', 'tests/page.test.mjs', 'tests/plain.test.mjs');
 });
 
-test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; unknown says so', () => {
-  const a = testsFor(IMPACT, ['engine\\z.mjs', 'tests/b.test.mjs', 'engine/none.mjs']);
-  assert.deepEqual(a.rows, [{ file: 'engine/z.mjs', tests: ['tests/a.test.mjs'], known: true }, { file: 'tests/b.test.mjs', tests: ['tests/b.test.mjs'], known: true }, { file: 'engine/none.mjs', tests: [], known: false }]);
+test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; one the map holds with no test says what is known, one it does not hold says so', () => {
+  const a = testsFor(IMPACT, ['engine\\z.mjs', 'tests/b.test.mjs', 'engine/none.mjs', 'engine/nope.mjs']);
+  assert.deepEqual(a.rows, [{ file: 'engine/z.mjs', tests: ['tests/a.test.mjs'], known: true }, { file: 'tests/b.test.mjs', tests: ['tests/b.test.mjs'], known: true }, { file: 'engine/none.mjs', tests: [], known: true }, { file: 'engine/nope.mjs', tests: [], known: false }]);
   assert.deepEqual(a.tests, ['tests/a.test.mjs', 'tests/b.test.mjs']);
   const root = mkTmp('meta-tt-for-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests', 'a.test.mjs'), '');
@@ -166,8 +197,8 @@ test('testsFor + norn tests for: a source file -> the test files that cover it (
   let r = norn('engine/x.mjs');
   assert.equal(r.status, 2); assert.match(r.stderr, /no impact map \(.*impact\.json does not exist\)/);
   fs.mkdirSync(path.join(st, 'tests'), { recursive: true }); fs.writeFileSync(path.join(st, 'tests', 'impact.json'), JSON.stringify(IMPACT));
-  r = norn('engine/x.mjs', 'engine/nope.mjs');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /engine\/x\.mjs: tests\/a\.test\.mjs tests\/b\.test\.mjs/); assert.match(r.stdout, /engine\/nope\.mjs: not in the impact map's coverage/);
+  r = norn('engine/x.mjs', 'engine/none.mjs', 'engine/nope.mjs');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /engine\/x\.mjs: tests\/a\.test\.mjs tests\/b\.test\.mjs/); assert.match(r.stdout, /engine\/none\.mjs: no test found that imports it \(one that starts it as a program can be missed\)\n/); assert.match(r.stdout, /engine\/nope\.mjs: not in the impact map's coverage/);
   assert.match(r.stdout, /2 test file\(s\) to run, inferred \(the impact map at abc123/);
   assert.equal(norn().status, 2);
 });
@@ -239,7 +270,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
     assert.match(s.html, /id="tests-adv"[^]*\d\d:\d\d · def456 vs origin\/main · 1 changed test file\(s\)[^]*tests-copy-paste[^]*new[^]*tests\/a\.test\.mjs/);
     const i = await view('impact', 'files:engine/z.mjs,engine/none.mjs');
     assert.match(i.html, /from impact\.json \(10:00, abc123\)/);
-    assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">not in the impact map/);
+    assert.match(i.html, /2 file\(s\) → <b>1 test file\(s\)<\/b>/); assert.match(i.html, /engine\/none\.mjs<\/span> <span class="small mute">no test found that imports it</);
     assert.match(i.html, /data-act="test-src" data-file="tests\/a\.test\.mjs"/);
     assert.match(i.html, /norn tests for engine\/z\.mjs engine\/none\.mjs/);
     const nl = await view('impact', 'lane:nope');

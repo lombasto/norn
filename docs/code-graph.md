@@ -585,7 +585,8 @@ File paths are relative to the project folder (the graph's file is `prefix + fil
 - **Used by**: the count of files importing it (depth 1, `ALL_KINDS`) and the top `dependents` of them, most depended-on first (their own
   `fans().in`), then by path.
 - **Changes with**: the signals' `partners` (`shared/landings`), at most `partners`; **fixes**: `n_90d`, `n_365d` and the last fix, or the
-  signals' n/a with its reason; **tests**: the test files the impact map says cover it ("none cover it" when known and none).
+  signals' n/a with its reason; **tests**: the test files the impact map says cover it ("no test found that imports it" when the map
+  holds the file with none).
 - **Indexed**: the graph's commit and age (", newest stored" when `stamp.exact` is false), the signals' sha and age, the tests index's sha
   and age; every part is measured. A part whose index does not exist (no graph store, no signals, no impact map, or a file the index does
   not hold) reads `not indexed`, and `--json` carries the reason in `not_indexed`. No part starts an index run.

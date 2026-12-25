@@ -183,7 +183,7 @@ export function apiRefusal(B, state, { now = Date.now(), stateRoot, projectsDir 
 /** the runs a $ sum leaves out, in words ('' for none): the pages' twin is cells.mjs noCost */
 export const noCostWords = n => (n ? `without ${n} run${n === 1 ? '' : 's'} that recorded no cost` : '');
 /**
- * one line in words: the mode and, for API billing, the last 24 h of spend against the cap - ended runs + running runs (an estimate)
+ * one line in words: the mode and, for API billing, the last 24 h of spend of every project here against the cap - ended runs + running runs (an estimate)
  * [+ chats] = the total the cap counts (plan.mjs forecastOf reads the total)
  */
 export function billingLine(B, state, { now = Date.now(), stateRoot, projectsDir } = {}) {
@@ -192,6 +192,6 @@ export function billingLine(B, state, { now = Date.now(), stateRoot, projectsDir
   if (m.type !== 'api') return `billing: ${m.label} (plan: the weekly guard applies)`;
   const s = spendDay(stateRoot ?? path.dirname(state), now, { projectsDir }), cap = usdCap(B), $ = v => `$${v.toFixed(2)}`, runs = k => `${k} run${k === 1 ? '' : 's'}`;
   const of = [runs(s.runs), s.est_runs ? `${s.est_runs} by estimate` : '', noCostWords(s.no_cost_runs)].filter(Boolean).join(', ');
-  const parts = `api spend last 24 h ${$(s.ended_usd)} (${of}) + ${$(s.live_usd)} running${s.live_runs ? ` (${runs(s.live_runs)}, estimate)` : ''}${s.chat_turns ? ` + ${$(s.chat_usd)} chats` : ''} = ${$(s.usd)}`;
+  const parts = `api spend last 24 h, every project: ${$(s.ended_usd)} (${of}) + ${$(s.live_usd)} running${s.live_runs ? ` (${runs(s.live_runs)}, estimate)` : ''}${s.chat_turns ? ` + ${$(s.chat_usd)} chats` : ''} = ${$(s.usd)}`;
   return `billing: API (pay per token, no weekly limit); ${parts}${cap === null ? '; no daily cap' : ` of the ${$(cap)} daily cap${s.usd >= cap ? ' -> CAP REACHED: no new Claude work' : ''}`}`;
 }

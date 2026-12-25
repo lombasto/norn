@@ -12,7 +12,7 @@ import { record, readEvents } from '../engine/lib/records.mjs';
 import { recordWeights } from '../engine/lib/recordweight.mjs';
 import { wordsCalls } from '../engine/lib/dupdirs.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { recView, recordsLoad, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
+import { recView, recordsLoad, renderRecord, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
 
 const DAY = 864e5, iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const ROW_KEYS = ['id', 'kind', 'state', 'by', 'created', 'title', 'data', 'superseded_by', 'weight', 'home', 'pending'];
@@ -100,9 +100,24 @@ test('every count, filter and weight cell of the Records page is the same as fro
     for (const r of full) {
       const w = r.weight, cell = html.match(new RegExp(`<tr id="rec-${r.id}"[\\s\\S]*?<span class="rweight small">([\\s\\S]*?)</span></td>`))?.[1] ?? '';
       assert.match(cell, new RegExp(`cited <b>${w.cited.total}</b>`), r.id);
-      assert.equal(/conflict/.test(cell), w.conflicts.length > 0, `${r.id} conflicts`); assert.equal(/\d+ edits?/.test(cell), w.edits > 0, `${r.id} edits`);
+      assert.equal(/conflict/.test(cell), w.conflicts.length > 0, `${r.id} conflicts`);
+      // the text of an order or a decision never changes (records.mjs has no event for it): the close of one stood here as "1 edit", a "not the answer to Q-n" mark as one more (24 December)
+      assert.doesNotMatch(cell + renderRecord(r, d), /\bedits?\b/, `${r.id}: ${r.history.map(h => h.ev).join(', ')}`);
       assert.equal(/supersedes \d/.test(cell), w.supersedes.length > 0, `${r.id} supersedes`); assert.match(cell, new RegExp(`stood ${w.stood_days} d`), `${r.id} stood`);
     }
+  } finally { await f.done(); }
+});
+
+// the runs of a lane share its one NOTES.md: a decision named there read "cited 39" where five places name it, and its drawer listed the lane's 35 runs as citing it, 14 of them over before it was made (24 December)
+test('a notes file counts once, whatever number of runs share it; a run cites a record only where its own record names it', async () => {
+  const { f } = await many(), notes = path.join(f.root, 'NOTES.md'), fwd = notes.replace(/\\/g, '/');
+  try {
+    fs.writeFileSync(notes, 'kept to DIR-1, and to DIR-1 again\n');
+    const run = (lane, o = {}) => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, notes, ...o } }, { views: false }).id;
+    const own = run('gen', { q: 'per DIR-1' }); run('gen'); run('gen', { notes: fwd }); run('gen', { notes: fwd[0].toLowerCase() + fwd.slice(1) }); run('render');
+    const { cited, by } = (await f.get('/api/record?project=kestrel&id=DIR-1')).data.record.weight;
+    assert.deepEqual(cited, { records: 1, runs: 1, notes: 1, ledger: 0, total: 3 });
+    assert.deepEqual([by.runs, by.lanes, by.notes], [[own], ['gen', 'render'], [fwd]], 'the lanes that share the file and its path stay listed');
   } finally { await f.done(); }
 });
 

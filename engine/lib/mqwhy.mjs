@@ -26,6 +26,11 @@ export function noteMqWhy(state, edits, { by = 'mergeq', now = Date.now() } = {}
   for (const b of keys) { if (edits[b]) cur[b] = { tip: edits[b].tip ?? null, kind: edits[b].kind, why: edits[b].why, by, at }; else delete cur[b]; }
   try { atomicWrite(mqWhyFile(state), JSON.stringify(cur, null, 1), { dir: true }); } catch { /* the next pass writes it */ }
 }
+/** who pushes a branch GitHub does not hold: the path to main (lanepaths.mjs) at the next tick, unless something holds it - uncommitted files, a hold, a branch
+ *  deleted on GitHub, a push that was refused. The lane's line says which */
+export const WHO_PUSHES = 'the tick\'s path to main pushes it, or the lane\'s line says why not';
+/** the words of a done tip GitHub does not hold (kind unpushed) */
+export const unpushedWhy = tip => `not pushed at ${String(tip || '').slice(0, 7)}: ${WHO_PUSHES}`;
 /** the skip of a deliverables row (branch + tip) | null */
 export const mqWhyOf = (map, row) => { const e = row?.branch ? map?.[row.branch] : null; return e && (!e.tip || !row.tip || e.tip === row.tip) ? e : null; };
 

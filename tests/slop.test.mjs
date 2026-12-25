@@ -296,7 +296,7 @@ test('sweep: merge-tree sorts branches real / empty / conflicting / merged; dead
   git(repo, 'worktree', 'add', '-q', wt('half'), 'feat/clash'); spawnSync('git', ['merge', 'main'], { cwd: wt('half') });
   git(repo, 'worktree', 'add', '-q', wt('live'), 'feat/live');
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'live', worktree: fwd(wt('live')) } });
-  const s = sweep(repo, { state, now: Date.parse('2027-01-01') });
+  const s = sweep(repo, { state, now: Date.now() + 30 * 864e5 });   // idle counts from the index files, which were written just now: a fixed day here went red once it was near
   const by = list => Object.fromEntries(list.map(x => [x.branch, x]));
   assert.deepEqual(Object.keys(by(s.real)).sort(), ['feat/clash', 'feat/real']);
   assert.equal(by(s.real)['feat/clash'].conflicts, true); assert.equal(by(s.real)['feat/real'].conflicts, false);

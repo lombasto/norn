@@ -32,7 +32,7 @@ export const CHECKS = {
   11: { family: 'parity', title: 'twin AGENTS.md / CLAUDE.md', fix: { kind: 'drafts' } }, 12: { family: 'parity', title: 'Claude-only root, no AGENTS.md', fix: { kind: 'drafts' } },
   13: { family: 'pointers', title: 'pointer to a Moved: stub or a renamed file', fix: { kind: 'drafts' } }, 14: { family: 'prose', title: 'emphasis density', fix: { kind: 'drafts' } },
   15: { family: 'prose', title: 'dated-model phrases', fix: { kind: 'drafts' } }, 16: { family: 'prose', title: 'reads like history, in an always-loaded file', fix: { kind: 'drafts' } },
-  17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ['Delete the line', 'Move it to the lane notes'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
+  17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ["Take the lane's name out", 'Move it: it is only about that lane'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
   19: { family: 'prose', title: '"never" with no named enforcement (a count)', fix: { kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } }, 21: { family: 'agents', title: 'agent model / effort vs policy; descriptions size', fix: { kind: 'call', ways: ['Let policy pick', 'Align the agent file'] } },
   22: { family: 'hooks', title: 'hooks: events, scripts, deterministic', fix: { kind: 'call', ways: ['Fix the hook', 'Delete the hook'] }, info: 'count' }, 23: { family: 'harness', title: 'harness rules carry a version', fix: { kind: 'drafts' } },
   24: { family: 'homes', title: 'rule-in-note: a must / never sentence in a note', fix: { kind: 'drafts' } }, 25: { family: 'homes', title: 'note-no-index: a note no index line names', fix: { kind: 'drafts' } },
@@ -118,7 +118,38 @@ export function importRefs(text, file, home) {
 }
 const always = r => r.loads?.some(s => ['session', 'checkin', 'chat'].includes(s.class) && s.part !== 'description');
 const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
+/** prose lines -> their texts without what stands in brackets, also where a bracket goes over lines of one paragraph or list item: there a rule names the case it comes
+ *  from. A bracket with no partner ("a) first") takes nothing with it */
+function outsideBrackets(lines) {
+  const out = [];
+  let from = 0;
+  lines.forEach((x, i) => {
+    const next = lines[i + 1];
+    if (next?.n === x.n + 1 && x.text.trim() && next.text.trim() && !/^\s*(?:[|#>]|(?:[-*+]|\d+[.)])\s)/.test(next.text)) return;   // the same paragraph or item goes on
+    let s = lines.slice(from, i + 1).map(y => y.text).join('\n');
+    for (let t; (t = s.replace(/\([^()]*\)/g, m => m.replace(/[^\n]/g, ''))) !== s;) s = t;
+    out.push(...s.split('\n')); from = i + 1;
+  });
+  return out;
+}
 const RULE_RE = /\b(?:must|never)\b/i;   // a rule sentence, as the rule ledger reads one (rules.mjs)
+// a line without what it quotes and without the name of a link: beside "see <file>" those are the heading it points to, not words of its own
+const unquoted = l => l.replace(/\[[^\]]*\](?=\()/g, '').replace(/["“][^"”]*(?:["”]|$)/g, ' ');
+/** the file a line points to (see <file>: its name or a path, also in backticks or as a link), as it is written | undefined */
+const seeFile = l => unquoted(l).match(/\bsee\s+[(<`]*((?:[a-z]:)?[\\/]?(?:[^\s`"'()<>\\/]+[\\/])*[\w.-]+\.md)\b/i)?.[1];
+const isAt = (to, file) => `/${lc(file)}`.endsWith(`/${lc(to).replace(/^(?:~\/(?=.*\/)|(?:\.{1,2}\/)+)/, '')}`);
+/** does a line only point to `file` (see <file>, "<the rule's heading>")? It is what the findings on a rule told twice ask for: no copy, though it quotes the heading */
+export function pointsTo(text, file) { const to = seeFile(text); return !!to && !RULE_RE.test(unquoted(text)) && isAt(to, file); }
+/** a project -> (a file) -> is it one of its checkout that git does not hold? Such a file is on this computer alone, no lane worktree, CI or other clone gets it, so no advice may
+ *  leave a rule only there. No git, or a file from elsewhere (the project's own folder and state, which a run reads by their path): false */
+export function looseIn({ root, project_dir: own, state } = {}) {
+  let held = null;
+  return f => {
+    if (!root || !path.isAbsolute(f) || !under(f, root) || under(f, own) || under(f, state)) return false;
+    held ??= new Set((gitOut(root, ['ls-files', '--cached', '-z']) || '').split('\0').filter(Boolean).map(x => lc(path.join(root, x))));
+    return held.size > 0 && !held.has(lc(f));
+  };
+}
 const SHINGLE = 7;
 const MOJIBAKE = /â€|Ã[\u0080-¿]|Â[ -¿]|�/;
 const DATED = [[/\bthink (?:step[- ]by[- ]step|harder|deeply)\b/i, 'think step by step / harder'], [/\bdouble[- ]check\b/i, 'double-check'], [/\bbe thorough\b/i, 'be thorough'],
@@ -152,9 +183,9 @@ function homeChecks(hand, { T, add, byPath, home, root }) {
 
 /**
  * rows (discover) -> findings. o: { project, home, items (records), harness (adapter rows), versions { family: installed CLI version },
- * worktrees (test seam) }.
+ * bound (rules.mjs ruleLedger: the lines whose rule a check that is on holds, by the register), loose (looseIn of the project) }.
  */
-export function staticChecks(rows, { project: p = {}, home = '', items = {}, harness = [], versions = {} } = {}) {
+export function staticChecks(rows, { project: p = {}, home = '', items = {}, harness = [], versions = {}, bound = new Set(), loose = looseIn(p) } = {}) {
   const out = [], text = new Map(), root = p.root;
   const T = r => { if (!text.has(r.path)) text.set(r.path, r.exists !== false && r.chars <= 2_000_000 ? readText(r.path) : null); return text.get(r.path); };
   // o.lines = every line of the finding (the first is line), o.also = the other files it names, as places; o.said = the text its id's
@@ -166,6 +197,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix, kind: severity === 'info' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }); out.push(f); return f; };
   const hand = rows.filter(r => r.exists !== false && !r.generated && T(r) != null);
   const byPath = new Map(rows.map(r => [lc(r.path), r]));
+  const ignored = rel => spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status === 0;
 
   // ---- memory: 1-6 ----
   const idx = hand.find(r => r.kind === 'memory'), topics = hand.filter(r => r.kind === 'memory-topic');
@@ -191,14 +223,20 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (noFm.length) add(5, 'low', idx, 1, `${noFm.length} topic file(s) lack \`type\` or \`modified\`: ${noFm.slice(0, 5).map(r => r.name).join(', ')}${noFm.length > 5 ? ', ...' : ''}`, 'add `type` and `modified` to each topic file\'s frontmatter', { also: noFm.map(r => r.path) });
     const fb = topics.filter(r => frontOf(T(r)).meta.type === 'feedback').length;
     if (fb) add(5, 'info', idx, 1, `${fb} feedback topic file(s) of ${topics.length}`, 'feedback that became a rule moves to a repo file');
-    // 6: a memory line that shares a 7-word run with a repo file (two sources drift)
+    // 6: a memory line that shares a 7-word run with a repo file (two sources drift); of two files that hold the rule the one in git is its place
     const shingles = new Map();
-    for (const r of hand.filter(x => ['repo', 'import', 'rule', 'rules', 'checkin_extra'].includes(x.kind)))
+    for (const r of hand.filter(x => ['repo', 'import', 'rule', 'rules', 'checkin_extra'].includes(x.kind)).sort((a, b) => loose(a.path) - loose(b.path)))
       for (const { n: ln, text: l } of proseLines(T(r))) { const w = words(l); for (let i = 0; i + SHINGLE <= w.length; i++) { const k = w.slice(i, i + SHINGLE).join(' '); if (!shingles.has(k)) shingles.set(k, { r, ln }); } }
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
-        const w = words(l);
-        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { const said = `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`; add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)], said }); break; } }
+        const w = words(l), to = seeFile(l), own = to ? ` ${words(unquoted(l)).join(' ')} ` : '';
+        for (let i = 0; i + SHINGLE <= w.length; i++) {
+          const k = w.slice(i, i + SHINGLE).join(' '), hit = shingles.get(k);
+          if (!hit || (to && isAt(to, hit.r.path) && !own.includes(` ${k} `))) continue;   // the heading it points to
+          const { name, path: at } = hit.r, said = `restates ${name}:${hit.ln} (${fwd(at)})`;
+          add(6, 'medium', r, ln, `${r.name}:${ln} ${said}`, loose(at) ? `git does not hold ${name}: put the rule in a file that it holds; let the memory line point to that` : `keep the rule in ${name}; let the memory line point to it`, { also: [placeOf(fwd(at), hit.ln)], said });
+          break;
+        }
       }
     }
   }
@@ -211,8 +249,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   const locals = hand.filter(r => r.name === 'CLAUDE.local.md' && under(r.path, root));
   for (const r of locals) {
     const rel = fwd(path.relative(root, r.path));
-    if (spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status !== 0) add(7, 'medium', r, 1, 'CLAUDE.local.md is not git-ignored: a private file can be committed', 'add CLAUDE.local.md to .gitignore');
-    if (isFile(path.join(path.dirname(r.path), 'AGENTS.md'))) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', 'move shared lines into AGENTS.md; keep only personal ones here', { also: [path.join(path.dirname(r.path), 'AGENTS.md')] });
+    if (!ignored(rel)) add(7, 'medium', r, 1, 'CLAUDE.local.md is not git-ignored: a private file can be committed', 'add CLAUDE.local.md to .gitignore');
+    const agents = path.join(path.dirname(r.path), 'AGENTS.md');
+    if (isFile(agents)) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', `move shared lines into ${loose(agents) ? 'a file that git holds (it does not hold AGENTS.md)' : 'AGENTS.md'}; keep only personal ones here`, { also: [agents] });
     const wts = worktreeList(gitOut(root, ['worktree', 'list', '--porcelain'])).map(w => w.path);
     const have = wts.filter(d => isFile(path.join(d, rel))).length;
     if (wts.length > 1 && have < wts.length) add(7, 'medium', r, 1, `present in ${have} of ${wts.length} worktrees: sessions differ by checkout`, 'keep personal rules in ~/.claude/CLAUDE.md, or the same CLAUDE.local.md in every worktree');
@@ -233,6 +272,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const ref of importRefs(T(r), r.path, home)) {
       if (!ref.exists) { add(9, 'high', r, ref.line, `imports @${ref.target}, which does not exist`, 'fix the import path or delete the line'); continue; }
       const t = byPath.get(lc(ref.abs));
+      if (under(r.path, root) && loose(ref.abs) && !loose(r.path)) add(9, 'medium', r, ref.line, `imports @${ref.target}, which git does not hold: a new lane worktree, CI and other clones load nothing from this line`, path.basename(ref.abs) === 'CLAUDE.local.md' ? `move the rules that all need into ${r.name} and delete this line: Claude Code loads CLAUDE.local.md by itself` : `put ${ref.target} in git, or move its rules that still apply into ${r.name}`, { also: [ref.abs] });
       if (depth + 1 > 4) add(9, 'medium', r, ref.line, `@${ref.target} is ${depth + 1} hops deep (Claude Code stops at 5)`, 'import the file straight from the root file', { also: [ref.abs] });
       if (root && !under(ref.abs, root) && !under(ref.abs, home)) add(9, 'low', r, ref.line, `@${ref.target} points outside the repo`, 'keep imported files inside the repository', { also: [ref.abs] });
       if (t?.tokens) add(9, 'info', r, ref.line, `@${ref.target} adds ~${t.tokens} tokens to every session that loads ${r.name}`, 'counted on the importer', { also: [ref.abs] });
@@ -247,11 +287,15 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       for (;;) { const f = path.join(d, 'AGENTS.md'); if (isFile(f)) { sum += fs.statSync(f).size; if (lc(f) !== lc(r.path)) chain.push(f); } if (lc(d) === lc(root) || !under(d, root)) break; d = path.dirname(d); }
       if (sum > 32 * 1024) add(10, 'high', r, 1, `the Codex chain for a launch here is ${(sum / 1024).toFixed(1)} KiB: past 32 KiB the tail is dropped silently`, 'cut the chain under 32 KiB (move long parts to on-demand files)', { also: chain });
       const c = path.join(path.dirname(r.path), 'CLAUDE.md');
-      if (isFile(c) && !importRefs(readText(c), c, home).some(x => lc(x.abs) === lc(r.path)) && !importRefs(T(r) || '', r.path, home).some(x => lc(x.abs) === lc(c)))
-        add(11, 'medium', byPath.get(lc(c)) || c, 1, 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines', { also: [r.path] });
+      if (isFile(c) && !importRefs(readText(c), c, home).some(x => lc(x.abs) === lc(r.path)) && !importRefs(T(r) || '', r.path, home).some(x => lc(x.abs) === lc(c))) {
+        const said = 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', local = loose(r.path) && !loose(c);
+        add(11, 'medium', byPath.get(lc(c)) || c, 1, local ? `${said}. AGENTS.md is not in git: a new lane worktree, CI and other clones do not get it` : said,
+          local ? 'give CLAUDE.md each rule that only AGENTS.md has and that still applies; then delete AGENTS.md by hand, or put it in git' : 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines', { also: [r.path], said });
+      }
     }
     const claudeRoot = [path.join(root, 'CLAUDE.md'), path.join(root, '.claude', 'CLAUDE.md')].find(isFile);
-    if (claudeRoot && !isFile(path.join(root, 'AGENTS.md'))) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to AGENTS.md; CLAUDE.md = `@AGENTS.md`');
+    // where git ignores it the project has none on purpose, and one written there would reach no other checkout
+    if (claudeRoot && !isFile(path.join(root, 'AGENTS.md')) && !ignored('AGENTS.md')) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to an AGENTS.md that git holds; CLAUDE.md = `@AGENTS.md`');
   }
   // ---- 13-19: prose (13-15 + 18 on every hand-written file but memory topics; 16, 17, 19 on always-loaded files) ----
   let renames = null;
@@ -260,9 +304,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   const policyModels = new Set([...Object.values(BUILT_IN.aliases).flatMap(Object.keys), ...BUILT_IN.models.map(m => m.id), ...Object.values(p.policy?.executors || {}).map(e => e?.model), ...Object.values(p.executors || {}).map(e => e?.model)].filter(Boolean).map(m => m.toLowerCase()));
   const enforce = enforcementText(root, home, subdirOf(p));
   for (const r of hand.filter(x => x.kind !== 'memory-topic' && /\.(md|txt)$/i.test(x.path))) {
-    const pl = proseLines(T(r)), every = always(r);
+    const pl = proseLines(T(r)), every = always(r), bare = every && lanes.length ? outsideBrackets(pl) : [];
     let shout = 0, hist = [], never = [], loud = [];
-    for (const { n, text: l } of pl) {
+    for (const [i, { n, text: l }] of pl.entries()) {
       const k = (l.match(/\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/g) || []).length; shout += k; if (k) loud.push(n);
       for (const tk of [...l.matchAll(/`([^`\s]+)`/g)].map(m => m[1])) {
         const t = tk.replace(/\\/g, '/').replace(/[.,:;)]+$/, '');
@@ -276,8 +320,8 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       for (const [re, what] of DATED) if (re.test(l)) { add(15, 'low', r, n, `dated-model phrase (${what}): "${l.trim().slice(0, 80)}"`, 'test the line without it; current models need no push here'); break; }
       for (const m of l.matchAll(MODEL_RE)) { const nm = modelInfo(BUILT_IN, m[1]).id.toLowerCase(); if (!policyModels.has(nm)) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
       if (every && HISTORY.test(l)) hist.push(n);
-      if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(l)) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'delete the line, or move it to the lane\'s notes');
-      if (every && /\bnever\b/i.test(l) && !enforced(l, enforce)) never.push(n);
+      if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(bare[i])) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'take the lane\'s name out, or move the line to the lane\'s notes if it is only about that lane');
+      if (every && /\bnever\b/i.test(seeFile(l) ? unquoted(l) : l) && !enforced(l, enforce) && !bound.has(`${lc(r.path)}:${n}`)) never.push(n);
     }
     // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k
     const t1k = tokensOf(T(r) ?? '') / 1000;

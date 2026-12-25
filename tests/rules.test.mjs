@@ -16,6 +16,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { memoryDir } from '../engine/lib/instrchecks.mjs';
 
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -99,7 +100,7 @@ test('a rule is enforced by the test file it names, not by a conftest.py or a he
   git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'paint');
   const v = view(f), rows = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).split('<tr class="drule"');
   const said = t => rows.find(x => x.includes(t)).match(/data-k="guarantor">([^]*?)<\/td>/)[1].replace(/<[^>]+>/g, '');
-  assert.deepEqual(Object.keys(names).map(said), ['none', 'none', ...Object.values(names).slice(2).map(n => `none found, not registered: test ${n}`)]);
+  assert.deepEqual(Object.keys(names).map(said), ['not known', 'not known', ...Object.values(names).slice(2).map(n => `not known found, not registered: test ${n}`)]);
 });
 
 // two and four different orders stood on the Slop page as "the same rule in 2 / 4 places", with the fix "keep it in <the first>; replace each copy by a pointer": all they shared was the
@@ -114,6 +115,16 @@ test('the same rule in several places: an order is compared by the owner\'s word
   assert.deepEqual(own.map(id => L.rules.find(r => r.home.path === `records:${id}`)?.homes.length), [1, 1, 1, 1], 'four orders, four rules');
 });
 
+// a rules file held the one-line pointer that the fix asks for, and the row stood on: "the same rule in 2 places, home CLAUDE.md:29"
+test('a line that only points to the rule (see <file>, "<its heading>") is the fix, not a second place, and the file it names is the home; a line that says the rule again beside its pointer is a copy', () => {
+  const f = fx(), md = path.join(f.repo, 'AGENTS.md'), common = f.p.rules_read_whole[0], add = (file, ...ls) => fs.writeFileSync(file, fs.readFileSync(file, 'utf8') + ls.map(l => `- ${l}\n`).join(''));
+  add(md, 'Never read or write the real settings folders when testing.', 'Fixtures: see `rules/common.md`, "Never make a fixture folder by hand in a test".', 'Never write a password into a log or a report.');
+  add(common, 'Settings folders when testing or launching: see repo/AGENTS.md, "Never read or write the real settings folders".', 'Never make a fixture folder by hand in a test: the helper removes it.', 'Passwords (see AGENTS.md, "Passwords"): never write a password into a log or a report.');
+  const L = view(f).rules, at = p => `${path.basename(p.path ?? p.file)}:${p.line}`, homes = s => L.rules.filter(r => r.text.includes(s)).map(r => r.homes.map(at));
+  assert.deepEqual([homes('real settings folders'), homes('fixture folder by hand'), homes('into a log')], [[['AGENTS.md:10']], [['common.md:5']], [['AGENTS.md:12', 'common.md:6']]]);
+  assert.deepEqual(L.advisories.filter(a => a.key === 'rule-several-homes').map(a => a.places.map(at)).filter(ps => ps.some(p => /AGENTS\.md:1[012]|common\.md:[456]/.test(p))), [['AGENTS.md:12', 'common.md:6']]);
+});
+
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a marked line the policy does not write, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
   assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
@@ -124,7 +135,7 @@ test('drift: a rule that says a hook with none found, a policy line the policy c
   assert.deepEqual(dead(v), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3']]]);
   const more = w(path.join(f.repo, 'rules', 'more.md'), fs.readFileSync(path.join(f.repo, 'rules', 'common.md'), 'utf8').split('\n')[2] + '\n');
   f.p.rules_read_whole.push(more);
-  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['more.md:1', 'common.md:3']]]);
+  assert.deepEqual(dead(view(f)), [['rule-drift-marker', ['Delete the line', 'Keep it without the marker'], ['common.md:3', 'more.md:1']]], 'the file git holds first');
 });
 
 test('a line that says it is enforced: the writer lock of a worktree is known as what enforces it; a claim the scan finds nothing for says that nothing names it, not that nothing exists', () => {
@@ -283,11 +294,11 @@ test('H1 the ledger reads the register: a row is a rule (its id; one with no mus
   assert.match(found.places[1].file, /rules\/slop\/register\.json$/);
 });
 
-// M2, a model rule at level WARN, was said to hold the lane's merge
+// M2, a model rule at level WARN, was said to hold the lane's merge; LR (WARN in its file, every clippy diagnostic BLOCK) to hold nothing
 test('a slop guarantor below BLOCK carries its level, and Docs > Guarantors says that its finding holds no merge', () => {
-  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'M2'] } }])).rules;
-  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
-  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
+  const L = view(withRegister([{ ...ROWS[0], guarantor: { kind: 'slop', ids: ['K16', 'K2', 'LR', 'M2'] } }])).rules;
+  assert.deepEqual(L.rules.find(r => r.id === 'D-lean').register.ids, [{ id: 'K16', on: true, gone: false }, { id: 'K2', on: true, gone: false, watch_in: ['py', 'rs', 'ts'] }, { id: 'LR', on: true, gone: false }, { id: 'M2', on: true, gone: false, level: 'WARN' }]);
+  assert.deepEqual(guarantorsPart({ rules: L }).guarantors.map(g => [g.id, g.what]), [['K16', "a new finding holds the lane's merge"], ['K2', "a new finding holds the lane's merge (in py, rs, ts files it is only reported)"], ['LR', "a new finding holds the lane's merge"], ['M2', 'nothing: a new finding is reported and holds no merge (level WARN)']]);
 });
 
 test('H1 drift: a moved sentence is followed (no finding), an edited one is row-rotten with the drafted quote, an id that resolves to nothing is guarantor-gone', () => {
@@ -345,6 +356,43 @@ test('H4a: a row naming a project hook rule (PH-) reads enforced while its file 
   w(file, '{ torn');
   v = at();
   assert.deepEqual([v.r.state, v.r.register.ids, v.gone], ['prose', [{ id: 'PH-no-stash', on: false, gone: false }], []]);
+});
+
+test('a rule held by the scope guard reads enforced in a project in a subfolder of its repository until the policy says off; in one of a whole repository from the day it says on', () => {
+  const PATHS = { id: 'PH-no-lock', on: 'path', mode: 'on', rule: 'D-rm', paths: ['**/*.lock'], needles: ['.lock'], say: 'no lock file by hand', explain: 'x',
+    fixture: { hit: [{ tool_name: 'Edit', tool_input: { file_path: 'a/b.lock' } }], miss: [{ tool_name: 'Edit', tool_input: { file_path: 'a/b.mjs' } }] } };
+  const f = withRegister([{ id: 'D-rm', source: 'app/CLAUDE.md', text: 'Never delete a folder outside your worktree.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-rm-outside', 'PH-no-lock'] } }]);
+  w(path.join(f.repo, 'app', 'CLAUDE.md'), '- Never delete a folder outside your worktree.\n'); git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'the app folder');
+  w(path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-lock.json'), JSON.stringify(PATHS));
+  const at = (subdir, dod) => { Object.assign(f.p, { subdir, policy: dod ? { dod } : {} }); const r = view(f).rules.rules.find(x => x.id === 'D-rm'); return [r.state, ...r.register.ids.map(i => i.on)]; };
+  assert.deepEqual(at('app'), ['enforced', true, true]); assert.deepEqual(at('app', { scope: 'off' }), ['prose', false, false]);
+  assert.deepEqual(at(undefined), ['prose', false, false]); assert.deepEqual(at(undefined, { scope: 'on' }), ['enforced', true, true]);
+});
+
+// "2 never line(s) name no hook, deny rule, test or gate: bind the rule" stood at two lines that the register had bound for weeks, one to a hook that had stopped 8 commands
+test('check 19 leaves out a "never" line that a register row binds to a check that is on, and its copy in another file; it counts one whose check only watches, and a line, long or short, with another "never" that nothing holds', () => {
+  const g = ids => ({ class: 'mechanical', guarantor: { kind: 'hook', ids } }), rows = [{ id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', ...g(['PH-no-stash']) }, { id: 'D-tag', source: 'AGENTS.md', text: 'Never push a tag from a lane.', ...g(['H-tests-direct']) }];
+  const f = withRegister(rows, `- Never use git stash in a run.\n- Never push a tag from a lane. ${'The reason stands in the notes of that day. '.repeat(8)}Never skip a failing test to get to green.\n- Never use git stash in a run. Never leave a run without its end mark.\n- Here as well: never use git stash in a run.\n`), common = f.p.rules_read_whole[0];
+  fs.writeFileSync(common, `${fs.readFileSync(common, 'utf8')}- On the merge host too, never use git stash in a run.\n`);
+  const counted = mode => { w(path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-stash.json'), JSON.stringify({ id: 'PH-no-stash', on: 'command', mode, rule: 'D-stash', program: 'git', args: '^stash( |$)', needles: ['stash'], say: 'no git stash', explain: 'x',
+    fixture: { hit: [{ tool_name: 'Bash', tool_input: { command: 'git stash' } }], miss: [{ tool_name: 'Bash', tool_input: { command: 'git status' } }] } }));
+    return Object.fromEntries(view(f).findings.filter(x => x.check === 19).map(x => [path.basename(x.places[0].file), x.places.map(q => q.line)]).filter(([n]) => ['AGENTS.md', 'common.md'].includes(n))); };
+  assert.deepEqual(counted('on'), { 'AGENTS.md': [2, 5, 9, 11, 12], 'common.md': [1, 2] });
+  assert.deepEqual(counted('watch'), { 'AGENTS.md': [2, 5, 9, 10, 11, 12, 13], 'common.md': [1, 2, 4] });
+});
+
+// "keep it in AGENTS.md; replace each copy by a one-line pointer" stood beside "delete AGENTS.md": git did not hold the file, so no lane worktree and no other clone had it
+test('a rule stands at home in a file that git holds: an AGENTS.md on this computer alone comes after those; where only it and the memory have the rule, the advice is a file that git holds', () => {
+  const f = fx(), agents = path.join(f.repo, 'AGENTS.md'), claude = path.join(f.repo, 'CLAUDE.md'), text = fs.readFileSync(agents, 'utf8');
+  const at = () => { const L = view(f).rules, r = L.rules.find(x => x.text.includes('attribution trailers')), a = L.advisories.find(x => x.key === 'rule-several-homes' && x.why.includes('attribution trailers'));
+    return [r.homes.map(h => `${path.basename(h.path)}:${h.line}`), a.fix.action]; };
+  w(claude, `# Claude\n\nSome words.\n\n- ${TRAILER}.\n`);
+  assert.deepEqual(at(), [['AGENTS.md:2', 'CLAUDE.md:5', 'common.md:1'], 'keep it in AGENTS.md; replace each copy by a one-line pointer']);
+  w(path.join(f.repo, '.gitignore'), '/AGENTS.md\n'); git(f.repo, 'rm', '-q', '--cached', 'AGENTS.md'); git(f.repo, 'add', '-A');
+  assert.deepEqual(at(), [['CLAUDE.md:5', 'common.md:1', 'AGENTS.md:2'], 'keep it in CLAUDE.md; replace each copy by a one-line pointer']);
+  w(claude, '# Claude\n'); w(f.p.rules_read_whole[0], 'Nothing.\n'); w(path.join(memoryDir(f.p.root, path.join(f.home, '.claude')), 'MEMORY.md'), `- ${TRAILER}, ever.\n`);
+  assert.deepEqual(at(), [['AGENTS.md:2', 'MEMORY.md:1'], 'git does not hold AGENTS.md: put the rule in a file that it holds; replace each copy by a one-line pointer']);
+  assert.equal(fs.readFileSync(agents, 'utf8'), text);
 });
 
 test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (watch: would) with the last run; Docs > Rules counts it broken; a prose rule is not measured; a hard stop is marked', () => {

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { graphAt, dependents, fans } from './codegraph.mjs';
 import { readSignals } from './codesignals.mjs';
-import { testsFor, IMPACT_FILE } from './testtimes.mjs';
+import { testsFor, IMPACT_FILE, NO_TEST } from './testtimes.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { idNum } from './nid.mjs';
 import { usageOfRun, homeSessions } from './cost.mjs';
@@ -79,7 +79,7 @@ function render(c, keep, subject) {
   const chg = p.na ? `  changes with: ${p.na}` : p.length ? `  changes with: ${p.slice(0, keep.partners).map(x => `${x.file} ${x.shared}/${x.landings}`).join(', ')}${more(keep.partners, p.length)}` : '  changes with: none over the thresholds';
   const sub = x => (x.length > subject ? x.slice(0, subject - 1) + '…' : x);
   const fix = fx.na ? `  fixes: ${fx.na}` : `  fixes: ${fx.n_90d} in 90 d, ${fx.n_365d} in 365 d${fx.last ? `; last ${fx.last.day} ${sub(fx.last.subject)}` : ''}`;
-  const tst = t.na ? `  tests: ${t.na}` : t.length ? `  tests: ${t.slice(0, keep.tests).join(', ')}${more(keep.tests, t.length)}` : '  tests: none cover it';
+  const tst = t.na ? `  tests: ${t.na}` : t.length ? `  tests: ${t.slice(0, keep.tests).join(', ')}${more(keep.tests, t.length)}` : `  tests: ${NO_TEST} it`;
   const at = [st.graph && `graph ${st.graph.commit} (${ageOf(st.graph.age_s)}${st.graph.exact ? '' : ', newest stored'})`, st.signals && `signals ${st.signals.sha} (${ageOf(st.signals.age_s)})`,
     st.tests && `tests ${st.tests.sha ?? '?'} (${ageOf(st.tests.age_s)})`].filter(Boolean);
   return [what, used, chg, fix, tst, `  indexed: ${at.length ? at.join(', ') : 'nothing'}; measured`].join('\n');

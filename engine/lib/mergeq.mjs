@@ -30,7 +30,7 @@ import { inDir, gateText } from './monorepo.mjs';
 import { lookInputs, dlvLookRow, rowLookHold } from './look.mjs';
 import { landPass, laneHolds, heldWhy } from './landing.mjs';
 import { mergeConfig } from './mergecfg.mjs';
-import { noteMqWhy } from './mqwhy.mjs';
+import { noteMqWhy, unpushedWhy } from './mqwhy.mjs';
 import { sizeOnly } from './gitfacts.mjs';
 import { readJunit } from './junit.mjs';
 import { appendCases } from './testcache.mjs';
@@ -211,12 +211,12 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
  * -> { branch: { tip, kind, why } | null (judged: nothing holds it) }
  */
 export function queueSkips(q, { updates = [], land = {} } = {}) {
-  const out = {}, s7 = s => String(s || '').slice(0, 7);
+  const out = {};
   for (const h of q.held || []) out[h.branch] = { tip: h.tip ?? null, kind: h.kind ?? 'held', why: h.why };
   for (const r of q.rows) {
     const u = updates.find(x => x.id === r.id);
     const uw = ['conflict', 'failed'].includes(u?.action) ? { tip: r.tip, kind: u.action, why: `update: ${u.why}` }
-      : u?.action === 'skip' && /not pushed/.test(u.why) ? { tip: r.tip, kind: 'unpushed', why: `not pushed at ${s7(r.tip)}: the tick's path to main pushes it` } : null;
+      : u?.action === 'skip' && /not pushed/.test(u.why) ? { tip: r.tip, kind: 'unpushed', why: unpushedWhy(r.tip) } : null;
     if (r.branch in land) out[r.branch] = land[r.branch]; else if (uw) out[r.branch] = uw;
   }
   return out;

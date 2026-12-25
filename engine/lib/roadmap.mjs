@@ -72,15 +72,26 @@ export function foldRoadmap(events, { ordered = false } = {}) {   // ordered: th
 }
 // RM-46 S1d: a synced dir folds the own roadmap + the copies (records.mjs foldHomes: one order on every home)
 // a synced dir's fold also carries the pending item events (another home's, or this home's on another home's item: SPEC 3.7)
-export const loadRoadmap = stateDir => (homeOf(stateDir) ? (v => ({ ...foldRoadmap(v.events, { ordered: true }), pending: v.pending }))(loadShared(stateDir, 'item')) : foldRoadmap(readEvents(recordsFile(stateDir, 'item'))));
+/** the roadmap as stored: each item's lane: links as the item's home typed them. For what compares the items of two homes (reconcile.mjs) or takes a link off (heldLinks); everyone else: loadRoadmap */
+export const storedRoadmap = stateDir => (homeOf(stateDir) ? (v => ({ ...foldRoadmap(v.events, { ordered: true }), pending: v.pending }))(loadShared(stateDir, 'item')) : foldRoadmap(readEvents(recordsFile(stateDir, 'item'))));
+/** the roadmap as this home reads it: a lane: link names a lane as it is named here (hereLinks), so the two compare */
+export const loadRoadmap = stateDir => hereLinks(storedRoadmap(stateDir), homeOf(stateDir));
 /** lane-collide S1c (SPEC 4A.1 stale): an item's caveat set by code - the tick adds the fact a stale caveat gains, norn collide undo writes the
  *  old text back; one edit event, so the item's history keeps both */
 export const setCaveat = (stateDir, id, text, by) => record(stateDir, { kind: 'item', ev: 'edit', id, by, data: { caveat: text } });
 /** lane-collide S2a (SPEC 4A.4 part): one link on an item set (on) or taken off by code - norn collide part links lane:B, its undo unlinks it */
-export const setLink = (stateDir, id, link, on, by) => record(stateDir, { kind: 'item', ev: on ? 'link' : 'unlink', id, by, data: { links: [linkForm(link, id, homeOf(stateDir))] } });
+export const setLink = (stateDir, id, link, on, by) => record(stateDir, { kind: 'item', ev: on ? 'link' : 'unlink', id, by, data: { links: on ? [linkForm(link, id, homeOf(stateDir))] : heldLinks(stateDir, id, link) } });
 /** ROAD-LINK-FORM: a link as typed here (lane:x or lane:<this home>/x = this home's lane x, lane:b/x = b's) -> the one form stored on item id:
  *  its lanes as the item's home types them (its own bare, another home's b/x; hereLinks reads them back). No id = a new item (this home's) */
 export const linkForm = (t, id, home) => (!home || !/^lane:/.test(t) ? t : 'lane:' + laneNameIn(laneIdIn(t.slice(5), home.id), id ? homeOfId(id, home.bare_home) : home.id));
+/** a link stored on an item of home h, as this home reads it */
+const hereLink = (t, h, home) => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t);
+/** the links item id holds that read as t here, to take them off: the one form or, written before it, its twin (lane:b/x on an item of b). None held: the one form, which the record refuses */
+export function heldLinks(stateDir, id, t) {
+  const home = homeOf(stateDir), one = linkForm(t, id, home), here = l => (home ? hereLink(l, homeOfId(id, home.bare_home), home) : l);
+  const held = (storedRoadmap(stateDir).items[id]?.links ?? []).filter(l => here(l) === here(one));
+  return held.length ? held : [one];
+}
 /**
  * RM-46 S3: the fold as this home reads it. Another home's item names its lanes as that home types them (lane:x = its own x): here they
  * read lane:b/x, so derive() finds b's copied runs and DLVs; such a node carries home (its "on b" chip). Every item's lane links are read
@@ -91,7 +102,7 @@ export function hereLinks(R, home) {
   if (!home) return R;
   const items = Object.fromEntries(Object.entries(R.items).map(([id, n]) => {
     const h = homeOfId(id, home.bare_home), pd = (R.pending?.[id] || []).map(e => ({ ev: e.ev, home: e.home, ts: e.ts, primary: h }));
-    const links = (n.links || []).map(t => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t));
+    const links = [...new Set((n.links || []).map(t => hereLink(t, h, home)))];   // an item may hold both forms
     const own = { ...n, ...(h === home.id ? {} : { home: h }), links };
     return [id, pd.length ? { ...own, pending: pd } : own];
   }));
@@ -312,6 +323,8 @@ export function derive(node, W, kids = []) {
   const stages = [...ran, ...planned], finished = !planned.length && !halted && !ran.some(s => s.on_main === false), listed = s => !s.run || declared.some(d => counts(d, s) && d.word === wordOf(s));
   const own = landedRuns(stages, s => (listed(s) ? null : W.items[s.run].data.stage)), done = own.filter(s => s.state === 'done'), left = own.filter(s => !['done', 'dropped'].includes(s.state));
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
+  // a superseded deliverable ends its item's wait, but its own branch need not be on main: the work landed another way. Most of them did land, and count as on main
+  const sup = B.filter(b => b.state === 'superseded' && W.dlvById[b.dlv]?.superseded?.left).length, on = B.length - sup, onWords = (where = '') => [on ? `${plural(on, 'branch')} on main${where}` : null, sup ? `${on ? sup : plural(sup, 'branch')} superseded` : null].filter(Boolean).join(', ');
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open'), asks = qOpen.filter(id => W.asks(W.items[id]));
   const parked = L.lane.filter(l => holds(l, W)), parkWords = parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`);
   const over = finished && done.length > 0 && !left.length && !B.length;   // row 11's shipped, with nothing behind it for a parked lane to hold
@@ -326,8 +339,8 @@ export function derive(node, W, kids = []) {
   else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads started (row 10)
-  else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
-  else if (finished && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
+  else if (finished && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = onWords(W.hasInstall ? ' and installed' : ''); }
+  else if (finished && onMain) { row = 5; status = 'merged'; why = onWords(', not installed'); }
   else if (parked.length && !over) { row = 3; status = 'parked'; why = parkWords.join('; '); }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
     const d = B.filter(b => b.dlv && (b.state === 'done' || b.state === 'unknown')); row = 8; status = 'built';
@@ -343,9 +356,9 @@ export function derive(node, W, kids = []) {
   }
   else if ((started.length || onMain) && left.length) {
     row = 10; status = 'started';   // "building" is said of an item with a run live or queued and of nothing else: 22 items read so while nothing ran (23 December)
-    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
+    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], next = openStages({ stages })[0];
     why = left.some(s => s.run && s.run === newest.id) ? `${newest.id} ${endWords(shownWord(newest))} ${ago(runTs(newest))} d ago`
-      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
+      : `${[started.length ? `${done.length}/${done.length + left.length} stages DONE` : null, onMain ? onWords() : null].filter(Boolean).join(', ')}; ${next ? `next: ${next.key}${next.parts ? ` (${next.parts})` : ''}` : left.map(s => `${s.key} ${endWords(s.state)}`).join(', ')}`;
   }
   else if (done.length) {   // MC2: a stage DONE whose work is known not on main (reach's open) is built, every such run named
     const op = stages.filter(s => s.on_main === false); row = 11; status = W.hasInstall || op.length ? 'built' : 'shipped';
@@ -524,7 +537,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
 
 /** META-ROADMAP S3: the audit's Unplaced list (D3) for the digest - no git (lanes, DLV rows, directives); null = no roadmap yet */
 export function unplacedNow(stateDir, { now = Date.now(), items, dlv = [] } = {}) {
-  const nodes = Object.values(hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items);
+  const nodes = Object.values(loadRoadmap(stateDir).items);
   if (!nodes.length) return null;
   return unplacedOf(nodes, worldOf({ now, items: items ?? loadState(stateDir).items, dlv, home: homeOf(stateDir)?.id }));
 }
@@ -572,7 +585,7 @@ export function buildTree({ stateDir, project = {}, now, git, memo = null, maxAg
   if (memo && memo.sig === sig && Date.now() - memo.at < maxAgeMs) { memo.hits = (memo.hits || 0) + 1; return memo.tree; }
   project = project || {};
   const W = world({ stateDir, project, now: now ?? Date.now(), git });
-  const tree = treeOf(hereLinks(loadRoadmap(stateDir), homeOf(stateDir)), W, { project: project.name ?? path.basename(path.resolve(stateDir)), title: project.title || project.name || path.basename(path.resolve(stateDir)) });
+  const tree = treeOf(loadRoadmap(stateDir), W, { project: project.name ?? path.basename(path.resolve(stateDir)), title: project.title || project.name || path.basename(path.resolve(stateDir)) });
   if (memo) Object.assign(memo, { sig, at: Date.now(), tree });
   return tree;
 }
@@ -712,7 +725,7 @@ export function refreshRoadView(stateDir, project = {}) {
 /** issue #87: may a run of `lane` link to item `id`? null = the lane (or an earlier run of it) is linked; else { lanes } = the other
  * lanes the item has (its lane: links + the lanes of its linked runs; [] = none) - the launcher warns, or refuses those without --why */
 export function laneFit(stateDir, id, lane) {
-  const it = hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items[id], runs = loadState(stateDir).items;   // the lane names this home uses
+  const it = loadRoadmap(stateDir).items[id], runs = loadState(stateDir).items;
   const lanes = new Set((it?.links || []).map(l => l.startsWith('lane:') ? l.slice(5) : l.startsWith('run:') ? laneOf(runs[l.slice(4)]) : null).filter(Boolean));
   return lanes.has(lane) ? null : { lanes: [...lanes].sort() };
 }

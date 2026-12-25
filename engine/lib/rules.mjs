@@ -23,7 +23,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
-import { frontOf, proseLines } from './instrchecks.mjs';
+import { frontOf, proseLines, pointsTo, looseIn } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -32,7 +32,8 @@ import { NID } from './nid.mjs';
 import { ordersInForce } from './inforce.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered, suiteFile } from './slop/register.mjs';
 import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
-import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
+import { kindLevels, watchedIn } from './slop/kinds.mjs';
+import { HOOK_RULES, hookRules, scopeOnFor, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { breakChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
 
@@ -53,6 +54,7 @@ const clean = l => l.replace(/<!--[\s\S]*?-->/g, '').replace(/^\s*(?:[-*+]|\d+[.
 // the declared home: the root instruction files first, then rules, prompts, skills / agents, user files, memory, directives last
 const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, prompt: 3, agent: 4, skill: 4, user: 5, memory: 6, 'memory-topic': 7, directive: 8 };
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
+const LOOSE_RANK = 4.5;   // a file of the checkout that its git does not hold: after all it holds, before the user's own files
 export const STATES = ['prose', 'repeated', 'enforced', 'retired'];
 const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)', REG_SOURCE = 'PLAN-HOMES s.2 (the register is the one index)';
 // a repeat cluster names a rule line ("it is line N of F, and still broken") only at this content-word Jaccard or above (and >= 3
@@ -81,15 +83,17 @@ export function ruleLines(rows, items = {}) {
   return out.filter(x => x.text.length >= 8);
 }
 
+const runs = t => { const ws = words(t); return new Set(ws.slice(5).map((_, k) => ws.slice(k, k + 6).join(' '))); };
+const alike = (a, b) => a.size >= 4 && b.size >= 4 && jac(a, b).j >= 0.7;
 /** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes. A directive counts by what the owner said:
  *  four different orders were "the same rule in 4 places" by the header they were relayed with */
 function groups(lines) {
   const parent = lines.map((_, i) => i), find = i => (parent[i] === i ? i : (parent[i] = find(parent[i]))), join = (a, b) => { parent[find(a)] = find(b); };
   const sh = new Map(), said = lines.map(l => l.said ?? l.text), cs = said.map(content);
-  said.forEach((t, i) => { const ws = words(t); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
+  said.forEach((t, i) => { for (const key of runs(t)) { if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
   const byWord = new Map();
   cs.forEach((c, i) => { if (c.size >= 4) for (const x of c) { if (!byWord.has(x)) byWord.set(x, []); byWord.get(x).push(i); } });
-  cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && jac(c, cs[k]).j >= 0.7) join(i, k); } });
+  cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && alike(c, cs[k])) join(i, k); } });
   const g = new Map();
   lines.forEach((_, i) => { const r = find(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); });
   return [...g.values()];
@@ -115,7 +119,7 @@ export function enforcers(p, { home = '', files = null } = {}) {
   // Norn's own gates: a record of each run exists in the state
   const st = p.state;
   out.gates.push({ kind: 'gate', name: 'norn slop check', re: /\bslop[- ]check\b|\bnorn slop\b/i, path: st ? fwd(path.join(st, 'slop', 'report.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'slop', 'report.json')); return j?.at ? { at: j.at, what: 'the daily slop check' } : null; } });
-  out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at ? { at: j.at, what: 'the last merge tests check' } : null; } });
+  out.gates.push({ kind: 'gate', name: 'norn tests check', re: /\btests check\b/i, path: st ? fwd(path.join(st, 'tests', 'advisories.json')) : null, fired: () => { const j = st && readJson(path.join(st, 'tests', 'advisories.json')); return j?.at && j.suite !== false ? { at: j.at, what: 'the last merge tests check' } : null; } });
   // the lock every start takes (a second writer is refused, exit 3); a refusal leaves no record, so when it last stopped one is not known
   out.gates.push({ kind: 'gate', name: 'norn run: one writer per worktree', re: /\bone writer per (?:work)?tree\b/i, path: fwd(path.join(import.meta.dirname, 'wtlock.mjs')), fired: () => null });
   return out;
@@ -238,7 +242,7 @@ export function onceTracked(abs) {
 // ---------- the register (H1) ----------
 /** a row's guarantor -> { on, ids: [{ id, on, gone, mode?, level? }], path } read from each guarantor's own switch: a slop rule enabled and not
  * shadow, a built-in hook rule (scope.mjs HOOK_RULES) on by its policy, a project hook rule (PH-, scope.mjs hookRules) by its mode (watch =
- * off; a path or content one also needs policy.dod.scope on: only then does the hook see Edit / Write), a test or CI file tracked in the
+ * off; a path or content one also needs the scope guard on: only then does the hook see Edit / Write), a test or CI file tracked in the
  * repo. No guarantor or no ids: off. A hook rule file that does not load: off, not gone (the scope hook refuses naming it) */
 function guarantorOf(g, { p, files, slop }) {
   if (!g?.ids.length) return { on: false, ids: [], path: null };
@@ -247,12 +251,12 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && r.level !== 'BLOCK' ? { level: r.level } : {}) }; }   // a shadow rule reports, never holds: watch; one below BLOCK holds nothing either: its level
+    if (g.kind === 'slop') { const r = slop.on.get(id), ks = r ? kindLevels(r) : []; return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}), ...(r && !ks.some(k => k.level === 'BLOCK' && !k.shadow) ? { level: ks[0].level } : {}), ...(r && watchedIn(r) ? { watch_in: watchedIn(r) } : {}) }; }   // a shadow rule reports, never holds: watch; one with no finding at BLOCK holds nothing either: its level
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
-      return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
+      return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOnFor(p.policy, p)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
     }
-    if (g.kind === 'hook') { const h = HOOK_RULES[id]; return { id, on: !!h && h.on(p.policy), gone: !h }; }
+    if (g.kind === 'hook') { const h = HOOK_RULES[id]; return { id, on: !!h && h.on(p.policy, p), gone: !h }; }
     return { id, on: tracked.has(id), gone: !tracked.has(id) };
   });
   const f = g.kind === 'test' || g.kind === 'ci' ? g.ids.find(x => tracked.has(x)) : null;
@@ -280,7 +284,7 @@ export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
   if (!h) throw new Error(`no hook guarantor ${id}: a built-in id of scope.mjs HOOK_RULES or a project rule file PH-<name>.json`);
   if (!h.policy) throw new Error(`${id} has no switch of its own: ${id === 'H-tests-direct' ? 'it reads every policy.tests row (Settings)' : 'it is always on (the guard fails closed without it)'}`);
   if (to !== 'on' && to !== 'off') throw new Error(`${id} is a built-in hook rule: it switches on or off (its policy ${h.policy.key})`);
-  const now = h.on(p.policy) ? 'on' : 'off';
+  const now = h.on(p.policy, p) ? 'on' : 'off';
   stale(id, now, from, to);
   return { id, from: now, to, key: h.policy.key, value: h.policy[to] };
 }
@@ -288,11 +292,10 @@ export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
 // overridePlan, the one writer of overrides.json. o.from / o.was: the state and level the page showed (stale = 409). The decision it takes
 // is records.mjs's data.slop_rule (only the owner or the controller loosens one); { slop } holds it, the caller writes it first, then
 // file and (S4) copy, the project's published slop-rules.json
-const slopWord = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
 function slopSwitch(p, id, to, { from, was, level, exclude }) {
   const s = overridePlan(p.project_dir, id, { state: to, ...(level !== undefined ? { level } : {}), ...(exclude !== undefined ? { params: { exclude } } : {}) }, { seen: { ...(from !== undefined ? { state: from } : {}), ...(was !== undefined ? { level: was } : {}) } });
-  if (s.same) throw Object.assign(new Error(`${id} is ${s.to.state} ${s.to.level} already`), { stale: true });
-  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, copy: s.copy?.changed ? s.copy : null, choice: `${slopWord(s.from)} -> ${slopWord(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
+  if (s.same) throw Object.assign(new Error(`${id} is ${s.now} already`), { stale: true });
+  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, copy: s.copy?.changed ? s.copy : null, choice: `${s.was} -> ${s.now}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
 }
 /** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
 function slopRules(projectDir) {
@@ -327,9 +330,9 @@ const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, q
 /**
  * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, budget (the machine's), items, hints (lint: missing-path /
  * unknown-command), home, files (git ls-files of the repo, relative), remember (store the ids for "retired"), now, tracked (a path ->
- * was it ever in git history; default onceTracked) }
+ * was it ever in git history; default onceTracked), loose (instrchecks.mjs looseIn: a file its git does not hold) }. Its bound (not in the stored view): boundLines
  */
-export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
+export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked, loose = looseIn(p) } = {}) {
   const E = enforcers(p, { home, files }), iso = new Date(now).toISOString(), R = registerScan(p, files);
   const lines = ruleLines(rows, items).filter(l => rowFor(R, l) || !proseFor(R, l));
   const rules = [], adv = [], taken = new Set();
@@ -339,11 +342,14 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
   const regRule = (x, g, found) => ({ register: { class: x.w.class, guarantor: x.w.guarantor ?? null, how: x.w.how ?? null, on: g.on, ids: g.ids }, ...(found && found.kind !== 'prose' ? { found } : {}) });
   const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
   const gens = generatedLines(merged(budget, p.policy), executorExtra(p));   // as a Save of Settings writes them
+  const order = l => (loose(l.path) ? LOOSE_RANK : rank(l));
   for (const ix of groups(lines)) {
-    const ls = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
+    const all = ix.map(i => lines[i]).sort((a, b) => order(a) - order(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
-    const x = R?.rows ? ls.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
-    if (x) { taken.add(x.w.id); const i = ls.findIndex(l => rowFor(R, l) === x); ls.unshift(...ls.splice(i, 1)); }
+    const x = R?.rows ? all.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
+    if (x) { taken.add(x.w.id); const i = all.findIndex(l => rowFor(R, l) === x); all.unshift(...all.splice(i, 1)); }
+    // a line that only points to where another one says the rule is no place of it, and no home (a register row's own line stays its home)
+    const says = all.filter((l, i) => (x && !i) || !all.some(o => o !== l && pointsTo(l.text, o.path))), ls = says.length ? says : all;
     const home0 = ls[0], found = enforcementOf(ls, E, p, gens), g = x ? gOf(x.w) : null, { e, fired } = x ? { e: gEnf(x, g), fired: null } : found;
     const homes = [...new Map(ls.map(l => [lc(l.path), l])).values()].map(l => ({ path: l.path, line: l.line, row: l.row, kind: l.kind }));
     // a policy-marked placeholder line ({{policy}}) shows the line the policy generates
@@ -363,7 +369,7 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
     if (homes.length > 1 && !e.policy && !dead.length) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
       places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
-      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
+      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `${loose(homes[0].path) ? `git does not hold ${name(homes[0].path)}: put the rule in a file that it holds` : `keep it in ${name(homes[0].path)}`}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim', kind: 'call', ways: ['Name what enforces it', 'Drop the claim'] } }));
@@ -436,7 +442,13 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     try { atomicWrite(file, JSON.stringify({ at: iso, rules: keep, retired, cards }), { dir: true }); } catch { /* a read-only state: the ledger still shows, retired waits for a writable scan */ }
   }
   const counts = Object.fromEntries(STATES.map(s => [s, rules.filter(r => r.state === s).length]));
-  return { rules, counts, advisories: adv, cards, folders };
+  return Object.defineProperty({ rules, counts, advisories: adv, cards, folders }, 'bound', { value: boundLines(lines, (R?.rows || []).filter(x => x.s && gOf(x.w).on).map(x => x.w.text)), enumerable: false });
+}
+/** the lines ("<path>:<line>") whose every "never" sentence is one of quotes, the rules a register row binds to a check that is on, or the same rule in other words: check 19 asks for nothing there */
+function boundLines(lines, quotes) {
+  const same = (q, s) => { const own = runs(s); return covers(q, s) || [...runs(q)].some(k => own.has(k)) || alike(content(q), content(s)); }, ok = new Set(), open = new Set();
+  for (const l of lines) for (const s of sentences(l.raw).filter(x => /\bnever\b/i.test(x.text))) (quotes.some(q => same(q, s.text)) ? ok : open).add(`${lc(l.path)}:${l.line}`);
+  return new Set([...ok].filter(k => !open.has(k)));
 }
 /**
  * the directive that asked for a card (its approval) -> { id, state, at } or null. A card's id is a hash of its cluster's first

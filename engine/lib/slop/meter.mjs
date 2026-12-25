@@ -41,7 +41,7 @@ export function bandOf(score, cfg, prev = null) {
 // ---------- one file: code and comment apart, tokens, functions ----------
 const TOKEN = /[\w$]+|[^\s\w$]+/g;
 const count = (s, re) => (s.match(re) || []).length;
-/** { file, ext, js, text, code (non-code blanked, newlines kept), comment (the same for comments), lines (non-blank), tokens } */
+/** { file, ext, js, text, code (non-code blanked, newlines kept), comment (the same for comments), lines (non-blank), tokens (the words and symbols of the code, not a model's tokens: a text names the unit) } */
 export function prep(file, text) {
   const ext = extOf(file), js = isJs(file);
   let code = text, comment = '';
@@ -188,7 +188,7 @@ function signals(files, fns, git, cfg, rules) {
   // S3 god files: the token share of files past the line or token limit, and the Gini of the file sizes
   const god = files.filter(f => f.lines > cfg.god.lines || f.tokens > cfg.god.tokens), sizes = files.map(f => f.tokens).sort((a, b) => a - b);
   const gini = sizes.length > 1 && T ? (2 * sizes.reduce((n, x, i) => n + (i + 1) * x, 0)) / (sizes.length * T) - (sizes.length + 1) / sizes.length : 0;
-  S.S3 = { parts: { god: T ? god.reduce((n, f) => n + f.tokens, 0) / T : 0, gini }, offenders: god.map(f => off(f.file, 1, `god file: ${sizeOf(f)}, ${f.tokens} tokens`, f.tokens)), mass: god.reduce((n, f) => n + f.tokens, 0) };
+  S.S3 = { parts: { god: T ? god.reduce((n, f) => n + f.tokens, 0) / T : 0, gini }, offenders: god.map(f => off(f.file, 1, `god file: ${sizeOf(f)}, ${num(f.tokens)} words and symbols of code`, f.tokens)), mass: god.reduce((n, f) => n + f.tokens, 0) };
   // S4 fragmentation: tiny files, one-export modules, the mean relative import fan-out
   const js = files.filter(f => f.js), tiny = files.filter(f => f.lines < cfg.tiny_lines);
   const exportsN = f => exportsOf(f.code).length + [...f.code.matchAll(/^export\s*\{([^}]*)\}/gm)].reduce((n, m) => n + m[1].split(',').filter(x => x.trim()).length, 0);
@@ -345,7 +345,7 @@ export function meterInput(repo, { ref = null, now = Date.now(), cfg = loadMeter
 const fmtV = p => (p.value === null ? '-' : num(p.value));
 /** the table `norn slop meter` prints */
 export function formatMeter(m, { ref = '' } = {}) {
-  const L = [`slop meter ${m.score} ${m.band}${ref ? ` at ${ref}` : ''}${m.sha ? ` ${m.sha.slice(0, 7)}` : ''} (meter.json ${m.hash}): ${num(m.files)} code files, ${num(m.tokens)} code tokens, ${num(m.functions)} functions`, ''];
+  const L = [`slop meter ${m.score} ${m.band}${ref ? ` at ${ref}` : ''}${m.sha ? ` ${m.sha.slice(0, 7)}` : ''} (meter.json ${m.hash}): ${num(m.files)} code files, ${num(m.tokens)} tokens (words and symbols of the code), ${num(m.functions)} functions`, ''];
   const sc = s => (s === null || s === undefined ? '  -' : String(Math.round(s)).padStart(3));
   for (const g of [...new Set(m.signals.map(x => x.group))].sort((a, b) => (m.groups[b] ?? -1) - (m.groups[a] ?? -1))) {
     L.push(`${g.padEnd(12)} ${sc(m.groups[g])}`);

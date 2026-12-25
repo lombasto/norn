@@ -12,10 +12,10 @@ process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin
 
 const NOW = Date.parse('2026-01-20T05:00Z');
 const W = (o = {}) => ({ cited: { records: 1, runs: 2, notes: 3, ledger: 0, total: 6 }, by: { runs: ['RUN-4'], lanes: ['alpha'], records: ['DEC-2'], notes: ['state/notes/x/NOTES.md'] },
-  edits: 1, supersedes: [], superseded_by: null, conflicts: [], age_days: 19, stood_days: 19, violations: [], ...o });
+  supersedes: [], superseded_by: null, conflicts: [], age_days: 19, stood_days: 19, violations: [], ...o });
 const rec = (id, kind, state, data, o = {}) => ({ id, kind, state, data, by: 'controller', created: '2026-01-01T03:04Z', history: [{ seq: 1, ts: '2026-01-01T03:04Z', ev: 'create', by: 'owner' }], weight: W(), ...o });
 // a list row as routes/records.mjs writes it: the title, the data keys the row reads, the weight's counts (a zero left out)
-const R = (o = {}) => ({ cited: 6, edits: 1, age_days: 19, stood_days: 19, ...o });
+const R = (o = {}) => ({ cited: 6, age_days: 19, stood_days: 19, ...o });
 const row0 = (id, kind, state, title, data = {}, o = {}) => ({ id, kind, state, by: 'controller', created: '2026-01-01T03:04Z', title, data, weight: R(), ...o });
 // the answer's counts as the route writes them over all rows (records-speed S1): a chip's passes every filter but its own, shown = a table's
 const C = (dir, dec, force, ended, lane = {}, shown = { directive: dir, decision: dec }) => ({ kind: { directive: dir, decision: dec }, group: { force, ended }, lane, shown });
@@ -44,7 +44,7 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   assert.match(html, /data-act="rec-state" data-show="force" aria-pressed="true">In force <b>2<\/b>/); assert.match(html, /data-act="rec-state" data-show="ended" aria-pressed="true">Ended <b>1<\/b>/);
   assert.match(html, /data-act="rec-age" data-show="7"/); assert.match(html, /data-act="rec-lane" data-show="alpha"/); assert.match(html, /data-act="rec-sort" data-show="cited"/);
   assert.match(row('DIR-7'), /<p><em>Owner 01-02 .*?:04Z<\/em><\/p>/); assert.match(row('DIR-7'), /data-rid="DIR-8"/); assert.ok(!html.includes('pclamp'), 'a title (at most 160 chars) has no expander');   // the meta line in italics (prose marks "~03" as an approximate value)
-  assert.match(row('DIR-7'), /data-act="rec-open" data-id="DIR-7"/); assert.match(row('DIR-7'), /cited <b>6<\/b> · 1 edit · stood 19 d/);
+  assert.match(row('DIR-7'), /data-act="rec-open" data-id="DIR-7"/); assert.match(row('DIR-7'), /cited <b>6<\/b> · stood 19 d/);
   assert.match(row('DIR-7'), /data-act="revoke"/); assert.match(row('DEC-9'), /data-act="overrule"/); assert.doesNotMatch(row('DIR-8'), /data-act="revoke"/);
   assert.match(row('DEC-9'), /1 conflict/); assert.match(row('DEC-9'), /1 violation recorded/);
   assert.match(row('DEC-9'), /<ol class="ppts"><li>\(1\) a<\/li><li>\(2\) b<\/li><\/ol>/); assert.match(row('DEC-9'), /lane alpha/); assert.doesNotMatch(row('DIR-8'), /conflict|violation|supersedes/, 'a zero count is no bit');

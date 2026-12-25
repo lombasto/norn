@@ -71,16 +71,20 @@ export const strayLine = s => `stray ${s.kind} pid ${s.pid} ${s.name} ${s.hours}
 // (fair-slots 5c): the parent is gone (a pid reused by a younger process counts as gone), no live run is above it, and it is older
 // than DERELICT_HOURS. Each hit carries its evidence, for the sweep's kill record and doctor's line. Read-only: it lists.
 export const DERELICT_HOURS = 2;
+/** the limit (ms) that Norn's own helper of a bounded child ends at (bounded.mjs: `run <ms> ...`), or null for any other program and for its `hold` form, which keeps a run's job */
+export const helperLimit = p => (/^(?:meta|norn)-jobguard-[0-9a-f]+\.exe$/i.test(p.name) && Number(/\srun\s+(\d+)\s/.exec(p.cmd)?.[1])) || null;
 const FAMILIES = [
   ['watcher', p => /^tail(\.exe)?$/i.test(p.name) && /\s(-f|-F|--follow)\b/.test(p.cmd)],   // a worker's `tail -f <log> | grep` (Monitor, until loops)
   ['watcher', p => /^grep(\.exe)?$/i.test(p.name) && /--line-buffered/.test(p.cmd)],
   ['kill-helper', p => /^getprocaddr(32|64)(\.exe)?$/i.test(p.name)],   // Git for Windows' kill helper, left suspended by a killed bash
   ['shell', p => /^bash(\.exe)?$/i.test(p.name) && /shell-snapshots/.test(p.cmd)],   // a Claude Code Bash tool shell
   ['git', p => /^git(\.exe)?$/i.test(p.name)],
-  ['jobguard', p => /^(?:meta|norn)-jobguard-[0-9a-f]+\.exe$/i.test(p.name) && /\srun\s+\d+\s/.test(p.cmd)],   // the helper a bounded child runs under (bounded.mjs), so what a node killed mid-spawn leaves is this one, not git; its `hold` form keeps a run's job
+  ['jobguard', helperLimit],   // what a node killed mid-spawn leaves is this one, not the git it was to run
   ['process-scan', p => /^powershell(\.exe)?$/i.test(p.name) && /Get-CimInstance Win32_Process/i.test(p.cmd)],   // Norn's own listProcs
   ['mail-hook', p => NODE.test(p.name) && /(?:meta|norn)\.mjs"?\s+mail check --inject/.test(p.cmd)],
 ];
+/** a process that never ran: created suspended, its parent killed before the resume (listProcs reads both; neither known = not proven) */
+export const unborn = p => p.threads === 1 && p.cpu === 0;
 /** derelicts of FAMILIES: [{ pid, name, kind, hours, evidence }] */
 export function derelicts(procs, { live = new Set(), now = Date.now(), hours = DERELICT_HOURS, self = process.pid } = {}) {
   const byPid = new Map(procs.map(p => [p.pid, p]));
@@ -90,9 +94,8 @@ export function derelicts(procs, { live = new Set(), now = Date.now(), hours = D
   for (const p of procs) {
     const kind = FAMILIES.find(([, f]) => f(p))?.[0];
     if (!kind || !p.created || now - p.created < hours * 3600e3 || parentOf(p) || underLive(p)) continue;
-    const unborn = p.threads === 1 && p.cpu === 0;   // never ran: created suspended, its parent killed before the resume
     out.push({ pid: p.pid, name: p.name, kind, hours: +((now - p.created) / 3600e3).toFixed(1),
-      evidence: `parent ${p.ppid} gone, no live run above it, ${((now - p.created) / 3600e3).toFixed(1)} h old${unborn ? ', suspended at birth (1 thread, no CPU)' : ''}` });
+      evidence: `parent ${p.ppid} gone, no live run above it, ${((now - p.created) / 3600e3).toFixed(1)} h old${unborn(p) ? ', suspended at birth (1 thread, no CPU)' : ''}` });
   }
   return out;
 }

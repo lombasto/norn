@@ -99,7 +99,7 @@ export function scanCases(file, text) {
 }
 
 const isSource = f => !f.startsWith('tests/') && !/(^|\/)fixtures\//.test(f);
-/** a source file, as "covered by the suite" and "not covered by any test" count them (199 of norn's 612 "covered source files" were docs, pictures and workflows: 2026-12-24) */
+/** a source file, as "covered by the suite" and "no test found that imports them" count them (199 of norn's 612 "covered source files" were docs, pictures and workflows: 2026-12-24) */
 export const isCode = f => isSource(f) && classify(f) === 'code';
 /** impact.json's body: per source file the test files whose static deps reach it, and per non-code file (classify: null - a workflow, a
  *  doc) the tests whose `// reads:` header declares it; uncovered = the code files (code) no test's deps reach. A reads edge is no

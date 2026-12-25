@@ -115,7 +115,7 @@ export function acceptPlan({ projectDir, state, items, file }) {
 // cur = its entry now (a param it set and `be` did not goes back to the file's), b = the rule as its file has it
 function backTo(be, cur, b) {
   const keys = [...new Set([...Object.keys(be?.params ?? {}), ...Object.keys(cur?.params ?? {})])], watch = be && 'shadow' in be ? be.shadow : b.shadow;
-  return { state: be?.enabled === false ? 'off' : watch ? 'watch' : 'on', level: be?.level ?? b.level, params: Object.fromEntries(keys.map(k => [k, be?.params?.[k] ?? null])) };
+  return { state: be?.enabled === false ? 'off' : watch ? 'watch' : 'on', level: be?.level ?? 'none', params: Object.fromEntries(keys.map(k => [k, be?.params?.[k] ?? null])) };
 }
 /**
  * Undo one decision's change of one rule: its patch entry as it was before that decision, written through overridePlan (the switch's
@@ -132,7 +132,7 @@ export function undoPlan({ projectDir, state, items, id, dec }) {
   let s; try { s = overridePlan(projectDir, id, backTo(be, cur, b)); } catch (e) { throw err(400, e.message); }
   if (sameMeaning(parseOv(s.after), parseOv(s.before))) throw err(409, `${id} is as it was before ${dec} already`);
   const text = before !== null && sameMeaning(parseOv(s.after), parseOv(before)) ? before : s.after;
-  return { file: s.file, text, copy: s.copy?.changed ? s.copy : null, choice: `undo ${dec}: ${s.from.state} ${s.from.level} -> ${s.to.state} ${s.to.level}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
+  return { file: s.file, text, copy: s.copy?.changed ? s.copy : null, choice: `undo ${dec}: ${s.was} -> ${s.now}`, slop: { id, from: s.from, to: s.to, before: s.before, after: text } };
 }
 /** after Norn's own write (or an Accept): the named files' texts now are Norn's last write, by decision dec (fs.promises: the dash's POST).
  *  Before the first run (no store) only found starts it: a store of one file would make every other file a hand edit */

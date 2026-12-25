@@ -16,4 +16,4 @@ export function suppressions(text) {
   return [...text.matchAll(SUPPRESS_RE)].filter(m => cls[m.index + 2] === COMMENT).map(m => ({ line: lineAt(text, m.index), reason: m[1] || '' }));
 }
 
-export const ESLINT = { parse: raw => parseEslint(raw), doc: s => `ESLint: https://eslint.org/docs/latest/rules/${s}`, configOf: (rule, f, read) => (f === rule.config ? read() : null) };
+export const ESLINT = { parse: raw => parseEslint(raw), unparsed: true, doc: s => `ESLint: https://eslint.org/docs/latest/rules/${s}`, configOf: (rule, f, read) => (f === rule.config ? read() : null) };

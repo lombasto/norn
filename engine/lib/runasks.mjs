@@ -11,7 +11,7 @@
 // AS4 (RM-b-122): unshaped / shapeWaits name a posted ruling with no options, the controller's to shape before the owner sees it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, RecordError } from './records.mjs';
+import { loadState, record, homeOf, laneHere, RecordError } from './records.mjs';
 import { ownerAsks, laneRuns } from './laneout.mjs';
 import { openFromSource, pickOf } from './qsource.mjs';
 import { fwd } from './config.mjs';
@@ -98,18 +98,23 @@ export function askedAlready(titles, title, lane) {
   const own = t => (String(t).startsWith(`${lane}: `) ? String(t).slice(lane.length + 2) : String(t)), w = words(own(title));
   return titles.some(t => { if (t === title) return true; const h = words(own(t)); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
 }
-/** runAsks(items, id, { files, dir }) -> the asks run `id` posts now (askEntries): an ask the lane already asked (any state; or one this
- *  run asks twice), or holds open from the same file + section + line, skipped */
-export function runAsks(items, id, { files = null, dir = null } = {}) {
-  const r = items[id];
+// one note under two homes' folders: a lane this home took over came with its notes
+const sameNote = (a, b) => !!a?.file && path.basename(a.file) === path.basename(b.file) && a.section === b.section && a.line === b.line;
+/** runAsks(items, id, { files, dir, home }) -> the asks run `id` posts now (askEntries): an ask the lane already asked (any state; or one this run asks twice), or holds open from the same file + section + line,
+ *  skipped; so is one another home's lane of that name (home: homeOf's) asked from the same line of the same note, never one that only reads like it */
+export function runAsks(items, id, { files = null, dir = null, home = null } = {}) {
+  const r = items[id], lane = r?.data?.lane, laneOf = q => laneHere(q, home, items);
   if (!asksOf(r)) return [];
-  const asked = Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === r.data.lane).map(q => q.data.title);
-  return askEntries(r, items, { files, dir }).filter(({ data }) => !(askedAlready(asked, data.title, r.data.lane) || openFromSource(items, r.data.lane, data.origin, { line: true }).length) && asked.push(data.title));
+  const qs = Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === lane), mine = [];
+  return askEntries(r, items, { files, dir }).filter(({ data }) => {
+    const asked = [...qs.filter(q => laneOf(q) === lane || sameNote(q.data.origin, data.origin)).map(q => q.data.title), ...mine];
+    return !(askedAlready(asked, data.title, lane) || openFromSource(items, lane, data.origin, { line: true, laneOf }).length) && mine.push(data.title);
+  });
 }
 /** post the asks of run `id` (runAsks: one question each) -> [{ id, title }] */
 export function postRunAsks(state, id, { by = 'launcher', views = {}, dry = false, files = null, dir = null } = {}) {
   const out = [];
-  for (const { data } of runAsks(loadState(state).items, id, { files, dir })) {
+  for (const { data } of runAsks(loadState(state).items, id, { files, dir, home: homeOf(state) })) {
     if (dry) { out.push({ id: null, title: data.title }); continue; }
     try { const e = record(state, { kind: 'question', ev: 'create', by, data }, { views }); out.push({ id: e.id, title: data.title }); }
     catch (e) { if (!(e instanceof RecordError)) throw e; out.push({ id: null, title: data.title, refused: e.message }); }

@@ -28,7 +28,7 @@ import { isMergeRun } from './checkins.mjs';
 import { pathGate, pathDrop } from './lanepaths.mjs';
 import { slopOn, autoMergeOn, checkWaitMin } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
-import { noteMqWhy } from './mqwhy.mjs';
+import { noteMqWhy, unpushedWhy } from './mqwhy.mjs';
 import { sizeOfNumstat, sizeLine } from './slop/measure.mjs';
 import { codeRisk } from './coderisk.mjs';
 import { subdirOf } from './monorepo.mjs';
@@ -351,7 +351,7 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), git = mak
 // work) gets no PR here either, by the same rules and with the same kind in mq/why.json - a PR's auto-merge would land what the queue keeps out.
 // look-pr S1: a look item's hold is the one hold that opens the PR (openPrs holds its auto-merge): its skip says kind look until the verdict.
 // ruling-lands S1: a lane whose stopped work an in-force ruling counts done at the worktree's HEAD takes the same pass (lanepaths.mjs pathGate)
-/** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run, ruling? }] of the branches it tried this pass (new words only) */
+/** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run, ruling? }] of the branches it tried this pass (new words only; asked for one lane, what stands for it) */
 export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null } = {}) {
   const items = loadState(state).items, cfg = mergeConfig(p), main = cfg.main, memo = readSync(state, 'prs'), out = [], skips = {};
   const dlvs = Object.values(loadDeliverables(state)), dropped = droppedIn(dlvs, cfg, git);
@@ -366,15 +366,15 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
     if (!name || (lane && name !== lane)) continue;
     const gate = pathGate(l, runs.filter(r => r.data.lane === name), decisions, at);   // lanepaths.mjs: archived lanes, a ruled stopped run
     if (!gate?.tip) continue;
-    const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch], ruled = ruling ? { ruling } : {};
-    if (was?.tip === tip && was.status !== 'refused') continue;
+    const { run: r, branch, wt, tip, ruling } = gate, was = memo[branch]?.tip === tip ? memo[branch] : null, row = x => ({ ...x, branch, lane: name, run: r.id, ...(ruling ? { ruling } : {}) });
+    if (was && was.status !== 'refused') { if (lane) out.push(row(was)); continue; }
     const d = dlvs.findLast(x => x.state === 'open' && x.data.branch === branch && sameRepo(x.data.repo, cfg.repo));
     const vh = d && verdictHold(verdictRow(d), cfg.review), dw = !vh && pathDrop(gate, dlvs, dropped), hold = vh || (dw && { kind: 'dropped', why: dw });
-    if (hold) { if (!(was?.tip === tip && was.why === hold.why)) out.push({ branch, status: 'refused', why: hold.why, lane: name, run: r.id, ...ruled }); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
+    if (hold) { if (lane || !(was && was.why === hold.why)) out.push(row({ status: 'refused', why: hold.why })); memo[branch] = { tip, status: 'refused', why: hold.why }; skips[branch] = { tip, kind: hold.kind, why: hold.why }; continue; }
     const [x] = openProjectPrs(p, { wt, branches: [branch], run: r.id, git, ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) });
-    if (!(was?.tip === tip && was.why === x.why)) out.push({ ...x, lane: name, run: r.id, ...ruled });
+    if (lane || !(was && was.why === x.why)) out.push(row(x));
     memo[branch] = { tip, status: x.status, why: x.why, ...(x.url ? { url: x.url } : {}) };
-    if (x.status === 'refused') skips[branch] = { tip, kind: x.kind, why: x.kind === 'unpushed' ? `not pushed at ${tip.slice(0, 7)}: the tick's path to main pushes it, then its PR opens` : `PR not opened: ${x.why}` };
+    if (x.status === 'refused') skips[branch] = { tip, kind: x.kind, why: x.kind === 'unpushed' ? `${unpushedWhy(tip)}; once it is there its PR opens` : `PR not opened: ${x.why}` };
     else skips[branch] = x.kind === 'look' ? { tip, kind: 'look', why: x.auto_why } : null;
   }
   writeSync(state, 'prs', memo);

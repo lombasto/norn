@@ -32,7 +32,7 @@ const standIn = async dir => { const c = spawn(process.execPath, ['-e', 'process
 
 // a folder under <state>/wt: { by (who archived its lane), days (ago), made (its worktree, days ago), state, wt: false (a plain folder, git lists none: also where the records alone decide,
 // a git call is 0.2 s here), make(dir) (what is in it), after(dir) (the same, made in the copy: git's own files name the folder) } -> what the pass says of it: [act, why it stays or goes, risk]
-const GOES = 'its work is on main', RISK = true;
+const GOES = 'it holds nothing that main lacks', RISK = true;
 const CASES = {
   plain: [{ by: 'controller' }, 'goes', `lane plain archived 2 days ago, ${GOES}`],
   // nothing of its own: what builds make again, a clone one fetched, a worktree of this repository that is over, a file git was told not to look at and nobody changed, and one that git
@@ -195,6 +195,18 @@ test('a lane\'s temp folder goes a day after the lane, a check-in\'s a day after
   assert.equal(trees(), before, 'the landed one is off git\'s list too, the new one is on it'); for (const f of [path.join(own('changed'), 'new.txt'), path.join(own('filled'), 'late.txt'), path.join(own('moved'), 'new.txt'), path.join(at('over'), 'copy', 'x.txt')].slice(0, win ? 4 : 3)) assert.ok(has(f), f);
 });
 
+// 24 December: on a PC under load the pass's one list ran into its time limit, and 20 folders in a row were judged for ten minutes and left
+test('a list of the running programs that gave no answer is asked for again at the next folder; one that came serves the whole pass', () => {
+  const S = mkTmp('clean-blind-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), answers = [[], [], [{ pid: 7, name: 'x.exe', cmd: 'x' }]]; let asked = 0;
+  fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'proj', title: 'P', root: fwd(repo) }));
+  for (const n of ['a', 'b', 'c', 'd', 'e']) { for (const [ev, data, days] of [['create', { name: n }, 9], ['archive', { why: 'over' }, 2]]) record(S, { kind: 'lane', ev, id: `L:${n}`, by: 'migration', data }, { views: false, now: () => new Date(T0 - days * DAY) }); put(path.join(S, 'tmp', n), 'x.txt'); }
+  const r = cleanPass(loadProject(pf, { meta: fwd(base) }), { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, apply: true, by: 'tick', machine: { procs: () => answers[asked++] } });
+  const blind = 'the running programs could not be listed'; assert.deepEqual([r.rows.map(x => [x.act, x.why]), asked], [[['left', blind], ['left', blind], ['gone', null], ['gone', null], ['gone', null]], 3]);
+  for (const n of ['c', 'd', 'e']) put(path.join(S, 'tmp', n), 'x.txt');
+  let mute = 0; const never = cleanPass(loadProject(pf, { meta: fwd(base) }), { steps: [{ name: 'lane-temp', rows: laneTempRows }], now: () => T0, apply: true, by: 'tick', machine: { procs: () => { mute++; return []; } } });
+  assert.deepEqual([never.rows.map(x => x.act), mute], [['left', 'left', 'left', 'left', 'left'], 3], 'each ask waits up to 30 s: a list that never comes is asked for three times, and the pass goes on to its other steps');
+});
+
 test('a lane\'s folder on a drive that is not plugged in keeps git\'s entry; it goes when the drive is back', () => {
   const S = mkTmp('clean-away-', 'proj'), base = path.dirname(path.dirname(S)), repo = path.join(base, 'repo'), pf = path.join(base, 'project.json'), wt = path.join(base, 'drive', 'far'), entries = () => git(repo, 'worktree', 'list').split('\n').length;
   fastRepo(repo, [{ ref: 'main', msg: 'm', files: { 'a.txt': 'a\n' } }], { autocrlf: false }); git(repo, 'worktree', 'add', '-q', '-b', 'norn/far', wt, 'main'); fs.utimesSync(path.join(wt, '.git'), new Date(T0 - 9 * DAY), new Date(T0 - 9 * DAY));
@@ -337,7 +349,7 @@ test('norn clean: a look by default, --apply with a role removes and logs who, a
   for (const [ev, by, data] of [['create', 'controller', { name: 'old' }], ['archive', 'controller', { why: 'over' }]]) record(S, { kind: 'lane', ev, id: 'L:old', by, data }, T(3 * DAY));
   const bare = (...a) => { const o = [], e = []; const code = main(['clean', ...a], { ...process.env, META_ROLE: undefined, META_PROJECT: undefined, META_STATE: undefined, META_ROOT: fwd(base) }, x => o.push(x), x => e.push(x)); return { code, out: o.join('\n'), err: e.join('\n') }; };
   const norn = (...a) => bare(...a, '--project', pf), look = norn();
-  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, its work is on main\n1 would go \(.+\); norn clean --project \S+project\.json --apply --as owner removes it$/); assert.ok(has(wt));
+  assert.equal(look.code, 0, look.err); assert.match(look.out, /^worktrees {2}\S+\/wt\/old {2}\S+ K?B {2}would go: lane old archived 3 days ago, it holds nothing that main lacks\n1 would go \(.+\); norn clean --project \S+project\.json --apply --as owner removes it$/); assert.ok(has(wt));
   assert.match(norn('--only', 'graph, worktrees', '--state', S).out, /; norn clean --project \S+project\.json --state \S+proj --only "graph, worktrees" --apply --as owner removes it$/, 'the command removes what this look showed');
   const registered = (...names) => { fs.mkdirSync(path.join(base, 'local'), { recursive: true }); fs.writeFileSync(path.join(base, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fwd(base), node: 'node', scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(name => ({ name, config: fwd(pf) })) })); };
   assert.match(bare().err, /^error: no project: pass --project <name \| project\.json> \(none registered/m); registered('proj'); const named = look.out.replace(/--project \S+/, '--project proj'); assert.equal(bare().out, named);

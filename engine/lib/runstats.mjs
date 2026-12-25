@@ -8,9 +8,14 @@
 //   2,000 changed lines; reds: 10 landings). Tokens and $ compare with the stratum median, winsorized at the crew's p95.
 //   The role is the start's agent_role (S2b: the resolved agent role, implementer / planner / runner; data.role names only a helper); a start
 //   from before S2b has none: its role is derived the same way (ctxRole) and the run counts as "not recorded" for agent_role.
-//   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
+//   Redo links are an S2-era fact: a run whose start has no brief_stats predates them and reads "not recorded".
+//   Refusals, questions and reds are on record from a project's first one on: a run started before it reads "not recorded", unless one is its own.
+//   Only the scope guard writes a refusal, so a run launched without it (harness/index.mjs nornHooks) reads "not recorded" too; only Norn's own
+//   landing check writes a red (landing.mjs), so a project whose landing runs none (policy.merge.suite skip) has none on record.
 import { takesDwarf } from './crew.mjs';
 import { ctxRole } from './ctxlimit.mjs';
+import { runHarness } from './executors.mjs';
+import { nornHooks } from './harness/index.mjs';
 import { runEndMs } from './runchain.mjs';
 import { classOfRun } from './workclass.mjs';
 
@@ -36,23 +41,23 @@ const key = (project, id) => `${project ?? ''}|${id}`;
  *    slop, refusals, reds, redo_of, redo_by, questions, minutes, ctx_peak }] (null = not recorded)
  */
 export function runRows({ runs, refusals = [], questions = [], merged = [] }, { since = 0 } = {}) {
-  const count = keys => keys.reduce((m, k) => m.set(k, (m.get(k) || 0) + 1), new Map());
-  const refs = refusals.filter(r => r.run && !r.watch), asks = questions.filter(q => q.data?.ask?.run);
-  const ref = count(refs.map(r => key(r.project, r.run))), asked = count(asks.map(q => key(q.project, q.data.ask.run)));
-  // a project's first refusal line / first question with ask.run: a run started before it predates the writer (null, not 0)
-  const first = (xs, at) => xs.reduce((m, x) => (m.has(x.project) && m.get(x.project) <= at(x) ? m : m.set(x.project, at(x))), new Map());
-  const refFrom = first(refs, r => r.at), askFrom = first(asks, q => q.created);
-  const since_ = (m, r) => m.has(r.project) && r.created >= m.get(r.project);
+  // one kind of fact ([{ project, run, at }]) -> how many a run has on record. With none it is 0 only when the run could have had one (can) and started after the project's first: before that nothing
+  // wrote them (null, not 0). The run that asked the first question started before it asked, so its own come first
+  const tally = xs => { const own = new Map(), from = new Map();
+    for (const x of xs) { const k = key(x.project, x.run); own.set(k, (own.get(k) || 0) + 1); if (!(from.get(x.project) <= x.at)) from.set(x.project, x.at); }
+    return (r, can = true) => own.get(key(r.project, r.id)) ?? (can && r.created >= from.get(r.project) ? 0 : null); };
+  const refused = tally(refusals.filter(r => r.run && !r.watch)), asked = tally(questions.filter(q => q.data?.ask?.run).map(q => ({ project: q.project, run: q.data.ask.run, at: q.created })));
+  const red = tally(runs.flatMap(r => (r.history || []).filter(h => h.ev === 'red').map(h => ({ project: r.project, run: r.id, at: h.ts }))));
   const redoBy = new Map(), landed = new Set(merged.map(m => key(m.project, m.run)));
   for (const r of runs) if (r.data?.redo_of) { const k = key(r.project, r.data.redo_of); redoBy.set(k, [...(redoBy.get(k) || []), r.id]); }
   return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
-    const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
+    const d = r.data, e = r.end || {}, k = key(r.project, r.id);
     return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, dwarf_id: d.dwarf ?? null, at: r.created ?? null, role: d.agent_role ?? ctxRole(d), agent_role: d.agent_role ?? null,
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ? classOfRun(d).class : null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: usdOf(e), own_diff: e.own_diff ?? null, slop: e.slop ?? null,
-      refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
-      redo_by: redoBy.get(k) || [], questions: since_(askFrom, r) ? asked.get(k) || 0 : null, minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
+      refusals: refused(r, nornHooks(runHarness(d, e))), reds: red(r), redo_of: d.brief_stats ? d.redo_of ?? null : null,
+      redo_by: redoBy.get(k) || [], questions: asked(r), minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
   });
 }
 

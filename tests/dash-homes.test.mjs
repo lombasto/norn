@@ -10,6 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
+import { homesOf } from '../engine/dash/widgets.mjs';
+import { needsYou } from '../engine/dash/terms.mjs';
 import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -83,6 +85,39 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     has(renderTab('roadmap', rm, { now: Date.now(), project: 'kestrel' }), /class="chip onhome"[^>]*>on b</, 'the roadmap row shows "on b"');
   } finally { await f.done(); }
 });
+// home b's controller writes its lanes bare too: a decision on its lane twin stood in the list as "lane twin", counted and filtered with this home's own twin, and its drawer linked that one; of the lanes that
+// cite a record this home's own read "a/twin", a link to no row (25 December)
+test('Records: a decision of another home is on its own lane, in the row, the lane filter and the drawer; a lane that cites a record goes by the name this home types', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const A = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = (S, e) => record(S, { by: 'controller', ...e }, { views: false }).id, get = async q => (await f.get('/api/record' + q)).data;
+    const dec = S => R(S, { kind: 'decision', ev: 'create', data: { lane: 'twin', question: 'how small', choice: 'as DIR-1 says', why: 'w' } });
+    const twin = S => { const id = R(S, { kind: 'lane', ev: 'create', data: { name: 'twin' } }); R(S, { kind: 'lane', ev: 'park', id, data: { why: 'until DIR-1 is over' } }); return id; };
+    assert.deepEqual([twin(B), twin(A)], ['L:b/twin', 'L:a/twin']);
+    const theirs = dec(B), own = dec(A);
+    fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(A, 'homes', 'b', 'records.jsonl'));
+    const d = await get('s?project=kestrel'), only = async l => (await get(`s?project=kestrel&lane=${l}`)).decisions.map(x => x.id);
+    assert.deepEqual([theirs, own].map(id => d.decisions.find(x => x.id === id)?.data.lane), ['b/twin', 'twin'], theirs);
+    assert.deepEqual([d.counts.lane.twin, d.counts.lane['b/twin']], [1, 1]);
+    assert.deepEqual([await only('twin'), await only('b/twin')], [[own], [theirs]]);
+    assert.equal((await get(`?project=kestrel&id=${theirs}`)).record.data.lane, 'b/twin', 'the drawer links the lane of the home that decided');
+    assert.deepEqual((await get('?project=kestrel&id=DIR-1')).record.weight.by.lanes, ['b/twin', 'twin']);
+  } finally { await f.done(); }
+});
+// 25 December, on the live records: 84 lanes of this PC and 85 of the other showed no roadmap item or a wrong one, as their link was compared the way its item's home had typed it
+test('Lanes: a lane carries the roadmap items that link it as this home reads them: b\'s item on its own lane is b\'s lane\'s, an own item in the older form lane:a/x is this home\'s', { timeout: 120000 }, async () => {
+  const f = await fixture({ synced: true });
+  try {
+    const A = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = (S, kind, data) => record(S, { by: 'controller', ev: 'create', kind, data }, { views: false }).id;
+    for (const S of [A, B]) R(S, 'lane', { name: 'twin' });
+    const item = (S, title, link) => R(S, 'item', { title, kind: 'item', parent: R(S, 'item', { title: 'T', kind: 'theme' }), links: [link] }), theirs = item(B, 'their twin', 'lane:twin'), own = item(A, 'own twin', 'lane:a/twin');
+    for (const x of ['records.jsonl', 'roadmap.jsonl']) fs.copyFileSync(path.join(B, x), path.join(A, 'homes', 'b', x));
+    const d = (await f.get('/api/lanes?project=kestrel')).data, rm = l => d.lanes.find(x => x.lane === l || x.id === 'L:' + l)?.rm;
+    assert.deepEqual([rm('a/twin'), rm('b/twin')], [[own], [theirs]]);
+    const why = async l => (await f.get('/api/lane?project=kestrel&lane=' + encodeURIComponent(l))).data.driver?.objective;
+    assert.deepEqual([await why('twin'), await why('b/twin')], ['own twin', 'their twin'], 'the opened row says what the lane is for');
+  } finally { await f.done(); }
+});
 // 22 December: home a was paused for ten days, its waiting stages had run here, and the Runs page still listed them as its queued runs - with a start time
 // the branch rows were built without the home id: on home b every lane L:b/x read "has runs but no LANE record" (22 December, this home)
 test('GET /api/branches on home b: a branch belongs to its own lane L:b/x, which runs', { timeout: 120000 }, async () => {
@@ -113,16 +148,22 @@ test('Tests > Impact offers this home\'s open lanes by their own name; one whose
   } finally { await f.done(); }
 });
 
-test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row', { timeout: 120000 }, async () => {
+test('a run that waits at home b is a row with the time it was queued; once this home has run its stage it is no row, and the header counts it apart', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
     const B = path.join(f.root, 'home-b', 'kestrel'), data = { kind: 'worker', executor: 'claude', lane: 'slop', stage: 'S9' };
     const id = record(B, { kind: 'run', ev: 'queue', by: 'launcher', data }, { views: false, now: () => new Date(Date.now() - 600e3) }).id;
     fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl'));
     const row = async () => (await f.get('/api/agents?project=kestrel&window=24h')).data.tree.find(n => n.id === id), q = await row();
+    const head = async () => { const h = homesOf((await f.get('/api/strip?project=kestrel')).data.headcount).find(x => x.home === 'b'); return [h.queued, h.taken]; }, [waits] = await head();
     assert.deepEqual([q?.home, q?.state, Number.isFinite(Date.parse(q?.queued)), q?.started], ['b', 'queued', true, undefined]);
     record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data });
     assert.equal(await row(), undefined, 'its stage ran here since');
+    assert.deepEqual(await head(), [waits - 1, 1], 'no longer among the queued ones there, and said to be left out');
+    // the copy still says that a run of b goes on whose stage this home has started since: none of the queued ones, so it is not counted as one of them
+    record(B, { kind: 'run', ev: 'start', by: 'launcher', data: { ...data, stage: 'S8' } }, { views: false, now: () => new Date(Date.now() - 600e3) });
+    fs.copyFileSync(path.join(B, 'runs.jsonl'), path.join(f.pa.state, 'homes', 'b', 'copy', 'runs.jsonl')); record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { ...data, stage: 'S8' } });
+    assert.deepEqual(await head(), [waits - 1, 1]);
   } finally { await f.done(); }
 });
 
@@ -142,8 +183,9 @@ test('away-lanes S2: b\'s lane whose work is on main reads landed there under Ol
     assert.deepEqual([d.home, d.dir, d.outputs, d.findings, d.output, d.saved], ['b', null, [], null, null, null], 'its notes and its cost are at home b: no folder of this PC is named, no reading of its runs');
     // 114 of 148 lanes of another home carried the warning "no recorded driver" over "Asked: at home a, not read here" (24 December)
     assert.equal(d.driver, null, 'why it exists is kept at home b: that nothing here says so is no finding');
-    const order = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'home b keeps the slop door small', scope: ['b/slop'], via: 'chat' } }).id;
-    assert.deepEqual((await f.get('/api/lane?project=kestrel&lane=b/slop')).data.driver?.sources.map(x => x.id), [order], 'a reason that the shared records do name is shown');
+    const B = path.join(f.root, 'home-b', 'kestrel'), order = (S, text, lane) => record(S, { kind: 'directive', ev: 'create', by: 'owner', data: { text, scope: [lane], via: 'chat' } }, { views: false }).id;
+    const here = order(f.pa.state, 'home b keeps the slop door small', 'b/slop'), there = order(B, 'one slop door is enough', 'slop'); fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(f.pa.state, 'homes', 'b', 'records.jsonl'));
+    assert.deepEqual((await f.get('/api/lane?project=kestrel&lane=b/slop')).data.driver?.sources.map(x => x.id), ['RM-b-2', there, here], 'a reason that the shared records do name is shown: b\'s roadmap item, the order given there and the one given here');
   } finally { await f.done(); }
 });
 // a directive written on b (DIR-b-1), copied as the fetch does: Records lists it
@@ -156,6 +198,7 @@ function record_dir_b(f) {
 test('an answer on a foreign Q is a pending event in the own log ("answered on a, pending b"); a second answer is refused', { timeout: 120000 }, async () => {
   const f = await fx();
   try {
+    const need = async () => { const x = (await f.get('/api/inbox?project=kestrel')).data; return [needsYou(x.items), x.items.find(i => i.id === 'Q-b-1')?.type]; }, [asks, was] = await need();
     const r = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'a', text: '(a) one door' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     const own = readEvents(recordsFile(f.pa.state, 'question')).filter(e => e.id === 'Q-b-1');
@@ -163,11 +206,29 @@ test('an answer on a foreign Q is a pending event in the own log ("answered on a
     assert.equal(readEvents(path.join(f.pa.state, 'homes', 'b', 'records.jsonl')).filter(e => e.ev === 'answer').length, 0, 'the copy is never edited');
     const inbox = (await f.get('/api/inbox?project=kestrel')).data, q = inbox.items.find(i => i.id === 'Q-b-1');
     assert.deepEqual(q?.pending?.map(p => [p.ev, p.home]), [['answer', 'a']], JSON.stringify(q));
-    const html = inboxPanel('needs', inbox, { now: Date.now() });
-    has(html, /answered on a, pending b/, 'the card says where the answer waits');
-    assert.doesNotMatch(html.match(/<article class="q openq" id="q-Q-b-1">[\s\S]*?<\/article>/)[0], /data-act="answer"/, 'no Answer button on a pending question');
+    // 24 December: it stayed among the open ones as "Q-b-1 open" beside "answered on a, pending b", and counted as one that needs the owner
+    assert.deepEqual([[was, asks], await need()], [['question', asks], [asks - 1, 'resolved']], 'answered: it asks nobody any more, though its home has not written it yet');
+    assert.doesNotMatch(inboxPanel('needs', inbox, { now: Date.now() }), /Q-b-1/, 'it left the open questions');
+    const card = inboxPanel('resolved', inbox, { now: Date.now() }).match(/<article class="q" id="qr-Q-b-1">[\s\S]*?<\/article>/)?.[0] ?? '';
+    for (const [re, what] of [[/Q-b-1 answered</, 'its state'], [/answered on a, pending b/, 'where the answer waits'], [/<b>\(a\)<\/b>.*one door/, 'the answer'], [/home b applies it at its next sync/, 'what follows']]) has(card, re, what);
     const again = await f.post('/api/answer', { project: 'kestrel', id: 'Q-b-1', choice: 'b', text: '(b) two doors' });
     assert.equal(again.status, 409, 'a second answer is refused (SPEC 3.8)');
+  } finally { await f.done(); }
+});
+
+// 24 December: every idle lane here stood under "waits for this answer" to a question of b's controller, which moves b's lanes only - and until b had written the answer, minutes to days after the owner had given it
+test('a question of b\'s controller about what runs next holds no idle lane here, one of this home\'s controller does; b\'s counts until it is answered here', { timeout: 120000 }, async () => {
+  const f = await fx();
+  try {
+    const S = f.pa.state, B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(S, e, { views: false });
+    R({ kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } }); R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'free' } });
+    const ask = S1 => record(S1, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'What runs next', lane: 'ops', options: [{ key: 'a', text: 'this' }, { key: 'b', text: 'that' }] } }, { views: false, now: () => new Date(Date.now() + 5e3) }).id, q = ask(B);
+    fs.copyFileSync(path.join(B, 'records.jsonl'), path.join(S, 'homes', 'b', 'records.jsonl'));
+    const said = async (id = q) => { const { lanes } = (await f.get('/api/lanes?project=kestrel')).data, { questions } = (await f.get('/api/strip?project=kestrel')).data.strip; return { held: lanes.filter(l => l.st.halt?.id === id).map(l => l.name), row: renderTab('lanes', { lanes }, { now: Date.now(), project: 'kestrel' }).includes('What runs next'), questions }; };
+    const was = await said(); assert.deepEqual([was.held, was.row], [[], false]);
+    assert.equal((await f.post('/api/answer', { project: 'kestrel', id: q, choice: 'a', text: '(a) this' })).status, 200);
+    assert.deepEqual(await said(), { held: [], row: false, questions: was.questions - 1 });
+    const own = await said(ask(S)); assert.ok(own.row && own.held.includes('free') && own.questions === was.questions, JSON.stringify(own));
   } finally { await f.done(); }
 });
 

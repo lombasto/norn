@@ -20,7 +20,7 @@ export const acts = {
     act(() => post('/api/fixdecline', { project: d.project, id: d.id, verdict: d.verdict, ...(scope ? { scope } : {}) })); },
   'fixall-rest': ({ dataset: d }, { act, post }) => act(() => post('/api/fixall', { project: d.project, rest: d.dir })),
   'slop-rule': (b, { S, post, err, render }) => { const { id, from, was, to, level } = b.dataset;
-    const why = prompt(`${id}: ${level ? `${was} to ${level}` : `${from} to ${to}`} on this machine. Your reason (it goes in the decision)`)?.trim(); if (!why) return;
+    const why = prompt(`${id}: ${level ? `${was} to ${level === 'none' ? "the rule file's own levels" : level}` : `${from} to ${to}`} on this machine. Your reason (it goes in the decision)`)?.trim(); if (!why) return;
     b.disabled = true;
     return post('/api/guarantor', { project: S.project, id, from, was, to, ...(level ? { level } : {}), why }).then(() => { delete S.parts.slop; render(); }, e => { b.disabled = false; err(e.message); }); },
   'slop-store': (b, { S, post, err, render }) => { const { store, file, id, dec } = b.dataset;

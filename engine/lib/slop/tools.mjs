@@ -69,7 +69,7 @@ export function toolHome(set, env = process.env) {
 /** the scanners a sarif rule may name in `scan`: Norn runs them on the branch's added lines; their SARIF goes to lang/sarif.mjs */
 export const SCANNERS = { gitleaks: { set: 'gitleaks' } };
 // one file over HTTPS in a child node (fetch follows the release's redirect; the check is synchronous)
-const FETCH = "const [u, f] = process.argv.slice(1); const r = await fetch(u); if (!r.ok) { console.error(`HTTP ${r.status} for ${u}`); process.exit(1); } (await import('node:fs')).writeFileSync(f, Buffer.from(await r.arrayBuffer()));";
+const FETCH = "const [u, f] = process.argv.slice(1), fs = await import('node:fs'); try { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status} for ${u}`); fs.writeFileSync(f, Buffer.from(await r.arrayBuffer())); } catch (e) { const c = e.cause; fs.writeSync(2, `${e.message}${c ? ` (${c.message || c.code})` : ''}`); process.exit(1); }";
 // set, home: the scanner's set and home a refusal names (binHome's install)
 export function fetchFile(url, dest, env, { set, home }) {
   if (noInstall(env)) throw refused(set, home);

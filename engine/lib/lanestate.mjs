@@ -36,8 +36,10 @@ import { endWords, loadRoadmap, shownWord } from './roadmap.mjs';
 import { stageLanes, linkedLanes } from './planned.mjs';
 import { actedOn, madeNone, reviewKind, uncarried } from './closure.mjs';
 import { shapeWaits } from './runasks.mjs';
+import { asksOwner } from './qshown.mjs';
 import { ofPlan, planHold } from './proposals.mjs';
-import { laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { laneNameIn, laneHere, homeOfId, holdOf, holdOnLane, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
+import { unanswered } from './qthread.mjs';
 import { localDay, localTime, localMidnight, dayWord } from './clock.mjs';
 import { NID, idNum } from './nid.mjs';
 import { answerOf, mergeRounds, landedRuns, carries, wontLand, verdictOf, ownSays, prWaits, DELIVERY_MS } from './dlvmerge.mjs';
@@ -109,11 +111,14 @@ const asksYou = (q, now) => !!q.data?.owner_only && !shapeWaits(q, now), whoAnsw
 // yours only while it is open: answered, the check-in applies it
 const SLOTS = ['kept', 'ceiling', 'reserved', 'share', 'cap', 'busy'];
 // a question the walk's term names, answered since: it holds nothing any more, and what is left of the row does ("Q-1 is answered: it starts at the next fill" stood over a second question)
-const metSince = (t, waits) => { const [, id, state] = /^after q:(\S+?):(\w+)/.exec(t) ?? [], q = waits[id]?.q; return !!q && q.state !== 'open' && !(state === 'applied' && q.state === 'answered'); };
+const metSince = (t, waits) => { const [, id, state] = /^after q:(\S+?):(\w+)/.exec(t) ?? [], q = waits[id]?.q; return !!q && q.state !== 'open' && !q.sent && !(state === 'applied' && q.state === 'answered'); };
+// a question as it stands here: one answered here asks nobody any more, though it stays open in the fold until its home has written the answer (world.waits; sent: that home)
+const asHere = (world, q) => { const w = q.state === 'open' ? world.waits?.[q.id] : null; return w ? { ...q, state: 'answered', sent: w.home, answer: { choice: w.choice }, history: [...q.history, { ev: 'answer', by: 'owner', ts: w.ts, data: { choice: w.choice } }] } : q; };
 function queueHold(f, waits, now) {
   const [, id, state] = (['after', 'order'].includes(f.code) && /\b(?:run|dlv|q):(\S+?):(\w+)\b/.exec(f.term)) || [], on = waits[id] ?? {}, lane = f.code === 'collide' && /^collide: \w+(?: \(([^)]*)\))?.*\blane (\S+)/.exec(f.term);
   if (on.kept && state === 'merged') return { why: `${f.text}; ${on.kept.words}`, who: on.kept.who };
   if (on.q?.state === 'open') return { why: `waits for ${asksYou(on.q, now) ? 'your' : 'the'} answer to ${id}`, who: whoAnswers(on.q, now) };
+  if (on.q?.sent) return { why: `waits for home ${on.q.sent} to write your answer to ${id}`, who: `home ${on.q.sent}` };
   if (on.q) return state === 'applied' && on.q.state === 'answered' ? { why: `waits for the check-in to apply your answer to ${id}`, who: 'the check-in' } : { why: `${id} is ${on.q.state}: it starts at the next fill`, who: 'Norn' };   // answered since the walk
   if (f.code === 'login') return { why: f.text, who: 'you' };
   if (['ruling', 'refused', 'unknown'].includes(f.code)) return { why: f.text, who: 'the controller' };
@@ -138,15 +143,16 @@ function indexOf(world) {
       if (i.data.role === 'helper' || i.data.kind === 'checkin' || BOOKKEEPING.includes(i.state)) continue;
       if (LIVE.includes(i.state)) live.push(i); else ended = Math.max(ended, ts(endOf(i)));
     } else if (i.kind === 'question') {
-      if (i.data?.lane) put(ix.qs, i.data.lane, i);
-      if (i.state === 'open' && i.history?.[0]?.by === 'controller') asked.push(i);
+      const q = asHere(world, i);
+      if (i.data?.lane) put(ix.qs, laneHere(i, world.home, world.items), q);
+      if (q.state === 'open' && i.history?.[0]?.by === 'controller' && (homeOfId(i.id, world.home?.bare_home) ?? here) === here) asked.push(i);   // this home's controller alone moves its lanes
     }
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
   // The controller has asked something since the last run ended, and nothing runs or is queued: every idle lane waits for that answer. One project stood so for two days behind "What runs
   // next", and 7 of its 17 rows said "the controller moves it next" (22 December). A question on an open lane is about that lane, which shows it, and holds no
   // other: one on the wording of a file list stood on four lanes that had nothing to do with it
-  const own = q => (ix.lanes.get(q.data?.lane)?.state ?? 'archived') !== 'archived';
+  const own = q => (ix.lanes.get(laneHere(q, world.home, world.items))?.state ?? 'archived') !== 'archived';
   if (!live.length) ix.halt = asked.filter(q => ts(q.created) >= ended && !own(q)).sort((a, b) => ts(a.created) - ts(b.created)).at(-1) ?? null;
   ix.cited = actedOn(rulings);   // the runs a decision or a directive names: acted on, whatever their review says (closure.mjs)
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
@@ -163,7 +169,7 @@ function indexOf(world) {
   // the other homes' copies by lane (records.mjs copyItems has put each one's lane in this home's form: a/x)
   for (const [h, a] of Object.entries(world.away || {})) for (const k of ['runs', 'dlvs']) for (const x of a[k] || []) {
     laneStateCounts.scans++;
-    ix.copied.set(h, Math.max(ix.copied.get(h) ?? 0, ts(x.updated)));   // the newest record of that home this machine holds
+    ix.copied.set(h, Math.max(ix.copied.get(h) ?? 0, ts(x.updated)));   // the newest change of a run or a deliverable of that home this machine holds
     if (x.data?.lane) (ix.away.get(x.data.lane) ?? ix.away.set(x.data.lane, { runs: [], dlvs: [] }).get(x.data.lane))[k].push(x);
   }
   return ix;
@@ -207,14 +213,14 @@ const keptBy = (w, runs, hold) => {
   return [undefined, 'Norn', 'unknown'].includes(w.mover) ? null : { words: w.what, who: w.mover, ...until };
 };
 // what the lane's queued runs wait for, by each id their walk rows name, and its finished work, by each one it lands after (mqwhy.mjs) -> { id: { run: the run it is now (after.mjs follow: a queue
-// entry starts under a new id, a hand-off goes on in another), kept: who clears the way of its work to main (keptBy), as its own lane's line has it, over: its work is on main or dropped, q: the question } }
+// entry starts under a new id, a hand-off goes on in another), kept: who clears the way of its work to main (keptBy), as its own lane's line has it, over: its work is on main or dropped, q: the question (asHere) } }
 function waitsOf(world, ix, runs, dlvs) {
   const terms = runs.filter(r => r.state === 'queued').flatMap(r => world.queue?.rows?.[r.id]?.terms ?? []), after = dlvs.map(d => world.mq?.[d.data?.branch]).filter(e => e?.kind === 'after').map(e => e.why);
   return Object.fromEntries([...terms, ...after].flatMap(idsIn).map(id => [id, ix.waits.get(id) ?? waitOn(world, ix, id)]));
 }
 // one such id. What its finished work lands after may wait in turn, so its lane is asked the same: a conflict two steps on was the controller's, and the first line said Norn (16 December)
 function waitOn(world, ix, id) {
-  const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, by = run ?? world.items[madeBy(world.dlvs?.[id])], it = { run, q: i?.kind === 'question' ? i : null, kept: null, over: false };
+  const i = world.items[id], run = i?.kind === 'run' ? tipOf(world.items, i) : null, by = run ?? world.items[madeBy(world.dlvs?.[id])], it = { run, q: i?.kind === 'question' ? asHere(world, i) : null, kept: null, over: false };
   ix.waits.set(id, it);   // kept before the next step is read: a ring of waits ends here
   if (by?.end?.outcome === 'done') {
     const at = laneSnap(world, by.data?.lane, ix, false), w = whereOf(by, at);
@@ -224,7 +230,7 @@ function waitOn(world, ix, id) {
 }
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
  *  runs, the PR rows of its deliverables, the merge queue's word on their branches (mq), its questions, another home's copies of its runs and deliverables (away, their git lines too; mine: this home's runs on the lane
- *  of the same name; copied: that home's newest record here), the tick's archive
+ *  of the same name; copied: the newest change of its runs and deliverables here), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none), the auth episodes (world.auth: authguard.mjs
  *  readAuth - LC2: an open one words a run that ended auth); a source the caller did not read stays null.
  *  ix: the world's index, when the caller asks for many lanes; waits: what its queued runs and its finished work wait for (waitsOf), of a lane that is only waited for (queued false) its finished work alone */
@@ -548,7 +554,7 @@ function wentOnHere(c, last) {
 function landedThere({ runs, dlvs }, git) {
   const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, last = dlvs.map(merged).findLast(Boolean), stage = builtThere(runs.filter(x => !carries(x.data.stage))), m = last && stage && ts(endOf(stage)) > ts(last.ts) ? null : last;
   const scan = dlvs.some(x => lastEv(x, ['revert'])) ? null : git;   // a reverted deliverable is off main though git ancestry still reads it merged (road-hardening S5)
-  const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged), tip = (b?.local ?? b?.remote)?.last;
+  const r = builtThere(runs), g = scan?.runs[r?.id], by = tookBy(m, g, r), b = scan?.branches.find(x => x.merged && !x.trunk), tip = (b?.local ?? b?.remote)?.last;
   if (m || g?.on_main === 'yes') return { what: by.pr != null ? `landed there as PR #${by.pr}` : `landed there on main${by.words ? ` (${by.words})` : ''}`, since: m?.ts ?? g.took?.at ?? git.at };
   return b ? { what: `its branch ${b.name} is on main`, since: tip ? new Date(tip).toISOString() : git.at } : null;
 }
@@ -560,13 +566,13 @@ function away(c) {
   const said = (what, since = l?.created, { who = 'nobody', group } = {}) => c.out('away', `At home ${h}: ${what}`, who, since, group), home = { who: `home ${h}` };
   const live = there.filter(x => LIVE.includes(x.state) && !takenOver(x, s.mine)), here = live.length ? null : wentOnHere(c, last);
   if (here) return here;
-  const aged = !!s.copied && now - s.copied > D, age = aged ? ` (home ${h}'s newest record here: ${dayWord(s.copied)})` : '';
-  if (live.length && !aged) c.until.push(s.copied + D);
-  for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age}`, n.at(-1).created, home); }
+  // what that home is to move rests on this machine's copy of its runs and deliverables: when none of them has changed for a day, the line says since when
+  const age = () => { const old = !!s.copied && now - s.copied > D; if (s.copied && !old) c.until.push(s.copied + D); return old ? ` (no run or delivery from there later than ${dayWord(s.copied)} is known here)` : ''; };
+  for (const st of ['running', 'queued']) { const n = live.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there${age()}`, n.at(-1).created, home); }
   if (park) return said(LANE_WORDS.set('parked', byWho(park.by), null, park.data?.why), park.ts);
   const on = landedThere(a, s.git);
   if (on) return said(on.what, on.since, { group: 'old' });
-  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}`, last.updated, home) : said('no run of it known here', undefined, home);
+  return last ? said(`its newest run there, ${last.id}${tag(last)}, ${endWords(shownWord(last))} on ${dayWord(endOf(last))}${age()}`, last.updated, home) : said(`no run of it known here${age()}`, undefined, home);
 }
 
 // when the tick looks next: Pause everything ends it before its sweep, its archives and its merges
@@ -689,7 +695,8 @@ function byPark(c) {
   // AS4 (RM-b-122): an unshaped one (runasks.mjs shapeWaits) is the controller's too, until it has options
   if (pq?.state === 'open' && (!pq.data?.owner_only || shapeWaits(pq, c.now))) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
   if (pq?.state === 'open') return c.out('waits-you', `Waits for you: ${pq.id} "${pq.data.title}"; parked by ${who} until you answer, then the next check-in applies it`, 'you', park.ts);
-  if (pq?.state === 'answered') return c.out('applying', `Your ruling is being applied: you chose ${pq.answer?.choice ?? pq.answer?.text ?? '?'} on ${pq.id}; parked by ${who} until the next check-in applies it`, 'the check-in', lastEv(pq, ['answer']).ts);
+  const pick = pq?.answer?.choice ?? pq?.answer?.text, home = pq?.sent ? `home ${pq.sent}` : null;
+  if (pq?.state === 'answered') return c.out('applying', `Your ruling is being applied: you ${pick ? `chose ${pick} on` : 'answered'} ${pq.id}; parked by ${who} until ${home ? `${home} writes it and ` : ''}the next check-in applies it`, home ?? 'the check-in', lastEv(pq, ['answer']).ts);
   // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
   // asks nothing - Norn has it, so no to-do lists its park (mcp.mjs controllerTodo asks only of the controller's and the check-in's)
   const landed = ['the check-in', 'the controller'].includes(who) && c.facts.some(f => f.where === 'landed');
@@ -893,8 +900,16 @@ export function roadmapLeft(items, here = null) {
   }
   return out;
 }
-/** the lanes' open questions by lane, { lane: [ids] }, but an unshaped one (the Inbox's skip): laneWorld's needs, and the dashboard's before its first Inbox read */
-export const laneNeedsOf = (all, now) => { const n = {}; for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && !shapeWaits(q, now)) (n[q.data.lane] ??= []).push(q.id); return n; };
+/** the lanes' open questions by lane (laneHere), { lane: [ids] }, but an unshaped one and one answered here that its home has not written yet (the Inbox's skips; v: the view): laneWorld's needs, and the dashboard's before its first Inbox read */
+export const laneNeedsOf = (all, now, v, home) => { const n = {}; for (const q of all) if (q.kind === 'question' && asksOwner(v, q) && q.data?.lane && !shapeWaits(q, now)) (n[laneHere(q, home, v.items)] ??= []).push(q.id); return n; };
+/** held-reply S1: every open question whose owner's typed words wait while its lane is held - a check-in skips a held lane, so only its holder answers:
+ *  { id, lane, who, until, since = the oldest waiting message, min = minutes it waits }, oldest first */
+export const heldReplies = (items, now = Date.now(), home = null) => Object.values(items).filter(i => i.kind === 'question' && i.state === 'open')
+  .map(q => { const w = unanswered(q), h = w.length ? holdOnLane(items, q, now, home) : null;
+    return h && { id: q.id, lane: laneHere(q, home, items), who: holdWho(h), until: h.until, since: w[0].ts, min: Math.max(0, Math.floor((now - Date.parse(w[0].ts)) / 60000)) }; })
+  .filter(Boolean).sort((a, b) => a.since.localeCompare(b.since));
+/** the line of one held reply for its holder (STATUS.md, the digest): question id, lane, who holds it, minutes waiting, the command */
+export const heldReplyLine = r => `- ${r.id} HELD REPLY ${r.lane}: held by ${r.who} until ${hhmm(r.until)}; the owner's words wait ${r.min} min - a check-in skips a held lane, so the holder replies: norn rec reply ${r.id} --text T`;
 /** the notes ({ path: { text, mtime } }) and briefs ({ path: text }) of the running runs. at: a path as the run names it -> absolute; read(path) -> text | null; mtime(path) -> ms | null */
 export function runFiles(running, at, read, mtime) {
   const notes = {}, briefs = {};
@@ -915,17 +930,17 @@ export function runFiles(running, at, read, mtime) {
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
 export function laneWorld(state, extra = {}) {
-  const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
+  const now = extra.now ?? Date.now(), st = loadState(state), home = homeOf(state), items = st.items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
   const quiet = f => { try { return f(); } catch { return null; } };
   const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
   const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), { notes, briefs } = runFiles(running, at, read, mtime);
   const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
-  const needs = laneNeedsOf(all, now);
+  const needs = laneNeedsOf(all, now, st, home);
   const away = {};
   for (const [k, kind] of [['runs', 'run'], ['dlvs', 'deliverable']]) for (const x of copyItems(state, kind)) (away[x.home] ??= { runs: [], dlvs: [] })[k].push(x);
   const dlvs = loadDeliverables(state);
-  return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state),
+  return { now, home, items, waits: st.waits, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, mq: loadMqWhy(state),
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
     pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {}, auth: readAuth(state),

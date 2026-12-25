@@ -176,7 +176,7 @@ export function homesOf(h, o = {}) {
     const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
     const projects = (x.by_project ?? []).map(p => ({ project: p.project, r: p.running ?? {}, n: allWorkers(p.running ?? {}), merge: p.running?.merge ?? 0, max: fin(p.max) ? p.max : null, queued: p.queued ?? 0, runs: p.runs ?? [] }));
     const top = [...projects].sort(mostWork)[0] ?? null;
-    return { home: x.home, name, running: ran(x.running), queued: x.queued, r: x.running, cap: fin(x.caps?.claude) ? x.caps.claude : null, projects, top, lane: top?.runs[0] ?? null,
+    return { home: x.home, name, running: ran(x.running), queued: x.queued, taken: x.taken ?? 0, r: x.running, cap: fin(x.caps?.claude) ? x.caps.claude : null, projects, top, lane: top?.runs[0] ?? null,
       age: age === null ? null : ageShort(age), stale: !!x.stale, why, unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
   }).sort((a, b) => rankOf(a) - rankOf(b) || b.running - a.running || String(a.home).localeCompare(String(b.home)));
 }
@@ -187,8 +187,9 @@ const nMax = (n, max) => (max === null ? String(n) : `${n}/${max}`);
 // a lane of another home is stored under its home's prefix (b/code-use): the line already names the home
 const laneName = (b, r) => { const l = String(r.lane ?? '?'), pre = `${b.home}/`; return l.startsWith(pre) ? l.slice(pre.length) : l; };
 const laneW = (b, r) => `${laneName(b, r)}${r.stage ? ` ${r.stage}` : ''}${r.state === 'queued' ? ' (queued)' : ''}`;
+const countsW = b => `${b.running} running, ${b.queued} queued${b.taken ? ` (${b.taken} more, taken over here)` : ''}`;
 /** a synced home in words (its line's tooltip, the area's aria): `laptop: 1 running, 1 queued; norn 1/2: code-use S7, ui-pass S2 (queued); as of 4m ago` */
-export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queued${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
+export const homeWords = b => `${b.name}: ${countsW(b)}${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
 const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
 // header-agents S9: what opens a panel - a home (data-home: its own panel) or every synced session (data-all); o.panel = the open one
 const opens = (o, id, t) => ` aria-haspopup="dialog" aria-expanded="${o.panel === id}" title="${esc(t)}"`;
@@ -223,7 +224,7 @@ export function homePanel(h, home, o = {}) {
   const run = r => `<div class="wpr"><span class="wpl">${esc(laneName(b, r))}</span>${r.stage ? `<span>${esc(r.stage)}</span>` : ''}${r.role ? `<span class="mute">${esc(r.role)}</span>` : ''}${r.state === 'queued' ? '<span class="wtag">queued</span>' : ''}<span class="mute">${when(r)}</span></div>`;
   const proj = p => `<div class="wpj"><span class="nm">${esc(p.project)}</span><span class="wn">${nb(nMax(p.n, p.max))}${cells(segsOfRow(p.r), p.max ?? p.n)}</span></div>${p.runs.length ? p.runs.map(run).join('') : '<div class="wpr mute">idle</div>'}`;
   return `<div class="wkpanel" id="wk-panel" role="dialog" aria-label="${esc(`${b.name}'s synced session`)}" tabindex="-1">`
-    + panelHead(`<b>${esc(b.name)}</b><span class="mute">${b.running} running, ${b.queued} queued</span>${b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}">as of ${esc(b.age)} ago</span>`}`, b.stale)
+    + panelHead(`<b>${esc(b.name)}</b><span class="mute">${countsW(b)}</span>${b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}">as of ${esc(b.age)} ago</span>`}`, b.stale)
     + `${staleNote(b)}${b.projects.length ? b.projects.map(proj).join('') : '<div class="wpr mute">no synced project</div>'}</div>`;
 }
 /** every synced session ("+n more" or the folded count, header-agents S9): a row per other home in homesOf's rank - name, its running of its

@@ -238,6 +238,7 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
   // hold (going) the place is the end he asked for, wherever the glide's rest put it: the scroll takes it again
   root.addEventListener('scroll', () => { if (!root.clientHeight) return; if (going && root.scrollHeight - root.scrollTop - root.clientHeight > 1) toEnd();
     pin = { top: root.scrollTop, end: going || root.scrollHeight - root.scrollTop - root.clientHeight < END }; badge(); if (root.scrollTop < 40) older(); });
+  const newest = () => kids().map(li => rows.get(li.dataset?.key)?.e).findLast(e => e && WORDS.has(e.kind)) ?? null;
   /** a state stream `chat` event: { project, i, line } | { project, live } */
   function event(d) {
     if (!d || d.project !== project) return;
@@ -252,8 +253,9 @@ export function createChatView({ doc = globalThis.document, get, frame = fn => g
     /** this PC's day changed (index.html dayTurn): a time of the day before is printed with its day, and no feed read draws the chat's own lines again. A row that reads the same is left alone */
     day() { for (const r of [...rows.values()]) if (rowHtml(r.e) !== r.html) redraw(r.e); follow(); },
     get project() { return project; },
-    /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn */
-    get last() { if (stream) return stream.node.data + stream.buf; for (const li of kids().reverse()) { const e = rows.get(li.dataset?.key)?.e; if (e && WORDS.has(e.kind)) return e.text ?? ''; } return ''; },
+    /** the newest words (W1's minimized bar): the answer being written, else the newest row of the owner, the controller or Norn; and when that was said (null: it is being written, or there is none) */
+    get last() { return stream ? stream.node.data + stream.buf : newest()?.text ?? ''; },
+    get lastAt() { return stream ? null : newest()?.ts ?? null; },
     /** the page's read of the chat's state (GET /api/home status): the live row and the state line */
     status: s => { const again = seats || (late && holds(s ?? {})); asked = false; late = false; seats = false; setState({ ...(s ?? {}) }); follow(); if (again) { asked = true; rolled(); } },   // S2: it may be older than the end line (S8b: than a breach's mark): the read asked now is sent after it
     /** a filter of the page's (HOME_FILTERS): the rows of other categories hide */

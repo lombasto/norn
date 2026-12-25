@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, treeNumbers } from '../engine/lib/slop/measure.mjs';
+import { ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, treeNumbers, structurePoint } from '../engine/lib/slop/measure.mjs';
 import { functionsOf, MEASURE_RUN } from '../engine/lib/slop/fnmeasure.mjs';
 import { graphAt, cycles } from '../engine/lib/codegraph.mjs';
 import { hostWrite, slopSeries, slopLandings } from '../engine/lib/slop/host.mjs';
@@ -222,6 +222,21 @@ test('RM-42 S2 rows 1, 4, 6: the daily stores the day\'s structure numbers from 
   assert.match(md, /Merges in 7 d that added a function over a cap: 1\n\n- `[0-9a-f]{7}` day two: 1 new over a cap, 1 over a cap grew \(`engine\/b\.mjs fresh`\)/);
 });
 
+// the report of 24 December, 00:01, said "code -121 in 7 d" where seven days gave +2,206: a past day's point is taken at that day's END, and the end of the 17th was six days before
+test('"7 d" in the daily report is seven days, in a day\'s first minute and late in it: the lines, the areas, the landings, the growth and the structure compare with the one commit that stood then, and the report names its day', () => {
+  const state = mkTmp('meta-slop-week-'), dir = path.join(path.dirname(path.dirname(state)), 'repo'), clock = (d, h, m) => new Date(2026, 10, d, h, m), tool = (run, side, o) => (run.id === MEASURE_RUN.id ? fakeEslint(run, side, o) : NO_TOOL(run));
+  fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'core.autocrlf', 'false');
+  // a landing at noon of the 1st, 2nd, 3rd and 9th: one file of three lines, one function over a cap. A daily stores its day's structure in the day's first minute: the 2nd holds the 1st's commit, the 3rd the 2nd's
+  const land = d => commitAt(dir, clock(d, 12, 0).toISOString(), { [`engine/m${d}.mjs`]: fn(`f${d}`, { c: 21 }) }, `day ${d}`), sha = [1, 2, 3, 9].map(land);
+  for (const n of [1, 2]) hostWrite(state, { type: 'daily', day: `2026-11-0${n + 1}`, report: '', line: '', point: { loc: {}, sweep: {}, structure: structurePoint(treeNumbers(dir, sha[n - 1], { tool }), { code: 3 * n, tests: 0 }) } });
+  const report = (...at) => { const r = dailyReport({ repo: dir, state, now: clock(...at).getTime(), tool }), md = fs.readFileSync(r.file, 'utf8'), is = re => re.exec(md)?.[1];
+    return { line: /; (code [^,]*), tests/.exec(r.line)[1], against: is(/^Lines of code [^;]*; the change is against (.*)\.$/m), code: is(/^\| code \| \d+ \| (.*) \|$/m), area: is(/^\| engine \| \d+ \| ([^|]*) \| 0/m), landings: is(/^## Landings in 7 d: (\d+)/m),
+      growth: [is(/^## Growth: .* in 7 d \(since (.*)\)$/m), is(/^\| engine \| \d+ \| ([^|]*) \| 100 %/m)], structure: [is(/^## Structure: .*; the change is against (.*)\)$/m), is(/^\| over a cap \(any\) \| \d+ \| (.*) \|$/m)] }; };
+  const says = (day, d, pct, n) => ({ line: `code 12 +${d} (+${pct} %) in 7 d`, against: `the end of ${day}`, code: `+${d} (+${pct} %)`, area: `+${d} (+${pct} %)`, landings: `${n}`, growth: [`the end of ${day}`, `+${d} (+${pct} %)`], structure: [`the end of ${day}`, `+${n}`] });
+  assert.deepEqual(report(10, 0, 1), says('2026-11-02', 6, '100.0', 2));
+  assert.deepEqual(report(10, 23, 30), says('2026-11-03', 3, '33.3', 1), 'no stored point holds that commit: it is measured');
+});
+
 test('a project with no JavaScript: the daily measured no function, so it stores no structure numbers and its section says why - never a table of zeros', () => {
   const state = mkTmp('meta-slop-nojs-'), dir = path.join(path.dirname(path.dirname(state)), 'repo');
   fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'core.autocrlf', 'false');
@@ -266,9 +281,9 @@ test('hotspots: commits in 30 days times the file\'s complexity sum, top five; g
 test('the daily report names the five merges that grew the code most this week, the five hotspots, fan-in / fan-out and each area\'s share of the growth', () => {
   const day = '2026-11-08', then = { day: '2026-11-01', totals: { code: 100, tests: 0, docs: 0, config: 0 }, areas: { 'engine/lib': { code: 80 }, 'engine/dash': { code: 20 } } };
   const loc = { ref: 'main', head: 'abcdef0123', totals: { code: 160, tests: 0, docs: 0, config: 0 }, apart: { generated: 0, vendored: 0, fixtures: 0 },
-    areas: { 'engine/lib': { code: 125 }, 'engine/dash': { code: 35 } }, languages: {}, series: [then, ...Array.from({ length: 7 }, (_, i) => ({ ...then, day: `2026-11-0${i + 2}` }))], landings: [] };
+    areas: { 'engine/lib': { code: 125 }, 'engine/dash': { code: 35 } }, languages: {}, series: [], landings: [] };
   const merges = Array.from({ length: 6 }, (_, k) => ({ sha: `${k}`.repeat(8), day: '2026-11-05', branch: `norn/a/l${k}`, item: null, subject: `Merge pull request #${k}`, code_net: 10 * k, tests_net: k, moves: k % 2 ? { new: 1, crossed: 0, grew: 2, file: 0, added: ['engine/x.mjs f'] } : null }));
-  const growth = growthOf({ loc, points: merges, hotspots: [{ file: 'engine/a.mjs', commits: 4, complexity: 15, score: 60 }], fan: { in: [{ file: 'engine/c.mjs', in: 3, out: 1 }], out: [{ file: 'engine/a.mjs', in: 1, out: 16 }] } });
+  const growth = growthOf({ loc, then, points: merges, hotspots: [{ file: 'engine/a.mjs', commits: 4, complexity: 15, score: 60 }], fan: { in: [{ file: 'engine/c.mjs', in: 3, out: 1 }], out: [{ file: 'engine/a.mjs', in: 1, out: 16 }] } });
   const md = renderGrowth(growth).join('\n');
   assert.match(md, /## Growth: the five merges that grew the code most in 7 d/);
   assert.deepEqual([...md.matchAll(/^\d\. `([0-9]{7})` (norn\/a\/l\d) code \+(\d+)/gm)].map(m => [m[2], Number(m[3])]), [['norn/a/l5', 50], ['norn/a/l4', 40], ['norn/a/l3', 30], ['norn/a/l2', 20], ['norn/a/l1', 10]]);
@@ -277,8 +292,9 @@ test('the daily report names the five merges that grew the code most this week, 
   assert.match(md, /## Hotspots[\s\S]*1\. `engine\/a\.mjs` 60 = 4 commits x complexity 15/);
   assert.match(md, /fan-out[\s\S]*`engine\/a\.mjs` imports 16 \(over 15\)/);
   const sw = { real: [], empty: [], dead: [], at_risk: [], remote_merged: [], unrelated: [] };
-  const { markdown } = renderDaily(loc, sw, { day, growth });
+  const { markdown } = renderDaily(loc, sw, { day, then, growth });
   assert.ok(markdown.includes(md), 'the daily carries the growth section');
+  assert.match(renderDaily(loc, sw, { day }).markdown, /; nothing earlier to compare with\.$/m, 'the first day of a repo');
   assert.match(renderDaily(loc, sw, { day, growth: { error: 'boom' } }).markdown, /## Growth: could not run\n\nboom/);
 });
 

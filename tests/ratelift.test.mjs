@@ -70,7 +70,9 @@ test('(5) norn rate lift starts a held Claude run with no tick between, in two p
   assert.equal(r.code, 0, r.out + r.err);
   assert.match(r.out, /^LIFTED: the rate hold until \S+ by owner/m);
   for (const [s, id] of [[fx.states[0], ra], [fx.states[1], rb]]) {
-    assert.match(fs.readFileSync(path.join(s, 'STATUS.md'), 'utf8'), /^RATE_OK=1\r?$/m, `${path.basename(s)}'s STATUS rewritten at once`);
+    const text = fs.readFileSync(path.join(s, 'STATUS.md'), 'utf8');
+    assert.match(text, /^RATE_OK=1\r?$/m, `${path.basename(s)}'s STATUS rewritten at once`);
+    assert.ok(text.includes(`(norn usage --state "${s}" `), 'no project is registered here: norn usage refuses the folder\'s name as one');
     const next = (await waitFor(() => loadState(s).items[id].fill)).next;
     await waitFor(() => settled(loadState(s).items[next]));
   }

@@ -165,7 +165,7 @@ const stem = f => (/\.m?js$/.test(f) && !f.startsWith('tests/') ? f.split('/').p
  * module none of them reaches is named in `none` (left to CI). Besides: every test whose `// reads:` header matches a changed file, and
  * every test impact.recorded names for a changed file, and every test whose `// lists:` header matches a listed path (listed: the added,
  * removed and renamed ones). mode changed: ci-suite's pick (cisuite.mjs pickTests, importers and recorded readers capped at 20).
- * -> { run: [test files], none: [changed modules no test covers directly], left: [importers past the cap] }
+ * -> { run: [test files], none: [changed modules no test is named after or imports directly], left: [importers past the cap] }
  */
 export function pickRun({ mode, changed, tests, read, impact = null, ms = {}, per = 1, listed = [] }) {
   const ch = [...new Set(changed.map(fwd))], all = tests.map(fwd), ls = listed.map(fwd);

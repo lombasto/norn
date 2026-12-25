@@ -210,9 +210,9 @@ made by hand, is kept at HEAD), when HEAD moves and when norn-code's store schem
   but is a leaf: what it re-exports is not pulled in. One a test imports itself (`from pkg import B`) is walked as usual. Each source
   lists its tests nearest first. Every test row says `basis: 'inferred'` (static imports); `measured` is kept for a coverage report,
   not built. impact.json carries the graph's schema and commit (`graph`), or `graph: { v, na: why }` when the graph cannot be had.
-- **Covered, not covered.** The two counts of `norn tests index` and of the Impact view are of source files: code alone, no file that
-  holds tests itself, no helper of a test, no fixture. A doc or a picture a test reads is in `sources`, so it can be picked, and is
-  not counted.
+- **Covered, no importing test found.** The two counts of `norn tests index` and of the Impact view are of source files: code alone, no
+  file that holds tests itself, no helper of a test, no fixture. A doc or a picture a test reads is in `sources`, so it can be picked,
+  and is not counted. The second count is no proof that nothing tests a file: see the known limits.
 - **Commands per group.** pytest: one `<python> -m pytest <node ids>` per pytest root (the folder of the nearest pytest.ini /
   pyproject.toml / tox.ini / setup.cfg). `<python>` is the project's own interpreter: the first word of its merge gate command when
   that is a python, else its `.venv`'s, else the `python` on PATH; the output says which (`pytest runs on ... (from ...)`). cargo: `cargo test -p <crate>` with `--test <x>` for an integration test, `--bin <x>`,
@@ -221,8 +221,9 @@ made by hand, is kept at HEAD), when HEAD moves and when norn-code's store schem
   (1) covering tests, plus every changed test file; mode `changed` takes all of them. `norn tests run` runs node:test files only:
   the pytest / cargo groups are printed with their command, and the Done check runs them as commands in their folder.
 - Thresholds (testimpact.mjs `IMPACT_LIMITS`): `light_per` = 1.
-- Known limits: a test that drives code through a subprocess or reads files at run time has no import edge, so it is not inferred;
-  the `native` edge to a Rust extension and `__init__.py` files a test imports make the full sets large.
+- Known limits: a test that drives code through a subprocess, reads files at run time or imports from a folder it puts on the path at
+  run time has no import edge, so it is not inferred; a Rust file with its own tests counts as one without when the graph does not hold
+  it; the `native` edge to a Rust extension and `__init__.py` files a test imports make the full sets large.
 - Measured (a replay of the last 30 merged branches of a mono-repo, 24 of them changing sources and tests, 795 edited test files of
   1579): the full set holds 746 of the edited tests (94 %), the light set 120 (15 %); full set size p50 / p90 / max 509 / 1172 / 1269
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to

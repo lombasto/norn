@@ -143,7 +143,8 @@ function folderSays(x, wt, facts) {
 const newestIn = dir => fs.readdirSync(dir, { withFileTypes: true }).reduce((n, e) => { const f = path.join(dir, e.name); return Math.max(n, e.isDirectory() ? newestIn(f) : e.isFile() ? fs.lstatSync(f).mtimeMs : 0); }, fs.lstatSync(dir).mtimeMs);
 // a program started from the folder, or with a path in it, can keep no file of it open, and the folder would move from under it. By the last two names: a temp folder has two spellings on Windows
 function programIn(x, dir) {
-  x.running ??= (x.procs ?? listProcs)();   // one listing a pass
+  // one listing a pass; one that gave no answer (its 30 s limit, on a PC under load) is asked for again at the next folder, three times in all: 20 folders took the whole pass
+  if (!x.running?.length && (x.asked = (x.asked ?? 0) + 1) <= 3) x.running = (x.procs ?? listProcs)();
   const end = norm(dir).split('/').slice(-2).join('/'), p = x.running.find(p => norm(p.cmd).split(end).slice(1).some(rest => !/^[\w.-]/.test(rest)));
   return p ? `the running program ${p.name} (${p.pid}) names it` : x.running.length ? null : 'the running programs could not be listed';
 }
@@ -188,7 +189,7 @@ export function* worktreeRows(x) {
     if (!there && said.why) continue;   // the lane may want its worktree back
     const folder = said.why || moved || !there ? said : w ? readable(() => folderSays(x, at, facts)) : { why: 'git lists no such worktree: nothing says whether its files are saved' };
     yield { path: at, lane: said.lane ?? null, branch: w?.branch ?? null, head: w?.head ?? null, why: folder.why, ...(folder.risk ? { risk: true } : {}), ...(folder.inUse ? { inUse: true } : {}),
-      note: folder.why ? null : there ? said.note ?? `lane ${said.lane} archived ${ago(x.now() - said.at)} ago, its work is on main` : 'git\'s entry of a folder that is gone', ...(there ? {} : { size: () => ({ bytes: 0 }) }),
+      note: folder.why ? null : there ? said.note ?? `lane ${said.lane} archived ${ago(x.now() - said.at)} ago, it holds nothing that main lacks` : 'git\'s entry of a folder that is gone', ...(there ? {} : { size: () => ({ bytes: 0 }) }),
       remove: () => {
         if (!there) { dropEntries(repo, [at], git); return null; }
         let lock;

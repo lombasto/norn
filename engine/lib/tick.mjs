@@ -816,7 +816,7 @@ function tickPass(o, g = {}) {
     catch (e) { tickLog(state, `${tag}: collide: ${e.message}`); }
     ph.lap('collide');
     // lane-collide S2b: a fold that waited for a live run is applied once that run ended; never fails the tick
-    if (!ph.skip('fold') && !o.dry) try { for (const x of foldPass(state, { project: p })) tickLog(state, x.refused ? `${tag}: collide ${x.col}: the pending fold is refused: ${x.refused}` : `${tag}: collide ${x.col}: lane ${x.lane} folded into lane ${x.into}`); }
+    if (!ph.skip('fold') && !o.dry) try { for (const x of foldPass(state, { project: p })) tickLog(state, x.refused ? `${tag}: collide ${x.col}: the pending fold is refused: ${x.refused}` : `${tag}: collide ${x.col}: lane ${x.lane} folded into lane ${x.into}${x.links_refused ? `; not linked to lane ${x.into}: ${x.links_refused.join('; ')}` : ''}`); }
     catch (e) { tickLog(state, `${tag}: collide fold: ${e.message}`); }
     ph.lap('fold');
     // tick-speed S1: the fill again after the upkeep that frees or queues work (lost runs swept, claims released, merges latched, MERGE and

@@ -7,17 +7,17 @@ import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from
 import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, listedFiles, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
-import { whoLoads } from '../docparts.mjs';
+import { ROLE_LABEL } from '../docparts.mjs';
+import { alsoOpened, loadWord, dayScope } from '../../lib/instrwords.mjs';
 import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
 import { pageProse, proseLine } from '../prose.mjs';
 
 // META-INSTRUCTIONS R1: every file that steers the agents - load class, ~size, what it cost today, drift, read-only hints; a row
 // opens the file rendered.
-const INS_LOAD = { 'on-read': 'in a folder', 'on-demand': 'on demand' };
-/** a file's load chip: who loads it where every session or check-in of a kind does, else its load class */
-export const loadWord = r => (r.load === 'role' ? `role ${r.role}` : ['session', 'checkin'].includes(r.load) ? whoLoads(r) : INS_LOAD[r.load] ?? r.load);
 export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', role: 'prov', 'on-read': 'claude', 'on-demand': 'idle', source: 'idle' };
 const DRIFT_CHIP = { ok: 'ok', missing: 'bad', drift: 'bad', unmanaged: 'bad', stale: 'warn', adoptable: 'idle', same: 'idle' };
+/** the scope of a day's figure as the line under it ('' = none to name) */
+export const scopeLine = s => (s ? `<div class="small mute">${esc(s.trim())}</div>` : '');
 export const tk = n => (!fin(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // META-UX-BUILD S1: a rebuild in the worker (or the first scan) shows a chip, never a blank page; a part not here yet says so
 // each part's title names its id (no-shim S3c); the checks page waits on these two
@@ -49,6 +49,8 @@ export function context(d, ctx) {
 export const ctxView = { show: 'all' };
 // the three homes of PLAN-HOMES s.2 (every run, in a folder, on demand) name the groups; per role sits between the first two
 export const FILE_SHOWS = [['session', 'every run'], ['role', 'per role'], ['on-read', 'in a folder'], ['on-demand', 'on demand'], ['top', 'most tokens per day'], ['all', 'all']];
+// a file some roles start without (the memory index, where a role's memory is off) is no file of every run
+const loadGroup = r => (r.some_roles ? 'role' : r.load);
 const SHOW_LOADS = { session: ['session'], role: ['checkin', 'chat', 'role'], 'on-read': ['on-read'], 'on-demand': ['on-demand'] };
 const MAP_STATE = { fresh: 'fresh', stale: 'stale paragraphs', conflict: 'conflict (two files say it)', 'generated-stale': 'generated, out of sync' };
 const TOP_N = 10;
@@ -56,11 +58,11 @@ const stOf = r => (MAP_STATE[r.map_state] ? r.map_state : 'fresh');
 /** the files of one group: a load class, the most tokens per day (the TOP_N that cost anything), or all; most tokens per day first */
 export function filesOf(rows, show) {
   const xs = listedFiles(rows).sort((a, b) => perDay(b) - perDay(a) || (b.tokens ?? 0) - (a.tokens ?? 0));
-  return show === 'top' ? xs.filter(r => perDay(r) > 0).slice(0, TOP_N) : SHOW_LOADS[show] ? xs.filter(r => SHOW_LOADS[show].includes(r.load)) : xs;
+  return show === 'top' ? xs.filter(r => perDay(r) > 0).slice(0, TOP_N) : SHOW_LOADS[show] ? xs.filter(r => SHOW_LOADS[show].includes(loadGroup(r))) : xs;
 }
 // a file's cost in words: the size a session loads, its loads and its tokens a day (what the runs loaded: no product of the first two when
 // the file changed in the 7 days, or a run loads it in more than one form); nothing counts its loads (null): how often a run opened it, or not measured
-const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens · ${r.loads_day} loads/day · ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
+const costWords = r => (fin(r.loads_day) ? `${tk(r.standing_tokens ?? r.tokens)} tokens · ${r.loads_day} loads/day${dayScope(r)} · ${tk(perDay(r))} / day` : `${tk(r.tokens)} tokens · ${r.load === 'on-demand' ? `opened ${int(r.reads || 0)}x in 30 d` : 'loads not measured'}`);
 const NO_COST = r => (r.load === 'on-demand' && r.reads ? `opened ${int(r.reads)}x` : r.load === 'on-read' && !fin(r.loads_day) ? 'not measured' : null);
 // one group's blocks: sized by tokens per day; a group with no such figure by size, and its line says why: on demand how often a run opened
 // one, a file whose loads nothing counts not measured
@@ -73,21 +75,25 @@ function fmGroup(name, xs) {
   return `<div class="fmgroup"><div class="small">${name ? `<b>${esc(name)}</b> ` : ''}<span class="mute">${plural(live.length, 'file')} · ${cost}</span></div><div class="fmblocks">${live.map(blk).join('')}</div></div>`;
 }
 const MEASURED_ROLES = { chat: 'chat', checkin: 'check-ins', worker: 'workers', merge: 'merge runs' };
+const mblkOf = all => m => { const tag = m.ins ? 'button' : 'span';
+  return `<${tag} class="fmblk st-measured"${m.ins ? ` data-ins="${esc(m.ins)}"` : ''} style="flex-basis:${(100 * m.tokens / all.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</${tag}>`; };
+// the instruction files of folders above that runs started with (docparts filesAbove): no row of the scan, so measured like the skills list; the reader opens one by its path
+const aboveRows = d => (d.above || []).map(x => { const at = x.path.split('/'); return { name: `${at.at(-1)} from ${at.at(-2)}, a folder above`, tokens: x.tokens, roles: x.got, ins: `path:${x.path}` }; });
 function ctxFile(d, now) {
   const show = FILE_SHOWS.some(([k]) => k === ctxView.show) ? ctxView.show : 'all', all = filesOf(d.rows, 'all'), xs = filesOf(d.rows, show), shown = xs.slice(0, d.limit || SUB_CAP);
-  const worst = worstFiles(all, d.stale_days), hot = new Set(worst.map(x => x.r.id)), meas = show === 'session' || show === 'all' ? measuredRows(d.measured) : [];
-  const chips = filterChips('Files', FILE_SHOWS.map(([k, text]) => ({ act: 'ctx-show', data: { show: k }, text, n: filesOf(d.rows, k).length + (k === 'session' || k === 'all' ? measuredRows(d.measured).length : 0), on: k === show })), 'ctxshow');
+  const worst = worstFiles(all, d.stale_days), hot = new Set(worst.map(x => x.r.id)), started = [...aboveRows(d), ...measuredRows(d.measured)], meas = show === 'session' || show === 'all' ? started : [];
+  const chips = filterChips('Files', FILE_SHOWS.map(([k, text]) => ({ act: 'ctx-show', data: { show: k }, text, n: filesOf(d.rows, k).length + (k === 'session' || k === 'all' ? started.length : 0), on: k === show })), 'ctxshow');
   const map = show === 'all' ? [['every run', 'session'], ['per role', 'role'], ['in a folder', 'on-read'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
-  const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
+  const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills${d.above?.length ? ', MCP servers and the files of folders above' : ' and MCP servers'}, per session</span></div><div class="fmblocks">${meas.map(mblkOf(meas)).join('')}</div></div>` : '';
   const n = k => all.filter(r => r.exists && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
-  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = a 7th of the tokens the runs of the last 7 days loaded, or size x loads per day for a file their requests do not show; today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="How these sizes are counted">?</summary><div class="small">${esc(d.method ?? '')}. Per day = a 7th of the tokens the runs of the last 7 days loaded, or size x loads per day for a file their requests do not show. What a run opens by itself is in no figure per day. Today = size x the sessions that loaded it today. An on-demand file loads only when a run opens it, a file in a folder when a run first reads there: neither has a figure for today. Measured = the skills list and MCP servers in the newest first request of each role, and the files of folders above that its runs started with.</div></details>`;
   const rows = shown.map(r => `<tr id="ins-row-${esc(r.id)}"${hot.has(r.id) ? ' class="ins-hot"' : ''}>
     <td><button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}>${esc(r.name)}</button>${r.exists || r.generated ? '' : ` ${chip('bad', 'missing')}`}${r.generated ? ` ${chip(DRIFT_CHIP[r.drift] ?? 'idle', `generated · ${r.drift || '?'}`)}` : ''}${r.stale ? ` ${chip('warn', `${r.stale} stale`)}` : ''}${r.findings ? ` ${chip('warn', `${r.findings} finding${r.findings > 1 ? 's' : ''}`)}` : ''}${insRuleChips(r.rules)}<div class="inspath mute">${esc(r.path)}</div></td>
-    <td>${chip(INS_CHIP[r.load] ?? 'idle', loadWord(r))}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
+    <td>${chip(INS_CHIP[r.load] ?? 'idle', loadWord(r))}${alsoOpened(r) ? `<div class="small mute">${esc(alsoOpened(r))}</div>` : ''}</td><td class="num">${tk(r.tokens)}</td><td class="num">${perDay(r) ? tk(perDay(r)) + scopeLine(dayScope(r)) : NO_COST(r) ? `<span class="small mute">${NO_COST(r)}</span>` : dash}</td>
     <td class="num insopt">${r.cost_today ? `${tk(r.cost_today)}${r.via ? ' <span class="mute small">via</span>' : ''}<div class="small mute">${int(r.loads_today)} load(s)</div>` : dash}</td>
     <td class="insopt">${r.changed ? `${esc(fmtTime(r.changed, now))} <span class="small mute">${esc(r.changed_by)}</span>` : dash}</td></tr>`).join('');
-  const mrows = meas.map(m => `<tr class="ctxmeas"><td>${esc(m.name)}<div class="inspath mute">${esc(m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', '))}</div></td><td>${chip('idle', 'measured')}</td><td class="num">${tk(m.tokens)}</td><td class="num">${dash}</td><td class="num insopt">${dash}</td><td class="insopt">${dash}</td></tr>`).join('');
+  const mrows = meas.map(m => `<tr class="ctxmeas"><td>${m.ins ? `<button class="lnk" data-ins="${esc(m.ins)}">${esc(m.name)}</button>` : esc(m.name)}<div class="inspath mute">${esc(m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', '))}</div></td><td>${chip('idle', 'measured')}</td><td class="num">${tk(m.tokens)}</td><td class="num">${dash}</td><td class="num insopt">${dash}</td><td class="insopt">${dash}</td></tr>`).join('');
   return `${ctxWorst(worst)}
    <div class="tablecard" id="ins-files"><div class="ctxfhead">${chips}${help}</div>
    <div class="ctxmap" id="ins-filemap">${legend}${map}${mblk}</div>
@@ -98,7 +104,7 @@ function ctxFile(d, now) {
 function ctxWorst(worst) {
   if (!worst.length) return `<div class="card" id="ins-worst">${chip('ok', 'all clear')} <b>No file needs attention.</b></div>`;
   const li = worst.map(({ r, adv, day }, i) => `<li class="insworst"><div class="insworsthead"><span class="insrank">${i + 1}</span> <button class="lnk" data-ins="${esc(r.id)}"${r.exists ? '' : ' disabled'}><b>${esc(r.name)}</b></button>
-    <span class="small mute">${day ? `${tk(day)} tokens / day` : `${tk(r.tokens)} tokens`} · ${esc(loadWord(r))}</span></div>
+    <span class="small mute">${day ? `${tk(day)} tokens / day${dayScope(r)}` : `${tk(r.tokens)} tokens`} · ${esc([loadWord(r), alsoOpened(r)].filter(Boolean).join('; '))}</span></div>
     <ul class="insadv">${adv.map(a => `<li>${chip(a.sev, a.sev === 'bad' ? 'fix' : a.sev === 'warn' ? 'improve' : 'minor')} ${esc(a.text)}${a.go ? ` <button class="lnk" ${goAttrs({ tab: a.go, sub: 'fix', finding: a.finding })}>in Slop</button>` : ''}</li>`).join('')}</ul></li>`).join('');
   return `<div class="tablecard" id="ins-worst"><h3>Look at these first</h3><ol class="insworstlist">${li}</ol></div>`;
 }
@@ -180,8 +186,9 @@ const SEVS = ['high', 'medium', 'low', 'count'];
 function insManaged(m) {
   if (!m) return '';
   const sev = SEVS.filter(s => m.by_severity?.[s]).map(s => chip(SEV_CHIP[s], `${m.by_severity[s]} ${s}`)).join(' ');
-  const on = Object.entries(m.memory || {}).filter(([, v]) => v === 'on').map(([r]) => ROLE_LABEL[r] ?? r), off = Object.entries(m.memory || {}).filter(([, v]) => v === 'off').map(([r]) => ROLE_LABEL[r] ?? r);
-  return `<div class="card" id="ins-managed"><b>Managed:</b> ${int(m.files)} files scanned · <b>${int(m.open)}</b> findings open ${sev}${m.since ? ` · ${int(m.fixed)} fixed since ${esc(fmtTime(m.since))}` : ''} · memory loaded by ${esc(on.join(', ') || 'no role')}${off.length ? ` <span class="mute">(off: ${esc(off.join(', '))})</span>` : ''}
+  const roles = w => Object.entries(m.memory || {}).filter(([r, v]) => (r === 'chat' && m.chat_elsewhere ? 'elsewhere' : v) === w).map(([r]) => ROLE_LABEL[r] ?? r), off = roles('off');
+  const rest = [off.length ? `off: ${off.join(', ')}` : '', m.chat_elsewhere ? 'not the chat: it works in another folder' : ''].filter(Boolean).join('; ');
+  return `<div class="card" id="ins-managed"><b>Managed:</b> ${int(m.files)} files scanned · <b>${int(m.open)}</b> findings open ${sev}${m.since ? ` · ${int(m.fixed)} fixed since ${esc(fmtTime(m.since))}` : ''} · memory loaded by ${esc(roles('on').join(', ') || 'no role')}${rest ? ` <span class="mute">(${esc(rest)})</span>` : ''}
     <div class="small mute">Checks 1-28 (free, no model call). Read-only: a finding names the fix, nothing is edited.</div></div>`;
 }
 function insFindings(d, px) {
@@ -206,8 +213,6 @@ function insFindings(d, px) {
   }).join('');
   return `<div class="tablecard" id="ins-findings-card"><h3>Findings <span class="mute small">${int(d.findings_n ?? fs2.length)} · static checks, read-only</span></h3><ul id="ins-findings">${li}</ul>${insMore(fs2.length, d.findings_n ?? 0, 'Slop lists every one')}</div>`;
 }
-// META-STANDING-CONTEXT R1: the measured standing context (median per session, last 7 days) per role + where it goes (the parts)
-const ROLE_LABEL = { worker: 'workers', merge: 'merge runs', checkin: 'check-ins', chat: 'chat' };
 // META-CHECKIN-DIET R1: per day "check-ins: n (m mechanical, k minor, j full)" - mechanical = a routine end the tick handled by code
 function insCheckins(days) {
   if (!days?.length) return '';

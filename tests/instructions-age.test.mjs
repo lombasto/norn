@@ -67,6 +67,18 @@ test('line dates: git blame in a repo (uncommitted = now), first-seen snapshots 
   assert.equal(u2.dates[u2.dates.length - 1], new Date(later).toISOString());
 });
 
+// a user file last written in April read 37 days old on a page that said "changed 259 d ago" beside it: its lines had the day a scan first saw them
+test('a line of a file outside git is at least as old as the file\'s last write, also where an earlier scan kept a later date; the words claim no more', () => {
+  const f = fx(), user = byName(discover(f.p, { home: f.home, machine: f.machine }), 'home/.claude/CLAUDE.md');
+  const wrote = d => fs.utimesSync(user.path, new Date(`${d}T10:00:00Z`), new Date(`${d}T10:00:00Z`)), dates = now => lineDates([user], { state: f.state, now }).get(user.id), days = now => dates(now).dates.map(d => d.slice(0, 10));
+  w(user.path, '# user\n\nOne rule.\n');
+  assert.deepEqual(days(NOW), Array(3).fill('2026-11-13'));
+  wrote('2026-04-09'); assert.deepEqual(days(NOW + DAY), Array(3).fill('2026-04-09'));
+  fs.appendFileSync(user.path, '\nA line of 15 November.\n'); wrote('2026-11-15');
+  assert.deepEqual(days(NOW + 5 * DAY), [...Array(3).fill('2026-04-09'), '2026-04-09', '2026-11-15'], 'the write that brought the new line dates it, five days later it is not "today"');
+  assert.equal(paragraphs(fs.readFileSync(user.path, 'utf8'), dates(NOW + 5 * DAY), { now: NOW + 5 * DAY, staleDays: 30 })[1].why, 'older than 30 d (in the file for 223 d or more), never confirmed');
+});
+
 test('stated dates: "2026-11-10", "10-30" (the year from the line\'s own date) and a DIR / DEC id (its record date) are parsed as the stated date', () => {
   const items = { 'DIR-1': { id: 'DIR-1', created: '2026-09-01T09:00:00Z', state: 'superseded' } };
   assert.deepEqual(statedDates('A rule (OWNER 2026-11-10).', '2026-11-12T00:00:00Z', items).map(x => x.date), ['2026-11-10']);

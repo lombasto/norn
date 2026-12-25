@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { record, loadState, heldReplies, holdOnLane, holdWho } from '../engine/lib/records.mjs';
+import { record, loadState, holdOnLane, holdWho } from '../engine/lib/records.mjs';
+import { heldReplies } from '../engine/lib/lanestate.mjs';
 import { answererOf, replyParts } from '../engine/dash/home.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 import { digest } from '../engine/lib/digest.mjs';

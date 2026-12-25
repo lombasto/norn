@@ -46,14 +46,14 @@ const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin'
 /** display order (the page sorts by it): what needs the owner first, what can go last */
 export const BRANCH_STATES = ['in progress', 'awaiting merge', 'unknown', 'lost', 'stale', 'merged'];
 /**
- * branchState(f, { now, staleDays }) -> { state, why } (plain words). f: { merged, live (a run running / queued on it: true or its words), lane (null |
+ * branchState(f, { now, staleDays }) -> { state, why } (plain words). f: { merged, empty (merged, and neither a pull request nor a run says that a commit was made on it), live (a run running / queued on it: true or its words), lane (null |
  * { name, state active|parked|archived }), lost (why the lane is lost: its record or worktree is gone, or its last run is lost; null),
  * landed (its deliverable's record has this very tip merged: dlvmerge.mjs landedOf; null), dropped (a `norn branches drop` ruling on this
  * very tip: { why, dec }; null), done (its lane's last run exited DONE), dlv (a deliverable tracks it, not superseded or dropped), last (ms
  * of its last commit), detached }
- *   in progress     a run is running or queued on it; or its active lane has unfinished work younger than staleDays
+ *   in progress     a run is running or queued on it; or its active lane has unfinished work younger than staleDays, or nothing on it yet that main lacks
  *   merged          its work is on main (tip on main, or every commit's patch / the squash on main; or the record says so) and its lane is still open
- *   stale           merged with no open lane (prunable), ruled dropped, its lane archived, or no commit in staleDays with no live run
+ *   stale           merged with no open lane (prunable), nothing on it that main lacks, ruled dropped, its lane archived, or no commit in staleDays with no live run
  *   lost            unmerged, and its lane record or worktree is gone, or the lane's last run is lost
  *   awaiting merge  unmerged, DONE (its lane's last run, or a deliverable) - a PR open or none
  *   unknown         unmerged, no lane and no deliverable: someone's hand branch, a CI fixer branch, a backup
@@ -62,18 +62,26 @@ export function branchState(f, { now = Date.now(), staleDays = STALE_DAYS } = {}
   const days = Number.isFinite(f.last) ? (now - f.last) / DAY : Infinity, old = days >= staleDays, open = f.lane && f.lane.state !== 'archived';
   const ago = Number.isFinite(days) ? `${Math.floor(days)} d` : 'long';
   if (f.live) return { state: 'in progress', why: typeof f.live === 'string' ? f.live : 'a run is running or queued on it' };
-  if (f.merged) return open && !old ? { state: 'merged', why: `its work is on main; lane ${f.lane.name} is still ${f.lane.state}` }
-    : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : f.lane ? `, lane ${f.lane.name} archived` : ', no open lane'}: prunable` };
+  if (f.empty) return emptyState(f.lane);
+  if (f.merged) return mergedState(f.lane, { open, old, ago });
   if (f.dropped && !f.landed) return { state: 'stale', why: `ruled dropped (${f.dropped.dec}): ${f.dropped.why}` };
   if (f.lost) return { state: 'lost', why: f.lost };
   if (f.landed) return { state: open ? 'merged' : 'stale', why: `it landed (${f.landed.words}); ${f.dropped ? 'what git still counts off main was ruled dropped' : 'git counts its commits off main (squashed)'}` };
   if (f.lane?.state === 'archived') return { state: 'stale', why: `lane ${f.lane.name} is archived and its work is not on main` };
   if (f.done || f.dlv) return { state: 'awaiting merge', why: f.done ? 'its lane finished DONE; the work is not on main yet' : 'a deliverable tracks it; the work is not on main yet' };
   if (f.detached) return { state: 'unknown', why: 'a detached worktree no run names' };
-  if (!f.lane) return { state: 'unknown', why: 'not part of a lane' };
+  if (!f.lane) return { state: 'unknown', why: `not part of a lane${f.unrelated ? `; it ${APART}` : ''}` };
   if (old) return { state: 'stale', why: `no commit in ${ago} and nothing running` };
   return { state: 'in progress', why: `lane ${f.lane.name} is ${f.lane.state}; nothing running now` };
 }
+/** why a branch with a history of its own is offered no pull request and no lane */
+export const APART = 'shares no commit with main, so no pull request can carry it';
+// its last commit is one of main's, so its age says nothing of the lane; nor does git say whether main took commits of it by a fast-forward or it never had one
+const emptyState = l => (l?.state === 'active' ? { state: 'in progress', why: `nothing on it yet that main lacks; lane ${l.name} is active` }
+  : { state: 'stale', why: `nothing on it that main lacks, ${l ? `lane ${l.name} ${l.state}` : 'no open lane'}: prunable` });
+// its work is on main: an open lane keeps it while its last commit is young
+const mergedState = (l, { open, old, ago }) => (open && !old ? { state: 'merged', why: `its work is on main; lane ${l.name} is still ${l.state}` }
+  : { state: 'stale', why: `its work is on main${open ? `, last commit ${ago} ago` : l ? `, lane ${l.name} archived` : ', no open lane'}: prunable` });
 const ORDER = Object.fromEntries(BRANCH_STATES.map((s, i) => [s, i]));
 /** in progress first, then awaiting merge, unknown, lost, stale, merged; newest commit first inside a state */
 export const sortBranches = rows => rows.sort((a, b) => ORDER[a.state] - ORDER[b.state] || (b.last ?? 0) - (a.last ?? 0) || String(a.name).localeCompare(String(b.name)));
@@ -121,7 +129,7 @@ async function readPrs(repo, github, by, { gh, memo, mainSha, now, prTtlMs }) {
 
 /**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,
- * ahead, behind, merged, how, pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, merged (only a detached one's), dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
+ * ahead, behind, merged, how, trunk (true: it stands at a commit of main's own line, here and at the remote), unrelated (true: it shares no commit with main; never said in a shallow clone), pr / pr_unread (readPrs) }], worktrees [{ path, branch, head, merged (only a detached one's), dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
@@ -179,9 +187,16 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     how.set(s, h);
     progress();
   }).finally(() => trial?.done());
+  const copies = r => [r.local, r.remote].filter(Boolean), aheads = r => copies(r).map(x => r.ab[x.sha] || {});
+  // a branch that stands on main's own line in every copy: no commit was made on it, main took its commits by a fast-forward, or it moved on to main after its work had landed (branchesView tells
+  // the last from the others). A copy further on holds work
+  const trunk = new Set(rows.some(r => aheads(r).every(x => x.ahead === 0)) ? lines(await G(['log', '--first-parent', '--format=%H', mainRef])) : []);
+  // one that is behind by every commit main has shares none with it; in a shallow clone the shared one may only be missing
+  const all = mainRef && [...how.values()].some(h => !h) ? Number(await G(['rev-list', '--count', mainRef])) : null, apart = r => !!all && aheads(r).every(x => x.behind === all);
+  const cut = rows.some(apart) && (await G(['rev-parse', '--is-shallow-repository']))?.trim() !== 'false';
   const refs = rows.map(r => {
-    const tip = r.local || r.remote, ab = r.ab[tip.sha] || {}, hs = [r.local, r.remote].filter(Boolean).map(x => how.get(x.sha) ?? null);
-    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null, ...prOf(r.name) };
+    const [ab] = aheads(r), hs = copies(r).map(x => how.get(x.sha) ?? null);
+    return { name: r.name, local: r.local, remote: r.remote, ahead: ab.ahead ?? null, behind: ab.behind ?? null, merged: hs.every(Boolean), how: hs.find(Boolean) ?? null, ...(copies(r).every(x => trunk.has(x.sha)) ? { trunk: true } : {}), ...(!cut && apart(r) ? { unrelated: true } : {}), ...prOf(r.name) };
   });
   const tips = new Set(refs.flatMap(r => [r.local?.sha, r.remote?.sha]).filter(Boolean));   // a long-lived memo stays small
   for (const k of ['merged', 'not']) for (const s of Object.keys(memo[k])) if (!tips.has(s)) delete memo[k][s];
@@ -470,10 +485,12 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const lost = !l ? null : !l.rec ? `lane ${l.name} has runs but no LANE record` : lr && (lr.state === 'lost' || (lr.state === 'running' && !live.has(lr.id))) ? `lane ${l.name}'s last run ${lr.id} is lost`
       : wtGone ? `lane ${l.name}'s worktree ${fwd(l.rec.data.worktree)} is gone` : null;
     const dv = dlvOf(r.name, l?.name), pr = prOf.get(r.name) || r.pr || (dv?.via === 'branch' && recordPr(dv.d)) || null, landed = landedAt(dv, tip.sha), dropped = droppedOf(r.name, tip.sha);
-    const f = { merged: r.merged, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, dropped, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last };
+    // no pull request came from it, and no run is known to have made a commit on it: nobody can say that work of it is on main
+    const empty = !!r.trunk && !pr && !r.pr_unread && !lrs.some(x => x && madeCommit(x, facts.runs?.[x.id]?.own ?? null) && (x.end.branch ?? r.name) === r.name);
+    const f = { merged: r.merged, empty, live: live1, lane: lane && lane.state !== 'gone' ? lane : null, lost, landed, dropped, done: lr?.end?.outcome === 'done', dlv: !!dv, last: tip.last, unrelated: !!r.unrelated };
     const s = branchState(f, { now, staleDays });
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
-      tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
+      tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how, ...(r.unrelated ? { unrelated: true } : {}),
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
       dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? null, url: pr.url ?? null } : null, pr_unread: !pr && !!r.pr_unread,
       live: liveOf(lrs)?.id ?? null, dropped, ...s };
@@ -484,7 +501,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const merged = !!w.merged && w.dirty === 0 && !w.primary;   // it holds no work, whatever its run came to
     const lost = !merged && r && (r.state === 'lost' || (r.state === 'running' && !live.has(r.id))) ? `its run ${r.id} is lost` : null;
     const s = branchState({ merged: false, live: liveWords([r]), lane: null, lost, detached: true, last: null }, { now, staleDays });
-    const left = [r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : /\/mq\//.test(w.path) ? 'a merge worktree no run names' : null, merged ? 'its work is on main: prunable' : null].filter(Boolean).join('; ');
+    const left = [r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : /\/mq\//.test(w.path) ? 'a merge worktree no run names' : null, merged ? 'its commits hold nothing that main lacks, nothing is uncommitted: prunable' : null].filter(Boolean).join('; ');
     const leftover = !s.state.match(/in progress|lost/) && left ? { state: 'stale', why: left } : null;
     rows.push({ name: `(detached) ${path.basename(w.path)}`, kind: 'worktree', where: 'local', diverged: false, tip: w.head, ahead: null, behind: null, last: null, author: null, subject: null,
       merged, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,
@@ -509,8 +526,9 @@ function actsOf(x, facts) {
   const busy = x.state === 'in progress', acts = [];
   if (x.kind === 'branch' && x.merged && !x.worktree && !busy && x.pr?.state !== 'open') acts.push('delete');
   if (x.worktree && !x.worktree.primary && !x.worktree.missing && x.worktree.dirty === 0 && !busy) acts.push('rmwt');
-  if (x.kind === 'branch' && !x.merged && !x.dropped && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
-  if (x.kind === 'branch' && !x.merged && !x.dropped && !x.lane && !x.dlv) acts.push('adopt');
+  const joins = x.kind === 'branch' && !x.merged && !x.dropped && !x.unrelated;   // GitHub opens no pull request for a branch that shares no commit with main, and no lane can land it
+  if (joins && x.where !== 'local' && !x.pr && facts.github) acts.push('pr');
+  if (joins && !x.lane && !x.dlv) acts.push('adopt');
   return acts;
 }
 /** the GitHub page that opens a PR for a branch (the owner creates it there; Norn sends nothing) */
@@ -578,7 +596,7 @@ export function restoreWorktree(p, { path: wt, branch, head }, { git = makeGit()
 export function adoptBranch(p, branch, { lane = null, by = 'dashboard' } = {}) {
   if (!okName(branch)) throw new BranchActError('bad branch name', 400);
   const x = rowNow(p, 'branch', branch);
-  if (!x.acts.includes('adopt')) throw new BranchActError(`${branch} cannot be adopted: ${x.lane ? `it is lane ${x.lane.name}'s` : x.state}`);
+  if (!x.acts.includes('adopt')) throw new BranchActError(`${branch} cannot be adopted: ${x.lane ? `it is lane ${x.lane.name}'s` : x.unrelated ? `it ${APART}` : x.state}`);
   const name = lane || branch.split('/').pop().replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^[^A-Za-z0-9]+/, '');
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new BranchActError(`no lane name from ${branch}: pass one`, 400);
   if (loadState(p.state).items['L:' + name]) throw new BranchActError(`lane ${name} exists already: pick another name`);

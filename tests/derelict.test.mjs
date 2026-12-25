@@ -114,6 +114,15 @@ test('derelictFacts + sweepDerelicts on the 11-19 evidence: the orphaned supervi
   assert.deepEqual([bad[0].killed, bad[0].error], [false, 'access denied']);
 });
 
+test('the helper of a bounded child goes 2 h after the limit it ends at, its parent gone, whatever folder it names: one that named a lane\'s folder kept the clean-up off it until the PC restarted', () => {
+  const run = (pid, ppid, age, { ms = 120000, name = 'norn-jobguard-60538d7d8d1c.exe', verb = 'run', threads = 1, cpu = 0 } = {}) => ({ ...P(pid, ppid, name, age, String.raw`C:\Norn\.git\norn\rust\bin\${name} ${verb} ${ms} - "git.exe -C C:/Norn/state/norn/wt/cw-shots status"`), threads, cpu });
+  const list = [P(1, 0, 'System', 200, ''), run(10, 9001, 18), run(11, 9002, 2.02), run(12, 40, 18), P(40, 1, 'node.exe', 19, 'node.exe norn.mjs tick'), run(13, 9003, 5, { ms: 4 * 3600e3 }), run(14, 9004, 18, { name: 'jobguard.exe' }), run(15, 9005, 18, { verb: 'hold' }), run(16, 701, 18), P(701, 9006, 'node.exe', 19, 'node.exe supervisor.mjs'),
+    // at work, whatever a clock that was hours slow at its start makes of its age and its parent
+    run(17, 41, 18, { threads: 3 }), P(41, 1, 'node.exe', 17, 'node.exe norn.mjs tick'), run(18, 9007, 18, { cpu: 0.02 }), run(19, 9008, 18, { threads: null, cpu: null })];
+  const rows = sweepDerelicts(list, { ...factsOpts, kill: () => {} });
+  assert.deepEqual(rows.map(r => [r.pid, r.dir, r.why]), [[10, null, 'parent 9001 gone; Norn\'s own helper of a child bounded to 120 s, which never ran; no live run owns it; 18.0 h old']]);
+});
+
 test('tickDerelicts: once per window machine-wide (a stamp in <state root>/locks), each kill in <state>/derelicts.jsonl + a line; inside a test or on a temp-dir state, with no listing given, it lists nothing', () => {
   const state = mkTmp('meta-drl-');
   const killed = [];

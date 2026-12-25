@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { hookRulesDir } from '../engine/lib/scope.mjs';
+import { guarantorSwitch } from '../engine/lib/rules.mjs';
 import { acts } from '../engine/dash/pages/context-acts.mjs';
 import { createPost } from '../engine/dash/home.mjs';
 
@@ -50,6 +51,23 @@ test('a built-in H- id switches by its policy (one project file, one decision); 
     assert.equal(b.status, 200, JSON.stringify(b.data)); assert.equal(policyOf(f).tests.browser, 'ci');
     const k = await f.post('/api/guarantor', { project: 'kestrel', id: 'H-tree-kill', from: 'on', to: 'off', why: 'x' });
     assert.equal(k.status, 400); assert.match(k.data.error, /H-tree-kill has no switch/); assert.equal(switches(f).length, 2);
+  } finally { await f.done(); }
+});
+
+test('the scope guard of a project in a subfolder of its repository: Settings and a guarantor say on with nothing stored, and each stores off; a project of a whole repository says off as before', async () => {
+  const f = await fixture({ project: { subdir: 'apps/alpha' } }), key = 'policy.dod.scope';
+  const row = async (project = 'kestrel') => { const d = (await f.get('/api/settings?project=' + project)).data, s = d.settings.find(x => x.key === key); return { version: d.version, says: [s.value, s.default, s.modified] }; };
+  const send = async (route, to) => f.post(route, { project: 'kestrel', version: (await row()).version, changes: { [key]: to } });
+  try {
+    assert.deepEqual((await row()).says, ['on', 'on', false]); assert.deepEqual((await row('other')).says, ['off', 'off', false]);
+    assert.match((await send('/api/settings/review', 'off')).data.lines[0].text, /: on -> off$/);
+    const r = await send('/api/settings', 'off'); assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(policyOf(f).dod?.scope, 'off', 'off in words: the folder alone does not say it'); assert.deepEqual((await row()).says, ['off', 'on', true]);
+    await send('/api/settings', 'on'); assert.deepEqual((await row()).says, ['on', 'on', false]);
+    assert.equal(policyOf(f).dod, undefined, 'back to nothing stored: a stored "on" reads the same here and guards the check-ins too, which the folder alone does not');
+    const alpha = { subdir: 'apps/alpha', policy: {} };
+    assert.deepEqual(guarantorSwitch(alpha, 'H-rm-outside', 'off', { from: 'on' }), { id: 'H-rm-outside', from: 'on', to: 'off', key, value: 'off' });
+    assert.throws(() => guarantorSwitch({ policy: {} }, 'H-rm-outside', 'off'), /H-rm-outside is off already/);
   } finally { await f.done(); }
 });
 

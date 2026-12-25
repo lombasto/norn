@@ -159,10 +159,10 @@ export function sourceOf(d) {
   const s = String(d?.source ?? ''), i = s.lastIndexOf('#');
   return i > 0 && i < s.length - 1 ? { file: s.slice(0, i).trim(), section: s.slice(i + 1).trim(), line: null } : null;
 }
-/** the OPEN questions on lane `lane` that ask from the same file + section as `src` (and the same line, with { line: true }) */
-export function openFromSource(items, lane, src, { line = false } = {}) {
+/** the OPEN questions on lane `lane` (laneOf: a record -> the lane it names, records.mjs laneHere) that ask from the same file + section as `src` (and the same line, with { line: true }) */
+export function openFromSource(items, lane, src, { line = false, laneOf }) {
   if (!src) return [];
-  return Object.values(items).filter(q => q.kind === 'question' && q.state === 'open' && q.data?.lane === lane).filter(q => {
+  return Object.values(items).filter(q => q.kind === 'question' && q.state === 'open' && laneOf(q) === lane).filter(q => {
     const o = sourceOf(q.data);
     return o && sameFile(o.file, src.file) && plain(o.section).toLowerCase() === plain(src.section).toLowerCase() && (!line || o.line === src.line);
   });

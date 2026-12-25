@@ -61,7 +61,7 @@
 // S.drafts: those are #main's, keyed by the page, rebuilt by every page paint; the window is never rebuilt and is no page's.
 import { HOME_FILTERS, chatHead, sentState } from './home.mjs';
 import { icon } from './icons.mjs';
-import { esc } from './cells.mjs';
+import { esc, fmtTime } from './cells.mjs';
 export const DOCK_W = 460, DOCK_MIN = 1100, FLOAT_W = 452, FLOAT_H = 640, PHONE = 700, KEY = 'meta-cw', PANEL_W = 508;
 /** the state stream's keys the feed (GET /api/home: the thread's run, check-in and merge rows, the chat's status) may change on */
 export const FEED_KEYS = ['records', 'runs', 'deliverables', 'state'];
@@ -84,10 +84,10 @@ export function layout(s, vw, vh) {
   return { mode, dock: mode === 'docked' ? DOCK_W : 0, box: { x: clamp(s.x ?? vw - w - MARGIN * 2, 0, vw - w), y: clamp(s.y ?? vh - h - MARGIN * 2, 0, vh - h), w, h } };
 }
 /** the bar's words: what the controller does now with its clock (home.mjs chatState; a taken send said until its turn: sent { at }), its last
- *  line (one line, cut), the count of what needs the owner ('' at 0) */
-export function barParts({ st = {}, last = '', count = 0, now = Date.now(), sent = null }) {
+ *  line (one line, cut) behind the time it was said (at; null: being written), the count of what needs the owner ('' at 0) */
+export function barParts({ st = {}, last = '', at = null, count = 0, now = Date.now(), sent = null }) {
   const since = typeof st.since === 'number' ? st.since : Date.parse(st.since ?? ''), line = String(last ?? '').split('\n').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).at(-1) ?? '';
-  return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: line.length > 160 ? line.slice(0, 159) + '…' : line, count: count > 0 ? String(count) : '' };
+  return { state: sentState({ ...st, since: Number.isFinite(since) ? since : null }, sent, now).text, last: (line && at ? `${fmtTime(at, now)} · ` : '') + (line.length > 160 ? line.slice(0, 159) + '…' : line), count: count > 0 ? String(count) : '' };
 }
 /** cw-looks B8: the mark of what needs the owner, the bell + the count - the bar's and the phone header's (index.html #needs-btn), one look
  *  for one number. n is a count of ours (markup, not text) */
@@ -106,13 +106,13 @@ function load(store) {
   catch { return {}; }   // no storage (private mode, a blocked site) or a value that is not JSON: the window starts minimized with its default place
 }
 
-/** o: { doc, win, store (localStorage), chat (the conversation's root node), last () -> its newest words, stop () the running turn,
+/** o: { doc, win, store (localStorage), chat (the conversation's root node), last () -> its newest words, lastAt () -> when they were said, stop () the running turn,
  *  now, every / clear (setInterval / clearInterval: the bar's clock), top () -> px above the page area (the header and the page bar),
  *  inbox (view) -> Promise<HTML> the panel's view, drawn (el) after each panel paint (index.html: the answer marks, the prose chips),
  *  home (project) -> Promise<GET /api/home> the feed, view { side, status, filter, back } the conversation's, menu (text, status) -> HTML the "/" menu,
  *  open (p) the window's project changed to one with a conversation (M1b: re-point the chat), later (fn, ms) setTimeout, fail (error) a feed read that failed, headDrawn () the head redrawn with a choice kept in its selects }
  *  -> { el, bar, box, mode, fed, shows, set, project, projects, status, count, paint, move, size, place, question, sent, inboxPoke, feedPoke, slash, keeps, kept, keep, drop } */
-export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
+export function createWindow({ doc = globalThis.document, win = globalThis.window, store = globalThis.localStorage, chat, last = () => '', lastAt = () => null, stop = () => {}, now = () => Date.now(), every = (fn, ms) => globalThis.setInterval(fn, ms), clear = h => globalThis.clearInterval(h), top = () => 0, inbox: read = null, drawn = () => {},
   home = null, view: conv = null, menu = null, later = (fn, ms) => globalThis.setTimeout(fn, ms), fail = () => {}, headDrawn = () => {}, open = () => {} } = {}) {
   const s = { mode: win.innerWidth > PHONE ? 'docked' : 'minimized', open: 'docked', x: null, y: null, w: FLOAT_W, h: FLOAT_H, panel: false, filter: 'all', pick: null, ...load(store) };
   let hosting = false, fSeq = 0, fOut = false, fAgain = false, fed = null, approvals = 0, hOn = false, hHtml = null, act = 0;   // hOn: the "..." head shown; hHtml its last markup; act: the "/" menu's active row   // X2a: the window hosts the conversation (its feed read on the change), the feed's read number / one out / a poke meanwhile, its last status, its approvals
@@ -167,7 +167,7 @@ export function createWindow({ doc = globalThis.document, win = globalThis.windo
   const shown = () => layout(s, win.innerWidth, win.innerHeight);
   const back = () => conv?.back();   // a moved or re-shown node lost its scroll offset: the view puts its place back (B9: the place is the view's)
   function paint() {
-    const P = barParts({ st, last: last(), count: n, now: now(), sent });
+    const P = barParts({ st, last: last(), at: lastAt(), count: n, now: now(), sent });
     const all = proj === 'all', name = all ? 'all projects' : proj, state = all ? '' : P.state, line = all ? '' : P.last;   // all projects: no one chat to say
     bProj.textContent = name; hProj.textContent = name; bLast.textContent = line; bLast.title = line; bLast.hidden = !line;   // none: the project takes its room (CSS)
     const clock = st.busy ? / · (\d+:\d\d)\b/.exec(state)?.[1] ?? '' : '';   // home.mjs chatState: "doing · m:ss"

@@ -2,7 +2,7 @@
 // math, the same input giving the same score, the band edges and their hysteresis; the strip field and the Slop page's gauge render, and the server reads the meter from the daily series.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorScore, bandOf, meterOf, meterDelta, loadMeter, nearDups, functionsOf, prep } from '../engine/lib/slop/meter.mjs';
+import { anchorScore, bandOf, meterOf, meterDelta, loadMeter, nearDups, functionsOf, prep, formatMeter } from '../engine/lib/slop/meter.mjs';
 import { loadRules } from '../engine/lib/slop/check.mjs';
 import { renderStatus } from '../engine/dash/shell.mjs';
 import { slopPage } from '../engine/dash/pages/slop.mjs';
@@ -49,7 +49,10 @@ test('signals: a hit and a near miss each', () => {
   assert.ok(sig({ 'god.mjs': lines(900) }, 'S3').parts.god.value > 0.9);
   assert.equal(sig({ 'a.mjs': lines(300), 'b.mjs': lines(300), 'c.mjs': lines(300) }, 'S3').parts.god.value, 0);
   // S3, S4 count no blank line: "god file: 1500 lines" stood on a file the Code page gives 1,526 lines, so the words say it
-  assert.match(sig({ 'god.mjs': lines(900, i => `export const v${i} = ${i};\n`) }, 'S3').offenders[0].what, /^god file: 900 lines \(blank ones left out\), \d+ tokens$/);
+  // and "22380 tokens" on one that costs a model 55 k: export, const, v0, =, 0 and ; are six words and symbols, and a comment is none
+  const god = m => ({ 'god.mjs': lines(900, i => `export const v${i} = ${i};\n`) + '// a note\n'.repeat(m) }), big = m => sig(god(m), 'S3').offenders[0].what;
+  assert.deepEqual([big(0), big(50)], ['god file: 900 lines (blank ones left out), 5,400 words and symbols of code', 'god file: 950 lines (blank ones left out), 5,400 words and symbols of code']);
+  assert.match(formatMeter(run(god(0))), /^slop meter .*, 5,400 tokens \(words and symbols of the code\), /, 'the command names the unit of its "per 10 k tokens"');
   assert.equal(sig({ 'a.mjs': 'export const a = 1;\n\n\n' }, 'S4').offenders[0].what, 'tiny file: 1 line (blank ones left out)');
   // S9 near-duplicates (renamed) vs two different bodies
   assert.equal(sig({ 'a.mjs': long('sumA'), 'b.mjs': long('sumB', 'rows', 'acc') }, 'S9').n, 2);

@@ -100,4 +100,4 @@ function run(rule, side, { texts, env = process.env }) {
 }
 /** ruff's JSON -> [{ file, rule (parse: a syntax error), line, msg }] */
 const parse = raw => JSON.parse(raw).map(x => ({ file: x.filename.replace(/\\/g, '/'), rule: x.code || 'parse', line: x.location?.row ?? 0, msg: x.message }));
-export const RUFF = { run, parse, configs, doc: s => `ruff: https://docs.astral.sh/ruff/rules/ (${s})`, configOf: (rule, f, read) => (RUFF_FILES.includes(P.basename(f)) ? ruffOf(f, read()) : null) };
+export const RUFF = { run, parse, unparsed: true, configs, doc: s => `ruff: https://docs.astral.sh/ruff/rules/ (${s})`, configOf: (rule, f, read) => (RUFF_FILES.includes(P.basename(f)) ? ruffOf(f, read()) : null) };

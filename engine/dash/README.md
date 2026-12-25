@@ -26,7 +26,8 @@ page only when the page reads that file.
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
 n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `me` = this home's id and name (`null`
-when nothing is synced), `homes` = each other home from its read-only run copy with
+when nothing is synced), `homes` = each other home from its read-only run copy (without the runs whose work goes on here; `taken` =
+how many queued ones of these this home took over, left out when none) with
 its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed), its
 machine caps (the newest of its published `caps.json`) and `by_project`: per synced project its running and queued counts, its `max`
 (that project's published ceiling, else that home's machine cap; `null` when it published no caps for it) and `runs`, its lanes at work
@@ -104,7 +105,7 @@ setup --apply` beside it) is taken the same way. No restart.
   part was the last. An item with no work of its own whose items are all over says so ("under it: 3 shipped") and stays open
   too: what is filed under it need not be the whole of it.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane; a question every idle lane waits for is a row of its own),
-  Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there, and their runs, cost and notes are not read here; on main they read shipped, under Old), Parked and Done,
+  Running, Stopped, Waiting (the queued lanes in fill order, then the others, newest activity first), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes whose work is not on main, or with a run still waiting there for work taken over here: only that home moves them, and their line says what the copy of its records says; landed there, or taken over with nothing left there, they are under Old), Parked and Done,
   last 24 h folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
   bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, the six newest runs by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its run chain, one line per stage, each run

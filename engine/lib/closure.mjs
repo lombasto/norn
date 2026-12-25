@@ -25,8 +25,9 @@
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
 import { normRepo, laneIdIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
-import { runOnMain } from './branches.mjs';
+import { runOnMain, APART } from './branches.mjs';
 import { LIVE, endEv } from './runchain.mjs';
+import { WHO_PUSHES } from './mqwhy.mjs';
 import { answerOf, carries, landedBetween, lastEv, mergeLatch, ownSays, prWaits, wontLand } from './dlvmerge.mjs';
 import { BOOKKEEPING } from './runcount.mjs';
 import { isWork } from './gate.mjs';
@@ -223,7 +224,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if ((a?.merged || a?.late) && !onMain) return out('closed', `${own.on_main === 'none' ? 'made no commit; its lane ' : own.on_main === 'unknown' && !a.own ? 'its lane ' : ''}landed ${a.pr.n != null ? `as PR #${a.pr.n}` : 'on main'}${own.on_main === 'gone' ? ' (its branch was rewritten before the merge)' : ''}`);
   if (a?.dropped && !onMain) return out('dropped', a.d.state === 'superseded' ? `${a.d.id} superseded by ${a.dropped.data?.by ?? 'other work'}: ${a.dropped.data?.why ?? 'no reason given'}` : `${a.d.id} dropped: ${a.dropped.data?.why ?? 'no reason given'}`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
-  const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : null);
+  const local = offMain && !by ? dlvOf(run, dlvs) : null, why = by?.words ?? (local ? `${local.id}'s branch ${local.data.branch} is not on GitHub: ${WHO_PUSHES}` : null);
   if (offMain) return out(carried_by ? 'carried' : 'off-main', why ? `${plural(own.n, 'commit')} not on main: ${why}` : uncarried(run, own.n));
   // merge-credit MC1-r2: work on main (branches.mjs runOnMain, the one answer) landed: nothing to review
   if (!done && rk !== 'acted') {
@@ -257,7 +258,7 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
   for (const x of view?.rows || []) {
     if (x.dropped) continue;
     const wt = x.worktree && !x.worktree.missing && !x.worktree.primary ? x.worktree : null, off = x.kind === 'branch' && !x.merged && (x.ahead ?? 1) > 0;
-    const carried = !!x.live || x.pr?.state === 'open', far = off && Number.isFinite(x.behind) && x.behind > behind;
+    const carried = !!x.live || x.pr?.state === 'open', far = off && !x.unrelated && Number.isFinite(x.behind) && x.behind > behind;
     const kinds = [];
     if (!x.live && wt?.dirty > 0) kinds.push('dirty');
     if (!carried && off && x.state === 'lost') kinds.push('lost');
@@ -265,11 +266,11 @@ export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = 
     if (!carried && off && x.state !== 'lost') kinds.push('off-main');
     if (!x.live && x.kind === 'worktree' && wt && !x.merged) kinds.push('detached');
     if (!kinds.length) continue;
-    const acts = x.kind !== 'branch' ? [] : [...(off && x.lane ? ['merge'] : []), ...(off && !x.pr ? ['pr'] : []), ...(!x.lane ? ['adopt'] : []), 'drop'];
-    const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main` : null,
+    const acts = x.kind !== 'branch' ? [] : x.unrelated ? ['drop'] : [...(off && x.lane ? ['merge'] : []), ...(off && !x.pr ? ['pr'] : []), ...(!x.lane ? ['adopt'] : []), 'drop'];
+    const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? (x.unrelated ? APART : `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main`) : null,
       far ? `more than ${behind} behind` : null, kinds.includes('lost') ? x.why : null, kinds.includes('detached') ? 'detached HEAD' : null].filter(Boolean).join(', ');
     out.push({ name: x.name, kind: x.kind, path: wt?.path ?? null, ahead: x.ahead ?? null, behind: x.behind ?? null, dirty: wt?.dirty ?? null, age_ms: Number.isFinite(x.last) ? now - x.last : null,
-      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: `${words}; ${x.pr ? `PR #${x.pr.number} ${x.pr.state === 'open' ? 'is open for it' : `(${x.pr.state ?? 'state not read'}) does not carry it`}` : x.pr_unread ? 'its pull request is not read' : 'nothing carries it'}` });
+      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: x.unrelated ? words : `${words}; ${x.pr ? `PR #${x.pr.number} ${x.pr.state === 'open' ? 'is open for it' : `(${x.pr.state ?? 'state not read'}) does not carry it`}` : x.pr_unread ? 'its pull request is not read' : 'nothing carries it'}` });
   }
   const rank = r => Math.min(...r.kinds.map(k => RANK[k]));
   return out.sort((a, b) => rank(a) - rank(b) || (b.age_ms ?? -1) - (a.age_ms ?? -1) || String(a.name).localeCompare(String(b.name)));

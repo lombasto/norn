@@ -103,7 +103,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const { run: r, branch, wt, dir, tip, ruling } = gate, ruled = ruling ? `, ruled done by ${ruling}` : '';
     if (['merged', 'on-main'].includes(before[name]?.state) && before[name].tip === tip) { paths[name] = before[name]; continue; }   // merged stays merged: no git per tick
     const merges = runs.filter(x => isMergeRun(x.data) && runNum(x.id) > runNum(r.id));
-    const set = v => (paths[name] = { lane: name, run: r.id, branch, tip, since: endTs(r), ...(ruling ? { ruling } : {}), ...v });
+    // this tip of this branch was on GitHub at an earlier look. No row is kept of a lane that runs or is archived: a new run's end and an unarchive start afresh, somebody goes on with it
+    let sent = before[name]?.tip === tip && before[name].branch === branch && !!before[name].pushed;
+    const set = v => (paths[name] = { lane: name, run: r.id, branch, tip, since: endTs(r), ...(ruling ? { ruling } : {}), ...(sent ? { pushed: true } : {}), ...v });
     const found = a => { const was = before[name], now_ = paths[name]; if (was?.state !== now_.state || was?.why !== now_.why) out.push({ id: l.id, act: a, note: now_.why }); };
     const count = git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true }), ahead = Number(count?.trim() || 0);
     // tick-limit M1: a tip with no commit past main had no row, so every tick counted it again (82 lanes, 55 s): on-main carries it at that
@@ -127,7 +129,11 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const risk = dirty ? `${plural(dirty, 'uncommitted file')} in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
     // ended this step unpushed, and nothing else pushes a lane branch (ui-shell, dwarf-names, ui-runs-lanes sat on home b, no PR)
-    if (git(dir, ['merge-base', '--is-ancestor', tip, `refs/remotes/origin/${branch}`], { allowFail: true }) === null) {
+    const named = () => !!git(dir, ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}`], { allowFail: true })?.trim();
+    if (git(dir, ['merge-base', '--is-ancestor', tip, `refs/remotes/origin/${branch}`], { allowFail: true }) !== null) sent = true;
+    else {
+      // it was there, and its name is gone: somebody deleted the branch, as after a pull request closed without a merge. Pushed again it came back at every tick
+      if (sent && !named()) { set({ state: 'stuck', why: `${branch} was deleted on GitHub: Norn does not push it again (push it by hand if it is still to land)` }); found('stuck'); continue; }
       // unpushed commits beside uncommitted files: the worker's end left work behind - the owner's call, never a push or a merge. A refused push is tried again at the next tick
       const ok = !dry && !dirty && git(dir, ['push', 'origin', `${tip}:refs/heads/${branch}`], { allowFail: true }) !== null;
       if (!ok) { set({ state: 'at_risk', why: `${plural(ahead, 'commit')} on ${branch} not pushed${risk ? ` because of ${risk}` : dry ? '' : ' because the push was refused'}`, ...(dirty ? {} : { again: true }) }); found('at_risk'); continue; }
@@ -135,6 +141,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
       tips.delete(tipKey(dir, branch));   // the walk's one write of this branch: another lane on it reads the ref again
       noteMqWhy(state, { [branch]: null });   // the merge queue left it as not pushed: the next pass judges it again
       out.push({ id: l.id, act: 'pushed', note: `pushed ${branch} ${tip.slice(0, 7)} (${ahead} commit(s) of ${r.id}${ruled})` });
+      sent = named();   // a clone that fetches main only keeps no name of it: there a branch somebody deleted looks like one that is there
     }
     // ruling-lands S1: no DONE end wrote the ruled tip's deliverable `done`, so the tick does, before it reads the open deliverable
     if (ruling && !dry && onRuledDone(state, r.id, { tip, ruling, git })) dlvs = readDlvs();

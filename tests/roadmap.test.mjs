@@ -119,7 +119,7 @@ const runRec = (id, lane, { state = 'exited', outcome = 'done', start = 2, end =
 const recd = (id, kind, state, data = {}) => ({ id, kind, state, created: iso(NOW - 5 * DAY), data, history: [] });
 const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
 const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false, reverted = null } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
-  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}), ...(reverted ? { reverted } : {}) });
+  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234', ...superseded } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}), ...(reverted ? { reverted } : {}) });
 const W = (o = {}) => worldOf({ now: NOW, items: byId(o.items || []), dlv: o.dlv || [], branches: o.branches || {}, shas: o.shas || {}, docs: o.docs || [],
   hasInstall: !!o.install, home: o.home ?? null, waits: o.waits });
 const node = (links = [], extra = {}) => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null,
@@ -191,6 +191,18 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   const d5 = derive(node(['branch:feat/a', 'branch:feat/b']), W({ branches: br, install: true }));
   assert.deepEqual([d5.row, d5.status, d5.phase], [5, 'merged', 'present']);
   assert.match(d5.why, /not installed/);
+});
+
+// 24 December: five items read "1 branch on main" of a branch that still holds commits main lacks: its deliverable was superseded, the work had landed another way. Most superseded ones did land:
+// "its branch merged on main as PR #32; merged work must not show as not merged"
+test('derive rows 4, 5 and 10: a superseded branch with commits main lacks is named as superseded, never counted as on main; one that landed is', () => {
+  const sup = (id, left = true) => dlvRow(id, `feat/${id}`, 'done', { superseded: { left } }), of = (n, dlv, o = {}) => { const d = derive(node(dlv.map(d => `dlv:${d.id}`), o.node), W({ dlv, install: o.install })); return [n, d.row, d.why]; };
+  assert.deepEqual([
+    of('one, superseded', [sup('DLV-1')]), of('one that landed', [sup('DLV-1', false)]), of('beside one that merged', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')]), of('two', [sup('DLV-1'), sup('DLV-3')]),
+    of('installed', [dlvRow('DLV-2', 'feat/b', 'installed'), sup('DLV-1')], { install: true }), of('not installed', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')], { install: true }),
+    of('a stage left', [dlvRow('DLV-2', 'feat/b', 'merged'), sup('DLV-1')], { node: { stages: ['S9'] } })],
+  [['one, superseded', 4, '1 branch superseded'], ['one that landed', 4, '1 branch on main'], ['beside one that merged', 4, '1 branch on main, 1 superseded'], ['two', 4, '2 branches superseded'],
+    ['installed', 4, '1 branch on main and installed, 1 superseded'], ['not installed', 5, '1 branch on main, not installed, 1 superseded'], ['a stage left', 10, '1 branch on main, 1 superseded; next: S9']]);
 });
 
 // 23 December: a shipped item read "built, not merged" for 41 days: its design prototype had been parked at the other home with "never merge", its four builds had merged

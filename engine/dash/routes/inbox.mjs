@@ -9,7 +9,7 @@
 // another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
+import { recordsFile, RecordError, homeOf as homeIdOf, laneNameIn, laneHere, holdOnLane, holdWho, readEventsAsync, fold } from '../../lib/records.mjs';
 import { idNum } from '../../lib/nid.mjs';
 import { listMail } from '../../lib/mail.mjs';
 import { heldEntry } from '../../lib/livestate.mjs';
@@ -41,11 +41,12 @@ import { FLAG_RANK } from '../../lib/ctxitems.mjs';
 import { breachWords } from '../../lib/speedfix.mjs';
 import { leadOf } from '../speedwatch.mjs';
 import { unshaped, shapeWaits, UNSHAPED_WORDS } from '../../lib/runasks.mjs';
+import { asksOwner } from '../../lib/qshown.mjs';
 
 export default cx => {
   // the factory runs before the core's stores and timers exist: it sets up its own maps only; the speed watch and the check-in flag are
   // read on cx at the call (declared further down / reassigned), and the other pages (context, docs, shell) asked there too
-  const { fail, kid, pick, one, st, stAsync, runsOf, policyOf, pauseOfP, pausedFiles, foreign, laneFrom, firstP, platform, pview, viewsA, rec, readA, str, FIRST_LANE } = cx;
+  const { fail, kid, pick, one, st, stAsync, runsOf, policyOf, pauseOfP, pausedFiles, foreign, firstP, platform, pview, viewsA, rec, readA, str, FIRST_LANE } = cx;
   // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
   // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
@@ -130,7 +131,7 @@ export default cx => {
   }
   const laneNeeds = new Map();   // p.name -> { lane: [ids] }: the Inbox's rows that name a lane, as inbox(p) last left them (lanes.mjs worldOf's needs)
   async function inbox(p) {
-    const s = await stAsync(p), qs = questionsOf(s.items), out = [];
+    const s = await stAsync(p), qs = questionsOf(s.items), out = [], home = homeIdOf(p.state), laneOf = i => laneHere(i, home, s.items);
     // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
     if (await existsA(recordsFile(p.state, 'proposal'))) {   // its own file (adopt.jsonl): not in the loadState fold
       const P = proposalOf(p.state);
@@ -150,20 +151,20 @@ export default cx => {
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
     const ans = lazy(() => answerParts(p, s)), roots = lazy(() => cx.use('controller').rootsOf(p));   // pictures-view S1: roots once per answer (show-roots R1: once per fold, async)   // inbox-live S2: read once per project, and only when a message waits
-    const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
+    const pa = answersK.get(s.items) ?? answersK.set(s.items, new Map(possibleAnswers(s.items, laneOf).map(x => [x.q, x]))).get(s.items);   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
-    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
+    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
     // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
     // AS4 (RM-b-122): a run's ruling with no options is the controller's to shape first (runasks.mjs shapeWaits): no row, so no count
     // either (needsYou, the lanes' needs); past UNSHAPED_MAX_MS it is listed as it is, its head saying so
-    for (const q of qs.open) { if (shapeWaits(q)) continue; const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
+    for (const q of qs.open) { if (shapeWaits(q) || !asksOwner(s, q)) continue; const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneOf(q), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, recommend: q.data.recommend ?? null, recommend_none: q.data.recommend_none ?? null, class: q.data.class ?? null, created: q.created,
       origin: q.data.origin ?? null, ...(unshaped(q) ? { unshaped: UNSHAPED_WORDS } : {}), ...await qPics(q, roots), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
     // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
     // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
-    for (const q of qs.held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
+    for (const q of qs.held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneOf(q), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
       state: q.state, recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
       ...await qPics(q, roots), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
@@ -175,9 +176,13 @@ export default cx => {
     const fi = fixInputs(s.items), batch = fixBatch(policyOf(p).policy);
     const fixes = await keep(`fix ${p.state}`, `${p.root} ${batch}\n${fi.key}`, fi.files, read => fixCards(s.items, { batch, root: p.root, readNotes: f => read(f) ?? '', readBrief: r => (r?.data?.brief ? read(r.data.brief) ?? '' : ''), readFile: read }));
     for (const c of fixes) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
+    // answered here, its home has not written it yet (qshown.mjs): it asks nobody any more, so it stands first among the resolved ones and says what it waits for. In the open list it read
+    // "open" and counted as a question that needs the owner, who had just answered it
+    for (const q of qs.open.filter(q => !asksOwner(s, q))) { const e = s.pending[q.id].findLast(x => x.ev === 'answer');
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: laneOf(q), ...foreign(p, s, q.id), title: q.data.title, state: 'answered', origin: q.data.origin ?? null, answer: e.data, ...await qPics(q, roots), updated: e.ts }); }
     // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
     for (const q of qs.resolved)
-      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, origin: q.data.origin ?? null, answer: q.answer, ...await qPics(q, roots), updated: q.updated });
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: laneOf(q), title: q.data.title, state: q.state, origin: q.data.origin ?? null, answer: q.answer, ...await qPics(q, roots), updated: q.updated });
     // the world's needs (worldOf): the rows that need the owner, by the lane they name - a lane with one is in Needs you
     const needs = {}; for (const i of out) if (i.lane && isNeed(i)) (needs[i.lane] ??= []).push(i.id);
     laneNeeds.set(p.name, needs);

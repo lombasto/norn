@@ -27,6 +27,7 @@ import { authFile } from '../../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { needsYou } from '../terms.mjs';
 import { shapeWaits } from '../../lib/runasks.mjs';
+import { asksOwner } from '../../lib/qshown.mjs';
 import { deployFactA } from '../../lib/deploy.mjs';
 import { gateFile, dueIn, isWork } from '../../lib/gate.mjs';
 import { LIFT_MIN } from '../../lib/ratelift.mjs';
@@ -78,7 +79,7 @@ export default cx => {
     const s = st(p); let c = itemCounts.get(s); if (c) return c;
     c = { questions: 0, queued: 0 };
     for (const i of Object.values(s.items)) {
-      if (i.kind === 'question' && i.state === 'open') c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
+      if (i.kind === 'question' && asksOwner(s, i)) c.questions += shapeWaits(i) ? 0 : 1;   // AS4-r2: an unshaped question is the controller's, as in the Inbox
       else if (i.kind === 'run' && i.state === 'queued' && isWork(i.data)) c.queued++;
     }
     itemCounts.set(s, c); return c;
@@ -144,10 +145,11 @@ export default cx => {
         const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copiesAtWork(p, hs);
         for (const id of hs.filter(x => x !== me)) {
           const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', id, x))));
-          const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(id);
+          const h = away.get(id) ?? away.set(id, { home: id, name: names[id] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], taken: 0, caps: {} }).get(id);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
           if (caps) h.caps[p.name] = caps;
-          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === id && !takenOver(r, runsOf(fold))).map(r => ({ ...r, project: p.name })));
+          const its = copies.filter(r => r.home === id), here = new Set(its.filter(r => takenOver(r, runsOf(fold))));
+          h.projects.push(p.name); h.taken += [...here].filter(r => r.state === 'queued').length; h.runs.push(...its.filter(r => !here.has(r)).map(r => ({ ...r, project: p.name })));
         }
       }
       return { name: p.name, runs: rs, executors: w.executors, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced, deploy: await deployFactA(p, p.state) };

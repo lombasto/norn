@@ -8,23 +8,26 @@ import { NID } from '../../lib/nid.mjs';
 import { statA } from '../../lib/fsnap.mjs';
 import { recordWeights, ageOf } from '../../lib/recordweight.mjs';
 import { ordersOver } from '../../lib/inforce.mjs';
+import { homeOf as homeIdOf, laneHere, laneNameIn } from '../../lib/records.mjs';
 
 /** the weighed rows' rebuilds and, for the last 20, which keys moved (records-speed.test: a warm GET rebuilds nothing; a red names the key) */
 export const recordsBuilds = { n: 0, why: [] };
 
 export default cx => {
   const { one, stAsync, runsOf, foreign, readA, tail, refusedOf, rec, str, fail } = cx;
-  // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
+  // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, conflicts, age,
   // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
   const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
-  // the runs with notes, newest first, once per fold (runsOf's array is the fold's, frozen); sig = each note's run and mtime, what the ids were read from
-  const noteRuns = new WeakMap();
+  // the notes files of those runs, each once per lane that shares it (a lane's runs write into its one NOTES.md), once per fold (runsOf's array is the fold's, frozen); sig = each file's mtime, what the
+  // ids were read from
+  const noteFiles = new WeakMap(), fwd = f => f.replace(/\\/g, '/').replace(/^[a-z]:/, d => d.toUpperCase());   // c:/x and C:/x are one file
   async function noteTexts(runs) {
-    let xs = noteRuns.get(runs); if (!xs) noteRuns.set(runs, xs = runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX));
-    const list = (await Promise.all(xs.map(async r => { const f = r.data.notes, m = (await statA(f))?.mtimeMs; if (!m) return null;
+    let xs = noteFiles.get(runs);
+    if (!xs) noteFiles.set(runs, xs = [...new Map(runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX).map(r => [`${r.data.lane}|${fwd(r.data.notes)}`, r.data])).values()]);
+    const list = (await Promise.all(xs.map(async ({ notes: f, lane = null }) => { const m = (await statA(f))?.mtimeMs; if (!m) return null;
       let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(NOTE_IDS) || []).join(' ') }; noteIds.set(f, c); }
-      return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text, m }; }))).filter(Boolean);
-    return { list, sig: list.map(n => `${n.run}@${n.m}`).join(' ') };
+      return { lane, path: fwd(f), text: c.text, m }; }))).filter(Boolean);
+    return { list, sig: list.map(n => `${n.path}@${n.m}`).join(' ') };
   }
   // records-speed S1: the ledger's lines kept on its mtime + size (a 0.8 MB read and split was each GET's); the same array is what
   // recordWeights keeps its ledger ids on
@@ -42,8 +45,8 @@ export default cx => {
   const TITLE = 160, ROW_DATA = ['lane', 'fyi', 'via'], KINDS = ['directive', 'decision'], IN_FORCE = ['active', 'in-force'];
   const titleOf = i => { const t = String((i.kind === 'directive' ? i.data?.text : i.data?.question ?? i.data?.choice) ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '';
     return t.length > TITLE ? t.slice(0, TITLE - 1) + '…' : t; };
-  const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['edits', w.edits], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
-  const rowOf = (p, S, W, i, over) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, i.data[x]]));
+  const counts = w => (w ? Object.fromEntries([['cited', w.cited.total], ['supersedes', w.supersedes.length], ['conflicts', w.conflicts.length], ['violations', w.violations.length]].filter(([, n]) => n)) : null);
+  const rowOf = (p, S, W, i, lane, over) => { const w = W[i.id], d = Object.fromEntries(ROW_DATA.filter(x => i.data?.[x]).map(x => [x, x === 'lane' ? lane : i.data[x]]));
     if (i.data?.made_under?.below_floor || i.data?.made_under?.judged === 'none') d.made_under = i.data.made_under;
     return { id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, title: titleOf(i), data: d, ...(over ? { over } : {}), ...(i.superseded_by ? { superseded_by: i.superseded_by } : {}),
       weight: w ? { ...counts(w), age_days: w.age_days, stood_days: w.stood_days } : null, ...foreign(p, S, i.id) }; };
@@ -59,10 +62,11 @@ export default cx => {
     if (!moved.length) return c;
     recordsBuilds.n++; recordsBuilds.why = [...recordsBuilds.why, moved].slice(-20);
     if (!tokenCaches.has(p.name)) tokenCaches.set(p.name, new Map());
-    const now = Date.now(), W = recordWeights(S.items, { ledger, notes: notes.list, refusals: refused, now, cache: tokenCaches.get(p.name) });
+    const now = Date.now(), home = homeIdOf(p.state), laneOf = i => (i.kind === 'lane' ? laneNameIn(i.id, home?.id) : laneHere(i, home, S.items));
+    const W = recordWeights(S.items, { ledger, notes: notes.list, refusals: refused, now, cache: tokenCaches.get(p.name), laneOf });
     const over = ordersOver(S.items, now);   // an active order that is over (lib/inforce.mjs) binds nobody: with the ended ones
     const rows = Object.values(S.items).filter(i => KINDS.includes(i.kind)).reverse().sort((a, b) => (String(a.created) < String(b.created)) - (String(a.created) > String(b.created)))
-      .map(i => { const row = rowOf(p, S, W, i, over.get(i.id)?.why), force = IN_FORCE.includes(i.state) && !over.has(i.id); return { row, group: force ? 'force' : 'ended', lane: row.data.lane ?? null, cited: row.weight?.cited ?? 0, stood: force ? null : row.weight?.stood_days }; });
+      .map(i => { const row = rowOf(p, S, W, i, laneOf(i), over.get(i.id)?.why), force = IN_FORCE.includes(i.state) && !over.has(i.id); return { row, group: force ? 'force' : 'ended', lane: row.data.lane ?? null, cited: row.weight?.cited ?? 0, stood: force ? null : row.weight?.stood_days }; });
     const v = { S, ledger, notes: notes.sig, refused, W, rows }; kept.set(p.name, v); return v;
   }
   const aged = (x, now) => { if (!x.row.weight) return x.row; const age = ageOf(x.row.created, now); return { ...x.row, weight: { ...x.row.weight, age_days: age, stood_days: x.stood ?? age } }; };
@@ -96,7 +100,7 @@ export default cx => {
     const id = url.searchParams.get('id') ?? '', { S, W, rows } = await weighed(p), i = S.items[id];
     if (!i || !KINDS.includes(i.kind)) throw fail(404, `no directive or decision ${id} in ${p.name}`);
     const row = rows.find(x => x.row.id === id), { age_days, stood_days } = aged(row, Date.now()).weight;   // the GET's ages, as the row's
-    return { project: p.name, record: { id: i.id, kind: i.kind, state: i.state, ...(row.row.over ? { over: row.row.over } : {}), by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: { ...W[i.id], age_days, stood_days }, ...foreign(p, S, i.id) } };
+    return { project: p.name, record: { id: i.id, kind: i.kind, state: i.state, ...(row.row.over ? { over: row.row.over } : {}), by: i.by, created: i.created, updated: i.updated, data: { ...i.data, ...(row.lane ? { lane: row.lane } : {}) }, history: i.history, superseded_by: i.superseded_by ?? null, weight: { ...W[i.id], age_days, stood_days }, ...foreign(p, S, i.id) } };
   }
   return {
     routes: {

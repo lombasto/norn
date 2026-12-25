@@ -922,8 +922,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   const diff = git(row.repo, ['diff', '--name-only', `${M}...${row.tip}`], { allowFail: true });
   if (diff === null) return { refused: `${id} ${B}: git diff --name-only ${M}...${String(row.tip).slice(0, 9)} failed: no Scope for the resolve brief` };
   const scope = [...new Set([...diff.split(/\r?\n/).map(fwd).filter(Boolean), ...files])];
-  const mapped = testsFor(readJsonS(path.join(stateDir, 'tests', IMPACT_FILE)), scope).tests;
-  const tests = mapped.length ? mapped : scope.filter(f => classify(f) === 'test');
+  const mapped = testsFor(readJsonS(path.join(stateDir, 'tests', IMPACT_FILE)), scope), tests = mapped.tests.length ? mapped.tests : scope.filter(f => classify(f) === 'test');
   const text = [
     `# task RESOLVE ${id} - bring ${B} up to ${M} (${row.resolve.why})`, '',
     `Deliverable ${id}: ${row.delivers}`,
@@ -940,7 +939,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
     `6. Commit the merge (\`merge: ${M} into ${B} (resolve ${id})\`), push \`${R} ${B}\` - no force-push. Do not merge to ${M}; touch no other branch.`,
     `NOTES ${notes}: what conflicted, how each path was resolved, the tests run. End with \`norn done\` (or \`--outcome stopped --why "<why>"\`): a resolve run never hands off - what you cannot finish, abort the merge and end stopped.`, '',
     `Scope: ${scope.join(', ')}`,
-    `Tests: ${tests.length ? tests.join(', ') : 'none - no test covers the changed files and the branch changed no test file'}`,
+    `Tests: ${tests.length ? tests.join(', ') : `none - the branch changed no test file${mapped.rows.some(r => r.known) && mapped.rows.every(r => r.known || classify(r.file) !== 'code') ? ', and the tests index names none for its files' : ''}`}`,
     `Done: ${M} merged into the branch ${B} with no conflict markers left, the covering tests green, the merge commit pushed.`, ''].join('\n');
   fs.writeFileSync(brief, text);
   const run = ['run', '--executor', executor, '--lane', lane, '--brief', brief, '--worktree', wt.path, '--notes', notes, '--stage', 'resolve', '--queue'];

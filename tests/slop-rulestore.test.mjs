@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadState } from '../engine/lib/records.mjs';
+import { loadRules } from '../engine/lib/slop/check.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { registerFile } from '../engine/lib/slop/register.mjs';
 import { guarantorAnswer, proposalFile } from '../engine/lib/fixer.mjs';
@@ -94,14 +95,27 @@ test('S3 row 3: Undo restores the earlier bytes and adds a decision; the history
   const r = await act(f, { act: 'undo', id: 'K16', dec: sw.data.decision, why: 'too soon' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(ovText(dir), was, 'the earlier bytes');
-  const d = decisions(f.pa.state).at(-1), s = d.data.slop_rule;
-  assert.deepEqual([d.id, d.data.undo, s.id, s.from, s.to, s.after], [r.data.decision, sw.data.decision, 'K16', { state: 'watch', level: 'BLOCK', exclude: null }, { state: 'on', level: 'WARN', exclude: null }, was]);
+  const d = decisions(f.pa.state).at(-1), s = d.data.slop_rule, out = loadRules().find(x => x.id === 'K16').exclude;
+  assert.deepEqual([d.id, d.data.undo, s.id, s.from, s.to, s.after], [r.data.decision, sw.data.decision, 'K16', { state: 'watch', level: 'BLOCK', exclude: out }, { state: 'on', level: 'WARN', exclude: out }, was]);
   const part = await rulesPart(f), h = hist(part, 'K16');
   assert.deepEqual(h.map(x => [x.dec, x.what]), [[decisions(f.pa.state)[0].id, 'found'], [sw.data.decision, 'change'], [d.id, 'undo']]);
   assert.deepEqual([h[1].from, h[1].to, h[1].by, h[1].why], ['{"level":"WARN"}', '{"shadow":true}', 'dashboard', 'watch it']);
   assert.deepEqual(part.files.notices, [], 'the undo is Norn\'s write');
   assert.equal((await act(f, { act: 'undo', id: 'K16', dec: sw.data.decision })).status, 409, 'undone already: K16 is as it was before it');
   assert.equal((await act(f, { act: 'undo', id: 'K16', dec: decisions(f.pa.state)[0].id })).status, 400, 'found has no earlier state');
+}));
+
+test('S3: a level set for a rule with levels of its own: the Linters card shows it, and Undo goes back to its file\'s levels with no entry left', () => withStore(async (f, dir) => {
+  await act(f, { act: 'found' });
+  const was = ovText(dir), seen = async () => { const part = await rulesPart(f), lv = part.linters.tools.find(t => t.tool === 'eslint').levels; return { level: part.table.find(r => r.id === 'LJ').level, card: Object.keys(lv).filter(l => lv[l].includes('no-console')) }; };
+  assert.deepEqual(await seen(), { level: 'WARN (8 kinds BLOCK)', card: ['BLOCK'] });
+  const sw = await f.post('/api/guarantor', { project: 'kestrel', id: 'LJ', from: 'on', was: 'WARN (8 kinds BLOCK)', to: 'on', level: 'WARN', why: 'a trial' });
+  assert.equal(sw.status, 200, JSON.stringify(sw.data));
+  assert.deepEqual(await seen(), { level: 'WARN', card: ['WARN'] });
+  const r = await act(f, { act: 'undo', id: 'LJ', dec: sw.data.decision, why: 'the trial is over' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(ovText(dir), was); assert.deepEqual(await seen(), { level: 'WARN (8 kinds BLOCK)', card: ['BLOCK'] });
+  assert.equal(decisions(f.pa.state).at(-1).data.choice, `undo ${sw.data.decision}: WARN -> WARN (8 kinds BLOCK)`);
 }));
 
 // fixer.test.mjs's slop proposal: a pattern rule from a register row (the card guarantorAnswer checks), kept where the route reads it
@@ -134,7 +148,7 @@ test('S3 row 4: a P- file replaced by a second proposal keeps its earlier text i
 
 // the page: the notice with its Accept, a row's history with its Undo, the one Record as found before the first run (data-act slop-store)
 const tablePart = files => ({ ledger: null, rows: [], n: 0, linters: null, table: [
-  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
+  { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
   files: { ...files, edited: files.notices.length ? { K11: { file: 'overrides.json', at: '2026-12-06T02:10:00Z' } } : {}, made: { K11: 'DEC-b-351' },
     history: { K11: [{ dec: 'DEC-b-400', at: '2026-12-06T03:00:00Z', by: 'dashboard', what: 'found', from: 'no patch', to: '{"level":"WARN"}', why: 'first run', cite: 'DEC-b-351', undo: false },
       { dec: 'DEC-b-401', at: '2026-12-06T11:00:00Z', by: 'controller', what: 'change', from: '{"level":"WARN"}', to: 'no patch', why: 'back', undo: true }] } } });

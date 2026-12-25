@@ -19,6 +19,7 @@ import { checkinPolicy, isMergeRun, dispatchRun } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { landableRun } from './deliverables.mjs';
 import { triedMerges } from './dlvwhy.mjs';
+import { unpushedWhy } from './mqwhy.mjs';
 import { RESULT_OUTCOMES } from './result.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
@@ -104,7 +105,7 @@ export async function landPass(o) {
   let decs = null;   // the decision records, read once and only when a row asks landableRun (a ruling counting a stopped run done)
   const decisions = () => (decs ??= Object.values(loadShared(stateDir, 'decision').items).filter(d => d.kind === 'decision'));
   const landing = lane => runs.filter(r => r.data?.lane === lane && isLandingStage(r.data?.stage) && LIVE.includes(r.state));
-  git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
+  git(cfg.repo, ['fetch', '--quiet', '--prune', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;
     const h = hold(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it; the hold keeps the check-ins off
@@ -121,7 +122,7 @@ export async function landPass(o) {
       if (last.status !== 'landed') out.skips[r.branch] = failSkip(r, last.status, last.why, next ? runWords(next) : last.words ?? NO_RUN);
       continue;
     }
-    if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', `not pushed at ${s7(r.tip)}: the tick's path to main pushes it`); continue; }
+    if (git(cfg.repo, ['rev-parse', '--verify', '--quiet', `refs/remotes/${cfg.remote}/${r.branch}`], { allowFail: true })?.trim() !== r.tip) { skip(r, 'unpushed', unpushedWhy(r.tip)); continue; }
     const live = laneWriter({ state: stateDir, locksDir, lane: r.lane, worktree: null });
     if (live) { skip(r, 'busy', live); continue; }
     if (lr.some(x => x.state !== 'queued')) { skip(r, 'busy', `landing run ${lr.find(x => x.state !== 'queued').id} is live`); continue; }

@@ -39,11 +39,11 @@ const fakeWin = (w = 1440, h = 900) => ({ innerWidth: w, innerHeight: h, on: {},
 const memStore = () => { const m = new Map(); return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, String(v)); } }; };
 // B9: the window's chat is a conversation view's root (index.html's hand-over), and the view owns the scroll place the window asks it for;
 // tail: the thread the view reads when the window opens its project (then the window's open re-points the view, as index.html's does)
-function mk({ w = 1440, h = 900, store = memStore(), last = () => '', clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100, tail = [] } = {}) {
+function mk({ w = 1440, h = 900, store = memStore(), last = () => '', lastAt, clock = { t: 0 }, inbox, home, view, menu, open, top = () => 100, tail = [] } = {}) {
   const doc = fakeDoc(), win = fakeWin(w, h), stops = [];
   const cv = createChatView({ doc, get: async () => ({ project: 'norn', cursor: 0, count: tail.length, lines: tail }), frame: () => {}, now: () => clock.t, every: () => 0, clear: () => {}, watch: () => ({ observe() {}, unobserve() {} }) }), chat = cv.root;
   chat.scrollHeight = 2000; chat.clientHeight = 500;
-  const cw = createWindow({ doc, win, store, chat, last, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view: view ?? cv, menu, open: open ?? (tail.length ? p => cv.open(p) : undefined), later: fn => fn() });
+  const cw = createWindow({ doc, win, store, chat, last, lastAt, stop: () => stops.push(1), now: () => clock.t, every: () => 0, clear: () => {}, top: () => top(doc), inbox, home, view: view ?? cv, menu, open: open ?? (tail.length ? p => cv.open(p) : undefined), later: fn => fn() });
   cw.project('norn');
   return { doc, win, store, chat, cw, cv, stops, clock, dock: () => doc.documentElement.style.getPropertyValue('--cw-dock') };
 }
@@ -89,6 +89,15 @@ test('W1 the minimized bar shows the state, the last line and the count', () => 
   assert.match(bar.textContent, /idle/); assert.equal(bar.find(c => c.classList.contains('cw-count')).hidden, true, 'no count at 0');
   assert.deepEqual(barParts({ st: { busy: true, doing: 'running Bash', since: 0 }, last: 'x', count: 2, now: 75_000 }), { state: 'running Bash · 1:15', last: 'x', count: '2' });
   bar.fire('click'); assert.equal(h.cw.el.dataset.mode, 'docked', 'the bar opens the window as it was last open');
+});
+
+// 24 December: "Nothing needs you now." of three days before stood in the bar beside the bell with 2: nothing said how old the words were
+test('W1 the bar says when its last words were said, by the day too once that is over; words being written have no time', () => {
+  const said = new Date(2026, 11, 21, 8, 45), at = h => new Date(2026, 11, h > 23 ? 24 : 21, h % 24).getTime(), of = (now, ts) => barParts({ last: 'a\nNothing needs you now.', at: ts, now }).last;
+  assert.deepEqual([of(at(9), said.toISOString()), of(at(34), said.toISOString()), of(at(9), null)], ['08:45 · Nothing needs you now.', '12-21 08:45 · Nothing needs you now.', 'Nothing needs you now.']);
+  assert.equal(barParts({ last: '', at: said.toISOString(), now: at(9) }).last, '', 'no words, no time');
+  const h = mk({ clock: { t: at(34) }, last: () => 'Nothing needs you now.', lastAt: () => said.toISOString() }); h.cw.set('minimized');
+  assert.match(h.cw.bar.textContent, /12-21 08:45 · Nothing needs you now\./);
 });
 
 // cw-looks B1 (RM-b-99, LOOK F1 F2 F3 F8 F13 F20): the head and the bar drawn with icons.mjs. The four places and "..." are icons alone

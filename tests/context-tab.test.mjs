@@ -159,7 +159,8 @@ test('Per file: the map groups are its filter chips; every block and every name 
   const page = () => renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false });
   try {
     ctxView.show = 'all';
-    let html = page();
+    let html = page(); const above = [{ path: 'C:/host/CLAUDE.md', tokens: 1400, got: ['2 of 2 workers'] }];
+    assert.deepEqual([html, renderTab('context', { ...s, measured, sub: 'file', rows, parts_loading: false, above })].map(h => h.match(/<b>measured<\/b> <span class="mute">([^<]*)</)[1]), ['skills and MCP servers, per session', 'skills, MCP servers and the files of folders above, per session']);
     assert.match(html, /class="fchips ctxshow" role="group" aria-label="Files"/);
     for (const [k, n] of [['session', 5], ['role', 1], ['on-demand', 1], ['top', 2], ['all', 7]]) assert.match(html, new RegExp(`data-act="ctx-show" data-show="${k}" aria-pressed="${k === 'all'}">[^<]+<b>${n}</b>`), k);
     assert.match(renderTab('context', { ...s, measured, sub: 'file', rows: [row('one', 'a.md', 'session', 100, { findings: 1 })], parts_loading: false }), / · 1 finding">a\.md</);
@@ -178,11 +179,23 @@ test('Per file: the map groups are its filter chips; every block and every name 
 
 test('Per file: who loads a file - its chip, its line under "Look at these first" and its advice name the CLI, the full or the minor check-ins', () => {
   const rows = [row('cx', 'AGENTS.md', 'session', 4000, { loads: [{ class: 'session', families: ['codex'] }, { class: 'session', families: ['agy'] }] }), row('full', 'CHECKIN.md', 'checkin', 12000, { stale: 5, loads: [{ class: 'checkin', tick: 'major' }] }),
-    row('minor', 'CHECKIN-MINOR.md', 'checkin', 1100, { loads: [{ class: 'checkin', tick: 'minor' }] }), row('both', 'RULES.md', 'checkin', 500, { loads: [{ class: 'checkin' }] }), row('chat', 'CHAT.md', 'chat', 3400, { loads: [{ class: 'chat' }] })];
+    row('minor', 'CHECKIN-MINOR.md', 'checkin', 1100, { loads: [{ class: 'checkin', tick: 'minor' }] }), row('both', 'RULES.md', 'checkin', 500, { loads: [{ class: 'checkin' }] }), row('chat', 'CHAT.md', 'chat', 3400, { loads: [{ class: 'chat' }] }),
+    row('whole', 'READ-WHOLE.md', 'checkin', 900, { stale: 1, worker_opens: { n: 366, days: 30 }, loads: [{ class: 'checkin', tick: 'major' }] })];
   const html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false }), chip = id => html.match(new RegExp(`<tr id="ins-row-${id}"[^]*?</td>\\s*<td><span class="chip[^"]*">([^<]*)</span>`))?.[1];
   assert.deepEqual(['cx', 'full', 'minor', 'both', 'chat'].map(chip), ['every Codex or Antigravity session', 'every full check-in', 'every minor check-in', 'every check-in', 'chat']);
   const worst = html.match(/id="ins-worst"[^]*?<\/ol>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(html, /<tr id="ins-row-whole"[^]*?>every full check-in<\/span><div class="small mute">opened by 366 worker runs in 30 d<\/div><\/td>/, 'the workers that open it, under its chip');
+  // "~99.7k tokens / day - every full check-in; opened by 362 worker runs in 30 d": the figure held the check-ins alone, and those runs load the file about 12 times a day more
+  assert.match(worst, /READ-WHOLE\.md ~2\.7k tokens \/ day by check-ins · every full check-in; opened by 366 worker runs in 30 d /);
+  assert.match(html, /<tr id="ins-row-whole"[^]*?<td class="num">~2\.7k<div class="small mute">by check-ins<\/div><\/td>/);
+  assert.match(html, /title="READ-WHOLE\.md · ~900 tokens · 3 loads\/day by check-ins · ~2\.7k \/ day · /); assert.match(html, /What a run opens by itself is in no figure per day\./);
   assert.match(worst, /CHECKIN\.md ~[\d.]+k tokens \/ day · every full check-in /); assert.match(worst, /every Codex or Antigravity session loads it at ~4\.0k tokens \(budget 3\.0k\)/);
+});
+// "every run 1 file - ~4.9k tokens / day" named the memory index, which only the check-ins load: workers, merge runs and the chat started without it
+test('Per file: the memory index stands under "per role" while a role starts without it, under "every run" when all have it', () => {
+  const groups = some => { const rows = [row('cm', 'CLAUDE.md', 'session', 300), row('mem', 'MEMORY.md', 'session', 500, { kind: 'memory', ...(some ? { some_roles: true } : {}) })], html = renderTab('context', { ...summary(), sub: 'file', rows, parts_loading: false });
+    return [...html.matchAll(/<div class="fmgroup"><div class="small"><b>([^<]*)<\/b>[^]*?<div class="fmblocks">([^]*?)<\/div>/g)].map(m => [m[1], [...m[2].matchAll(/>([^<]+)<\/button>/g)].map(x => x[1])]); };
+  assert.deepEqual(groups(true), [['every run', ['CLAUDE.md']], ['per role', ['MEMORY.md']]]); assert.deepEqual(groups(false), [['every run', ['MEMORY.md', 'CLAUDE.md']]]);
 });
 // Context said ~1.9k tokens a day for a memory file and the Docs reader ~5.6k: one multiplied the size it has now, the other read what the runs loaded
 test('Per file and the Docs reader give one figure of tokens a day for a file, the scan\'s', () => {

@@ -8,9 +8,9 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix } from './records.mjs';
+import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix, homeOf } from './records.mjs';
 import { plainRead } from './livestate.mjs';
-import { loadRoadmap, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
+import { loadRoadmap, linkForm, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
 import { laneSteps, LANE_IO } from './lanenew.mjs';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { writeBudget, writeBudgetAsync, withDefaults } from './policy.mjs';
@@ -530,7 +530,7 @@ function* applySteps(stateDir, { project, by, dryRun, metaRoot, extra = {} }) {
       if (line) {
         const link = 'lane:' + name, item = rm[line.id] ? null : itemMatch(ex.items, edited(roadmap, line));
         const rmId = rm[line.id] || item?.id;
-        if (rmId && !item?.links.includes(link)) yield ['record', stateDir, { kind: 'item', ev: 'link', id: rmId, by, data: { links: [link] } }, { views: false }];
+        if (rmId && !item?.links.includes(link)) yield ['record', stateDir, { kind: 'item', ev: 'link', id: rmId, by, data: { links: [linkForm(link, rmId, homeOf(stateDir))] } }, { views: false }];
       }
     }
   }

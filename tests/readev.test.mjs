@@ -53,6 +53,18 @@ test('readEvidence: reads (whole / a range), skills, shell reads and decision ci
   assert.equal(transcriptReads(tr).filter(e => e[1] === 'read').length, 4);
 });
 
+// a rules file was said to go to "every full check-in"; two of three worker runs had opened it too: their briefs name it
+test('how many worker runs opened a file: each run once, however often it reads; a check-in, a merge run and the reads in total apart', () => {
+  const t = mkTmp('meta-readev-'), root = path.join(t, 'repo').replace(/\\/g, '/'), state = path.join(t, 'state'), rows = [{ id: 'r1', path: `${root}/rules/RULES.md`, exists: true, load: 'checkin', kind: 'rules' }];
+  fs.mkdirSync(state, { recursive: true });
+  for (const [name, d] of Object.entries({ a: { kind: 'worker', stage: 'S1' }, b: { kind: 'worker', stage: 'S2' }, c: { kind: 'checkin' }, m: { kind: 'worker', stage: 'MERGE' } })) {
+    const transcript = path.join(t, `${name}.jsonl`); fs.writeFileSync(transcript, Array(2).fill(use('2026-11-13T10:00:00.000Z', 'Read', { file_path: rows[0].path })).join('\n') + '\n');
+    record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'x', transcript, ...d } }, { now: () => new Date('2026-11-13T09:00:00.000Z'), run: null });
+  }
+  const ev = readEvidence(rows, { root, state }, { items: loadState(state).items, now: NOW });
+  assert.deepEqual([ev.transcripts, ev.files.r1.reads, ev.files.r1.workers], [4, 8, 2]);
+});
+
 test('touchedPaths (doc-findings-view S4): reads AND edits in the cold window, keyed repo-relative (a worktree copy too); the window cut to what the transcripts cover', () => {
   const t = mkTmp('meta-touch-'), root = path.join(t, 'repo').replace(/\\/g, '/'), p ={ root, state: path.join(t, 'state') };
   assert.equal(COLD_DAYS, 14, 'DEC-b-226 Q4 = B');

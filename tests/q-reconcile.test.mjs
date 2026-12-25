@@ -66,7 +66,7 @@ test('--not-an-answer: written, flagged, the Q stays open and no digest row poin
   const dec = Object.values(st.items).find(i => i.kind === 'decision');
   assert.equal(dec.data.not_an_answer, true);
   assert.equal(st.items[q].state, 'open');
-  assert.deepEqual(possibleAnswers(Object.values(st.items)), []);
+  assert.deepEqual(possibleAnswers(Object.values(st.items), i => i.data.lane), []);
 });
 
 test('--answers Q-n --owner-words: one call, three events (decision, answer with the owner words, apply)', () => {

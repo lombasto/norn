@@ -15,13 +15,13 @@ import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
 import { plan } from '../engine/lib/setup.mjs';
 import { frontOf } from '../engine/lib/instrchecks.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS, LOAD_LABEL } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
-import { whoLoads } from '../engine/dash/docparts.mjs';
+import { whoLoads, loadWord } from '../engine/lib/instrwords.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
@@ -104,6 +104,27 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   assert.equal(sk.load, 'session'); assert.ok(sk.standing_tokens < sk.tokens && sk.standing_tokens > 0, JSON.stringify(sk) + 'a skill costs its description per session');
   for (const r of rows) assert.ok(r.id && r.path && Number.isInteger(r.tokens) && Number.isInteger(r.lines), JSON.stringify(r));
   assert.equal(new Set(rows.map(r => r.id)).size, rows.length, 'ids are unique');
+});
+
+// the generator's expected output for Codex (tests/golden/.../AGENTS.md) stood among the instruction files, with advice to name it in briefs and to edit it
+test('a test\'s expected output or fixture is no instruction file, in the repo and in a monorepo project; a real one beside the tests is', () => {
+  const f = fx(), put = dir => { for (const x of ['tests/golden/codex/AGENTS.md', 'tests/fixtures/repo/CLAUDE.md', 'app/testdata/CLAUDE.md', 'tests/CLAUDE.md']) w(path.join(f.repo, dir, x), '# T\n'); };
+  const nested = p => discover(p, { home: f.home, git: false }).filter(r => r.kind === 'repo' && r.folder).map(r => r.folder).sort();
+  put('.'); assert.deepEqual(nested(f.p), ['sub', 'tests']);
+  put('sub'); assert.deepEqual(nested({ ...f.p, subdir: 'sub' }), ['sub', 'sub/tests']);
+  // by its place in the repository: one checked out below a folder named snapshots lost its .claude/rules files, which every session loads
+  const root = path.join(f.base, 'snapshots', 'repo'); w(path.join(root, '.claude', 'rules', 'x.md'), 'Say it.\n'); w(path.join(root, 'sub', 'CLAUDE.md'), '# Sub\n');
+  assert.deepEqual(discover({ ...f.p, root: fwd(root), subdir: 'sub' }, { home: f.home, git: false }).filter(r => fwd(r.path).startsWith(fwd(root))).map(r => r.name), ['x.md', 'CLAUDE.md']);
+});
+
+// an empty ~/.codex/AGENTS.md stood under "Every run loads", with "1 lines" and an age
+test('an instruction file with nothing in it is in no list; a generated one stays, with 0 lines (its drift is the news)', () => {
+  const f = fx();
+  w(path.join(f.home, '.codex', 'AGENTS.md'), ''); w(path.join(f.repo, 'GEMINI.md'), '\n  \n'); w(path.join(f.home, '.claude', 'agents', 'implementer.md'), '');
+  const rows = discover(f.p, { home: f.home, machine: f.machine, git: false });
+  assert.deepEqual(['home/.codex/AGENTS.md', 'repo/GEMINI.md'].map(x => byName(rows, x)), [undefined, undefined]);
+  const gen = byName(rows, 'home/.claude/agents/implementer.md');
+  assert.deepEqual([gen.exists, gen.drift !== 'ok', gen.lines], [true, true, 0]);
 });
 
 for (const [label, text, name, description, family, ok] of [
@@ -517,7 +538,7 @@ test('H2 homes: a nested file is on-read with its folder; a docs/agents note is 
   assert.equal(b.index, null, 'an item whose first backticked path is not the note is no index line');
   assert.equal(c.kind, 'note'); assert.equal(c.load, 'session', 'an @ import loads it at start'); assert.ok(c.loads.some(s => s.via));
   const L = LOADS.indexOf.bind(LOADS);
-  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(LOAD_LABEL['on-read'], 'in a folder');
+  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(loadWord(at('web/CLAUDE.md')), 'in a folder');
 });
 
 // doc-findings-view S5 r2: keepSection = keepIn for one section of a file (the curation brief's NEVER MOVE mark): a hard-stop / safety

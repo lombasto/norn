@@ -8,9 +8,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
+import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck, explainOf } from '../engine/lib/slop/check.mjs';
-import { makeTool, binHome, SCANNERS } from '../engine/lib/slop/tools.mjs';
+import { makeTool, binHome, fetchFile, SCANNERS } from '../engine/lib/slop/tools.mjs';
 import { lintersView } from '../engine/lib/slop/linters.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -75,6 +77,12 @@ test('a scanner that cannot install is could not run (BLOCK): no network, and a 
     const set = path.join(cold.META_ROOT, 'state', 'tools', 'gitleaks');
     assert.deepEqual(fs.existsSync(set) ? fs.readdirSync(set).filter(d => fs.readdirSync(path.join(set, d)).length) : [], [], 'nothing installed, no half install left');
   }
+});
+
+// "could not run: download failed: Node.js v24.24.0" named the last line of a program that had died, not what had stopped the download
+test('a download that fails names what stopped it', async () => {
+  const s = net.createServer().listen(0, '127.0.0.1'); await once(s, 'listening'); const { port } = s.address(); s.close(); await once(s, 'close');
+  assert.throws(() => fetchFile(`http://127.0.0.1:${port}/x.zip`, path.join(mkTmp('meta-slop-fetch-'), 'x.zip'), env, { set: 'gitleaks', home: 'h' }), { message: `download failed: fetch failed (connect ECONNREFUSED 127.0.0.1:${port})` });
 });
 
 test('NORN_NO_TOOL_INSTALL=1 (every test process, DEC-a-810): a cold cache refuses the download at once, naming the rule; LS could not run (BLOCK), no file in the cache', () => {

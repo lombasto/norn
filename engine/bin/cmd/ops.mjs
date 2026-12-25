@@ -484,10 +484,10 @@ const hm = iso => iso.slice(0, 16) + 'Z';
 // walks every project of the state root) - no tick between the owner's act and the start (the fill reads the reading, not the file)
 function restatus(state, m, env, out) {
   const known = new Map();   // the machine's projects by state dir: their name, policy, executors and CI line, as norn status writes them
-  for (const e of m.machine?.projects ?? []) { try { const p = loadProject(e.config, { meta: m.root }); known.set(path.resolve(p.state), p); } catch { /* a config that does not load: its state still gets a STATUS, by its folder name */ } }
+  for (const e of m.machine?.projects ?? []) { try { const p = loadProject(e.config, { meta: m.root }); known.set(path.resolve(p.state), p); } catch { /* a config that does not load: its state still gets a STATUS */ } }
   for (const s of projectStates(state)) {
     const p = known.get(path.resolve(s)) ?? null;
-    out(writeStatus({ state: s, project: p?.name ?? path.basename(s), policy: p?.policy, providers: providersOf(p), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: p?.ci,
+    out(writeStatus({ state: s, project: p?.name, policy: p?.policy, providers: providersOf(p), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: p?.ci,
       cacheFile: path.join(s, 'usage-cache.json'), digest: tryDigest(s, p || {}), roadmap: roadItems(s, p || {}) }).line);
   }
   fillOutside(state, 'rate', out);

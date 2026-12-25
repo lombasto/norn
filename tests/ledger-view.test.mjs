@@ -77,7 +77,7 @@ test('/api/ledger: default 100 lines, count + offset page older lines, total / m
 test('readable-text S6: a record\'s history, conflicts and violations carry chips, paths and values; its id chips are the page\'s idChip', () => {
   const r = { id: 'DIR-4', kind: 'directive', state: 'active', by: 'owner', created: '2026-01-01T00:00:00Z', data: { text: 'do x', lane: 'gen' },
     history: [{ seq: 1, ts: '2026-01-01T00:00:00Z', ev: 'create', by: 'owner', data: { text: 'do x' } }, { seq: 2, ts: '2026-01-02T00:00:00Z', ev: 'edit', by: 'owner', data: { text: 'per DEC-3 keep docs/A.md' } }],
-    weight: { cited: { total: 1, records: 1, runs: 0, notes: 0, ledger: 0 }, edits: 1, supersedes: ['DIR-1'], superseded_by: null, conflicts: [{ id: 'DIR-2', why: 'same words as DIR-2 (RUN-b-5)' }, { id: 'owner', why: 'overruled 2 d ago' }],
+    weight: { cited: { total: 1, records: 1, runs: 0, notes: 0, ledger: 0 }, supersedes: ['DIR-1'], superseded_by: null, conflicts: [{ id: 'DIR-2', why: 'same words as DIR-2 (RUN-b-5)' }, { id: 'owner', why: 'overruled 2 d ago' }],
       age_days: 1, stood_days: 1, violations: [{ source: 'scope', run: 'RUN-b-6', at: null, why: 'wrote engine/x.mjs outside its scope' }], by: { runs: ['RUN-b-7'], lanes: ['gen'], records: ['DEC-5'], notes: [] } } };
   const h = renderRecord(r, { project: 'demo' }, { now: Date.parse('2026-01-03T00:00:00Z'), prose: { demo: { lanes: ['gen'], homes: [], repo: null } } });
   assert.match(h, /edit by owner: <span class="prose pinline">per <a class="rid r-dec" href="#" data-rid="DEC-3" data-project="demo">DEC-3<\/a> keep <span class="ppath" data-path="docs\/A.md"/, 'a history line');

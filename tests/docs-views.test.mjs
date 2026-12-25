@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderTab, loadTab, pageState, pageQuery } from '../engine/dash/ui.mjs';
-import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
+import { DOCS_SUBS, RULE_SHOW, RULES_CAP, COSTLY_N, docsList, firstDoc, rulesPart, guarantorsPart, showRules, docsSummary, proposeStates } from '../engine/dash/docparts.mjs';
 import { pageActions } from '../engine/dash/shell.mjs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
@@ -85,10 +85,32 @@ test('Files: a tree by home - every run, in a folder (each folder once, its file
   const root = list.groups[0].rows.find(r => r.key === 'r-root');
   assert.equal(root.age_days, 4); assert.ok(root.rules > 0, 'a file row counts its rules');
   assert.match(html, /id="docf-r-root"[^]*?rules?<\/span>[^]*?under 7 d/);
-  // "every file the agents read": they read code too, and a worktree inside another checkout gets that one's CLAUDE.md, which is no row here;
-  // "and the project's own docs" only when project.json names some
+  // "every file the agents read": they read code too; "and the project's own docs" only when project.json names some
   const lead = docs => renderTab('docs', { ...docsList({ v, docs }), sub: 'files' }, {}).match(/id="docs-files-lead">([^<]*?) · by home/)[1];
   assert.deepEqual([[], [{ i: 0, tab: 'Guide', path: 'C:/p/docs/GUIDE.md', exists: true }]].map(lead), ['the instruction files the scan finds · 7 files', "the instruction files the scan finds, and the project's own docs · 8 files"]);
+});
+
+// every worker and merge run of one project started with the CLAUDE.md of the checkout its worktrees lie in (1.4k tokens): the first number counted it and no list on Docs had it
+test('a CLAUDE.md of a folder above the work folders is listed under what a run loads, as another folder\'s and with who got it; no rule and no finding comes from it; the reader opens it, not the file beside it', async () => {
+  const f = await fixture({ dash: { insTtlMs: 864e5 } });
+  try {
+    const fw = s => s.replace(/\\/g, '/'), host = `${fw(f.root)}/host`, own = `${fw(f.pa.root)}/sub/CLAUDE.md`, got = (name, source, loaded_in) => ({ kind: 'instruction file', name: path.normalize(name), source, part: 'claude_md', tokens: 1400, loaded_in });
+    fs.mkdirSync(host); fs.writeFileSync(`${host}/CLAUDE.md`, '# Host\n\nNever push.\n'); fs.writeFileSync(`${host}/OTHER.md`, 'x\n');
+    const role = (runs, n) => ({ runs, items: [got(`${host}/CLAUDE.md`, `folder above: ${host}`, n)] }), rows = [{ id: 'r1', name: 'CLAUDE.md', path: own, load: 'on-read', folder: 'sub', kind: 'repo', exists: true, tokens: 9 }];
+    const v = { rows, findings: [], rules: { rules: [], cards: [], advisories: [] }, measured: { window_days: 7, items: { worker: role(140, 139), merge: role(69, 69), checkin: { runs: 8, items: [got(own, 'this worktree', 8)] } } } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ v, paras: [], ages: [], at: new Date().toISOString(), hash: 'h' }));
+    const list = (await f.get('/api/docs?project=kestrel')).data, open = async file => { const r = await f.get(`/api/docs?project=kestrel&part=file&file=${encodeURIComponent(file)}`); return [r.status, r.data.doc?.text, r.data.doc?.findings]; };
+    assert.deepEqual(list.groups[0].rows.map(r => [r.name, r.note, r.tokens, r.rules, r.findings]), [['CLAUDE.md', "from host, a folder above the work folders, not this project's: 139 of 140 workers, 69 of 69 merge runs got it in 7 days", 1400, 0, 0]]);
+    assert.deepEqual([list.groups[0].label, firstDoc(list)], ['Every run loads, by CLI', 'r1'], 'the page opens on a file of the project itself');
+    // "the instruction files the scan finds - 17 files", said Docs with this one in it, while the scan found 16, as Context said
+    const html = renderTab('docs', { ...list, sub: 'files' }, {}); assert.match(html, /id="docs-files-lead">the instruction files the scan finds, and the project's own docs · 3 files, and 1 from a folder above · by home/);
+    assert.match(html, /id="docs-sub-files"[^]*?Files <span[^>]*>3</);
+    const ctx = renderTab('context', { ...(await f.get('/api/instructions?project=kestrel')).data, ...(await f.get('/api/instructions?project=kestrel&part=files')).data, sub: 'file' }, {});
+    assert.match(ctx, /<button class="fmblk st-measured" data-ins="path:[^"]*\/host\/CLAUDE\.md"[^>]*title="CLAUDE\.md from host, a folder above · ~1\.4k tokens per session · 139 of 140 workers, 69 of 69 merge runs"/);
+    assert.match(ctx, /<tr class="ctxmeas"><td><button class="lnk" data-ins="path:[^"]*\/host\/CLAUDE\.md">CLAUDE\.md from host, a folder above<\/button>/, 'Context lists what every worker started with, too');
+    assert.deepEqual([await open(list.groups[0].rows[0].key), (await open(`path:${host}/OTHER.md`))[0]], [[200, '# Host\n\nNever push.\n', []], 403]);
+    assert.equal(docsList({ v: { ...v, rows: [...rows, { ...rows[0], id: 'r2', path: `${host}/CLAUDE.md`, load: 'session' }] } }).files, 2, 'the project whose own file it is lists it once');
+  } finally { await f.done(); }
 });
 
 // the list said "3 findings" of CLAUDE.md and the reader beside it 9, and then Context > Per file 3 and Docs 9: a count that left out the rule ledger's
@@ -137,13 +159,16 @@ test('Rules: every rule once (retired left out), capped at 300 with the full cou
 test('who loads a file: a Rules row and the list name the CLI, the full or the minor check-ins, the memory that is on', () => {
   const at = (cls, ...specs) => ({ load: cls, loads: specs.map(s => ({ class: cls, ...s })), harness: specs.flatMap(s => s.families || []) });
   const files = [['CLAUDE.md', at('session', { families: ['claude'] }), 'every Claude session'], ['AGENTS.md', at('session', { families: ['codex'] }, { families: ['agy'] }), 'every Codex or Antigravity session'],
-    ['MEMORY.md', { ...at('session', { families: ['claude'], memory: true }), kind: 'memory', where: 'home' }, 'every Claude session with memory on'], ['SKILL.md', { ...at('session', { families: ['claude'], part: 'description' }), kind: 'skill' }, 'every Claude session (its description)'],
-    ['CHECKIN.md', at('checkin', { tick: 'major' }), 'every full check-in'], ['CHECKIN-MINOR.md', at('checkin', { tick: 'minor' }), 'every minor check-in'], ['RULES.md', at('checkin', {}), 'every check-in']];
+    ['MEMORY.md', { ...at('session', { families: ['claude'], memory: true }), kind: 'memory', where: 'home' }, 'every Claude session with memory on'], ['CHAT-ELSEWHERE.md', { ...at('session', { families: ['claude'], memory: true }), kind: 'memory', where: 'home', chat_elsewhere: true }, 'every Claude session with memory on except the chat'], ['SKILL.md', { ...at('session', { families: ['claude'], part: 'description' }), kind: 'skill' }, 'every Claude session (its description)'],
+    ['CHECKIN.md', at('checkin', { tick: 'major' }), 'every full check-in'], ['CHECKIN-MINOR.md', at('checkin', { tick: 'minor' }), 'every minor check-in'], ['RULES.md', at('checkin', {}), 'every check-in'],
+    ['READ-WHOLE.md', { ...at('checkin', { tick: 'major' }), worker_opens: { n: 366, days: 30 } }, 'every full check-in; opened by 366 worker runs in 30 d'], ['ONE.md', { ...at('checkin', { tick: 'major' }), worker_opens: { n: 1, days: 30 } }, 'every full check-in; opened by 1 worker run in 30 d']];   // check-ins alone got it, said the page; the briefs name it
   const rows = files.map(([name, x], i) => ({ id: `w${i}`, name, path: `C:/p/${name}`, exists: true, tokens: 900, loads_day: 1, ...x }));
   const rules = rows.map(r => ({ id: `R-${r.name}`, text: `a rule of ${r.name}`, home: { path: r.path, line: 3, row: r.id }, homes: [], enforcement: { kind: 'prose' }, repeats: 0, state: 'prose' })), v = { rows, findings: [], rules: { rules, advisories: [], cards: [] } };
   assert.deepEqual(Object.fromEntries(rulesPart(v).rules.map(r => [r.home.name, r.deliver])), Object.fromEntries(files.map(([name, , who]) => [name, who])));
+  const day = n => renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: rulesPart(v) }, {}).match(new RegExp(`id="drule-R-${n}"[^]*?data-k="tokens / day">([^]*?)</td>`))[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.deepEqual(['CHECKIN.md', 'READ-WHOLE.md'].map(day), ['~5', '~6 by check-ins'], 'the runs that opened the file are not in the figure');
   const said = renderTab('docs', { ...docsList({ v }), sub: 'files' }, {}).match(/id="docs-list"[^]*?<\/section>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
+  for (const w of ['Every run loads, by CLI 2', 'CLAUDE.md (Claude)', 'AGENTS.md (Codex, Antigravity)', 'CHECKIN.md (full check-ins)', 'CHECKIN-MINOR.md (minor check-ins)', 'RULES.md ~900', 'READ-WHOLE.md (full check-ins, opened by 366 worker runs in 30 d)', 'MEMORY.md (user)']) assert.ok(said.includes(w), `${w} in: ${said}`);
 });
 
 // "Never commit to the main branch" was said to be "not loaded: it generates a file", at ~0 tokens a day: it is in the prompt of every implementer run
@@ -164,6 +189,22 @@ test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what t
   assert.match(html, /id="drule-R-00000007">[^]*?chip[^"]*">none<\/span> <span[^>]*>found, not registered: test tests\/rule-7\.test\.mjs/);
   assert.match(html, /id="drule-D-rule-0">[^]*?hook · on<\/span> <span class="small mono">H-no-stash/);
   assert.match(html, /id="drule-D-rule-3">[^]*?slop · off/);
+});
+
+// a project with no register read "105 rules with no guarantor that is on", "0 checks" and "none" at every rule, while a hook that holds one of them had stopped 30 commands
+test('without a rule register the tile, each row, the chip "unchecked" and Guarantors say that no register says which check backs which rule, not that no check is on; with one they count', () => {
+  const v = scan(10), bare = { ...v, rules: { ...v.rules, advisories: [], rules: v.rules.rules.map(({ register: _r, unregistered: _u, ...r }) => r) } }, text = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const said = x => { const page = (sub, docShow) => renderTab('docs', { ...docsList({ v: x }), sub, rules: rulesPart(x), guarantors: guarantorsPart(x).guarantors }, { docShow }), all = page('rules');
+    const cell = id => text(all.match(new RegExp(`id="drule-${id}">[^]*?data-k="guarantor">([^]*?)</td>`))[1]), less = page('rules', 'unchecked'), guar = page('guarantors').match(/id="docs-guarantors">([^]*)/)[1];
+    return { tile: text(all.match(/id="docs-sum"([^]*?)rules broken/)[1]).match(/ 10 rules (.*) not measured$/)[1], rows: ['R-00000001', 'R-00000007'].map(cell), chip: text(less.match(/<button[^>]*data-show="unchecked"[^]*?<\/button>/)[0]), tip: less.match(/<button[^>]*data-show="unchecked"[^>]*?title="([^"]*)"/)?.[1] ?? null,
+      list: text(less.match(/id="docs-rules">([^]*)/)[1]).split(' its home opens the reader at its line')[1].split(' rule home ')[0].trim(), guarantors: text(guar).split(' check stops ')[0] }; };
+  const why = 'no register says yet which check backs which rule';
+  assert.deepEqual(said(bare), { tile: 'not known which check backs which rule: no register says it yet', rows: ['not known', 'not known found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked', tip: why, list: why, guarantors: `Guarantors every check that backs a rule, once · ${why}` });
+  assert.deepEqual(said(v), { tile: '8 rules with no guarantor that is on', rows: ['none', 'none found, not registered: test tests/rule-7.test.mjs'], chip: 'unchecked 8', tip: null, list: '· 8 unchecked', guarantors: 'Guarantors every check that backs a rule, once · 4 checks' });
+  assert.equal(docsSummary({ ...bare, rules: { ...bare.rules, rules: [] } }).unchecked, 0, 'no rule at all: none is unchecked');
+  // a register that is there and does not load was said not to be there, beside the finding that it does not load
+  const torn = said({ ...bare, rules: { ...bare.rules, advisories: [{ id: 'A-2', key: 'register-unreadable', surface: 'register', severity: 'medium', places: [], why: 'register.json: not JSON', fix: { action: 'fix register.json' } }] } }), gone = 'the register does not load: which check backs which rule is not known';
+  assert.deepEqual([torn.tile, torn.tip, torn.list, torn.guarantors], ['not known which check backs which rule: the register does not load', gone, gone, `Guarantors every check that backs a rule, once · ${gone}`]);
 });
 
 // "not measured" stood for a count of 0: the light-tests hook had refused nothing in 30 days, as its own row on Guarantors said

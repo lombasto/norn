@@ -216,8 +216,8 @@ export function cutoffOf(log) {
 // ---------- one lane, assembled (the dash's Lanes row and its details) ----------
 /** a run's outcome once it ended: its end's outcome (done, stopped, handoff, no-result, crash ...), lost or killed; null = not ended */
 export const outcomeOf = r => { const e = endEv(r); return !e ? null : e.ev === 'end' ? r.end?.outcome ?? 'done' : e.ev === 'lost' ? 'lost' : 'killed'; };
-/** the owner questions on the lane, newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */
-export function laneAsks(items, lane, ix = laneIndex(items)) {
+/** the owner questions on the lane (ix: laneindex.mjs, made with the home), newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */
+export function laneAsks(ix, lane) {
   return [...ix.questions(lane)].sort((a, b) => num(b.id) - num(a.id)).map(q => {
     const a = (q.history || []).findLast(h => h.ev === 'answer'), o = a && (q.data.options || []).find(x => x.key === a.data?.choice);
     return { id: q.id, title: q.data.title, state: q.state, open: q.state === 'open', ask: !!q.data.ask, origin: q.data.origin ?? null, brief: q.data.brief ?? null,

@@ -13,7 +13,7 @@ import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
 import { packOf, PACKS, LINTERS, masked } from './lang/index.mjs';
-import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath, growth, GROWTH_MEASURES } from './kinds.mjs';
+import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath, growth, GROWTH_MEASURES, kindsOf, kindLevels, watchedIn } from './kinds.mjs';
 import { model, SECRETS_RULE } from './voice.mjs';
 import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
@@ -116,6 +116,13 @@ function checkPatch(id, p, r) {
   if (p.params?.allow !== undefined && !allowData(p.params.allow)) throw new Error(`overrides.json ${id}: allow is { token (a regex), listed_in (a file) }`);
   if (p.level !== undefined && !LEVELS.includes(p.level)) throw new Error(`overrides.json ${id}: level is one of ${LEVELS.join(' | ')}`);
 }
+// a rule under its patch entry. A level set for the project is the level of every finding of the rule: each kind its file names takes it (the names stay,
+// shadow_rules '*' goes by them), except the kinds the patch's own params give one (levels; K4: tests_level)
+function patched(r, { level, params: own, ...p }) {
+  const params = own ?? {};
+  const levels = { ...r.levels, ...(level && r.levels ? Object.fromEntries(['*', ...(LINTERS[r.tool]?.unparsed ? [PARSE] : []), ...Object.keys(r.levels)].map(k => [k, level])) : {}), ...params.levels };
+  return { ...r, ...params, ...(r.levels || params.levels ? { levels } : {}), ...(level ? { level } : {}), ...(level && r.tests_level && !params.tests_level ? { tests_level: level } : {}), ...('shadow' in p ? { shadow: !!p.shadow } : {}), ...('enabled' in p ? { enabled: !!p.enabled } : {}) };
+}
 /**
  * A project's rules as loaded, the disabled ones too (effectiveRules drops them, ruleTable lists them): the built-ins, the project's own
  * rules (<project folder>/rules/slop/P-*.json, ids P-*, project kinds only) and overrides.json, a sparse patch keyed by id: { enabled,
@@ -137,7 +144,7 @@ function ruleSet({ projectDir = null, dir = RULES_DIR, over, extra = {} } = {}) 
     for (const [id, p] of Object.entries(JSON.parse(over))) {
       const r = of.get(id);
       checkPatch(id, p, r);
-      of.set(id, { ...r, ...p.params, ...(p.params?.levels ? { levels: { ...r.levels, ...p.params.levels } } : {}), ...(p.level ? { level: p.level } : {}), ...('shadow' in p ? { shadow: !!p.shadow } : {}), ...('enabled' in p ? { enabled: !!p.enabled } : {}) });
+      of.set(id, patched(r, p));
       patch.set(id, p);
     }
   }
@@ -153,25 +160,33 @@ export function effectiveRules({ projectDir = null, dir = RULES_DIR, copy = null
   return (copy && !projectDir ? copySet(copy, dir) : ruleSet({ projectDir, dir })).rules.filter(r => r.enabled !== false).map(r => (r.kind === 'register' && reg ? { ...r, register: reg } : r));
 }
 
-// slop-rules-ui S1 (RM-39): a rule's level in one word or two - off, BLOCK, or "WARN watch" (shadow: it reports, never holds)
-const levelWord = r => (r.enabled === false ? 'off' : r.shadow ? `${r.level} watch` : r.level);
+// a rule's level is what its findings get: "BLOCK (no-evidence WARN)" = every finding BLOCK but that kind's; three kinds or more of one level are a number unless full.
+// A BLOCK kind in watch says so (it holds nothing), and with langs the languages in watch; 24 December: LR read "WARN", its file's own word, while each of its findings held the merge
+function levelText(r, full = false, langs = false) {
+  const word = k => (k.shadow && !r.shadow && k.level === 'BLOCK' ? 'BLOCK watch' : k.level), [rest, ...kinds] = kindLevels(r), by = Map.groupBy(kinds.filter(k => word(k) !== word(rest)), word);
+  const more = [...[...by].map(([w, ks]) => `${ks.length > 2 && !full ? `${ks.length} kinds` : ks.map(k => k.sub).join(', ')} ${w}`), ...(langs && watchedIn(r) ? [`watch in ${watchedIn(r).join(', ')}`] : [])];
+  return word(rest) + (more.length ? ` (${more.join(', ')})` : '');
+}
+// slop-rules-ui S1 (RM-39): the level with the rule's state - off, BLOCK, or "WARN watch" (shadow: it reports, never holds)
+const stateOf = r => (r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on'), levelWord = (r, full) => (r.enabled === false ? 'off' : levelText(r, full, true) + (r.shadow ? ' watch' : ''));
 // the three levels in one line (r patched, b as its file has it, pr the PR job's word, null = not run there): a machine rule never runs there
 function levelsLine(r, b, patched, pr) {
-  const here = levelWord(r), was = levelWord(b), job = pr ? `${pr} on the PR job` : 'not on the PR job';
+  const here = levelWord(r), was = levelWord(b, true), job = pr ? `${pr} on the PR job` : 'not on the PR job';
   if (r.id.startsWith('P-')) return `${patched ? `${was} in its file, ` : ''}${here} here, ${job}`;
   if (r.machine) return `${patched ? `${was} built-in, ${here} here` : here}, not on the PR job (it reads this machine)`;
-  return patched || pr !== here ? `${was} built-in, ${here} here, ${job}` : here;
+  return patched || pr !== here ? `${was} built-in, ${here} here, ${job}` : levelWord(r, true);
 }
 /**
  * slop-rules-ui S1 (RM-39): every rule of a project as `norn slop rules` and Slop > Rules show it, a disabled one too. A row: { id, title,
- * kind, source (built-in | project), level (here), base (its file's level), state (on | watch | off), patch (the keys overrides.json
- * sets, a param by its name), params (the keys its kind lets a project patch), pr (what the PR job runs; null = not run there), holds
- * (this machine | every check | the PR job), levels (the three in one line), copy (S4: same | differs from slop-rules.json at main; null =
- * no copy), found (distinct new findings in 30 days, its sub-rules' too), waivers (the active ones naming it), precision? (a model rule's
- * thumbs) }. The PR job (pr.yml: --ci, no --project) runs the built-ins as their files say, minus the machine rules - or, once the
- * project publishes its copy (S4: copy = its text at main, what a PR's merge base holds), the copy's patch and P- rules. A rule whose
- * folder entry or P- file differs from the copy holds here only until the copy lands; a P- rule only the copy has is a row (off here).
- * checks / waivers / precision / copy are the caller's reads (host.mjs, waivers.mjs, runend.mjs copyAtMain).
+ * kind, source (built-in | project), level (here, levelText), base (its file's), state (on | watch | off), here (the level in words with
+ * that state and the languages in watch), patch (the keys overrides.json sets, a param by its name), params (the keys its kind lets a
+ * project patch), pr (what the PR job runs; null = not run there), holds (this machine | every check | the PR job), levels (the three in
+ * one line), copy (S4: same | differs from slop-rules.json at main; null = no copy), found (distinct new findings in 30 days, its
+ * sub-rules' too), waivers (the active ones naming it), precision? (a model rule's thumbs) }. The PR job (pr.yml: --ci, no --project) runs
+ * the built-ins as their files say, minus the machine rules - or, once the project publishes its copy (S4: copy = its text at main, what a
+ * PR's merge base holds), the copy's patch and P- rules. A rule whose folder entry or P- file differs from the copy holds here only until
+ * the copy lands; a P- rule only the copy has is a row (off here). checks / waivers / precision / copy are the caller's reads (host.mjs,
+ * waivers.mjs, runend.mjs copyAtMain).
  */
 export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], waivers = [], precision = [], copy = null, now = Date.now() } = {}) {
   const { rules, base, patch } = ruleSet({ projectDir, dir }), since = now - 30 * 864e5, found = new Map(), waived = new Map(), thumbs = new Map(precision.map(p => [p.rule, p]));
@@ -184,12 +199,12 @@ export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], wai
   const rows = rules.map(r => {
     const b = base.get(r.id), p = patch.get(r.id), keys = p ? Object.keys(p).flatMap(k => (k === 'params' ? Object.keys(p.params || {}) : [k])) : [];
     const project = r.id.startsWith('P-'), t = thumbs.get(r.id), d = pub && differs(r.id), ran = r.machine ? null : pub ? job.get(r.id) : project ? null : b, pr = ran ? levelWord(ran) : null;
-    return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: r.level, base: b.level, state: r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on',
+    return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: levelText(r), base: levelText(b), state: stateOf(r), here: levelWord(r),
       patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr, holds: (pub ? d || !pr : project || r.machine || keys.length) ? 'this machine' : 'every check', levels: levelsLine(r, b, keys.length > 0, pr),
       copy: pub ? (d ? 'differs' : 'same') : null, ...counts(r), ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
   });
   const gone = pub ? Object.keys(pub.rules).filter(id => !base.has(id)).map(id => job.get(id)) : [];
-  return [...rows, ...gone.map(r => ({ id: r.id, title: r.title ?? '', kind: r.kind, source: 'project', level: r.level, base: r.level, state: 'off', patch: [], params: KIND_PARAMS[r.kind] ?? [],
+  return [...rows, ...gone.map(r => ({ id: r.id, title: r.title ?? '', kind: r.kind, source: 'project', level: levelText(r), base: levelText(r), state: 'off', here: 'off', patch: [], params: KIND_PARAMS[r.kind] ?? [],
     pr: levelWord(r), holds: 'the PR job', levels: `not in the project folder, ${levelWord(r)} on the PR job`, copy: 'differs', ...counts(r) }))];
 }
 
@@ -211,14 +226,30 @@ function copyPlan(projectDir, after, extra) {
 
 // slop-rules-ui S2 (RM-39): the one writer of overrides.json - the switch (POST /api/guarantor), `norn slop rule` and a slop proposal's
 // Install all write the text this returns (and S4: the copy it carries), so the same change leaves the same bytes. A rule's state in the decision: { state (on | watch
-// | off), level, exclude (the patch's list; null = the rule file's own) }
-const stateOf = (r, p) => ({ state: r.enabled === false ? 'off' : r.shadow ? 'watch' : 'on', level: r.level, exclude: p?.params?.exclude ?? null });
+// | off), level (sideLevels), exclude (the patch's list; null = the rule file's own) }
+// the one level before and after that the record's guard compares (records.mjs: who may loosen a rule): those of the kind of finding that loses most
+function sideLevels(r, nr) {
+  const kinds = [...new Set([...kindsOf(r), ...kindsOf(nr)])], to = kindLevels(nr, kinds), down = ([a, b]) => LEVELS.indexOf(b) - LEVELS.indexOf(a);
+  return kindLevels(r, kinds).map((k, i) => [k.level, to[i].level]).reduce((x, y) => (down(y) > down(x) ? y : x));
+}
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// a rule's entry of overrides.json with a change in it (b = the rule as its file has it): a key that says what the file says leaves the entry
+function changedEntry(entry, b, change) {
+  const p = { ...entry }, params = { ...p.params };
+  const put = (o, k, v, own) => { if (sameJson(v, own)) delete o[k]; else o[k] = v; };
+  if (change.state === 'off') { p.enabled = false; delete p.shadow; }
+  else if (change.state) { put(p, 'enabled', true, b.enabled !== false); put(p, 'shadow', change.state === 'watch', !!b.shadow); }
+  const own = new Set(kindLevels(b).map(k => k.level));
+  if (change.level === 'none') delete p.level; else if (change.level !== undefined) put(p, 'level', change.level, own.size === 1 ? [...own][0] : null);
+  for (const [k, v] of Object.entries(change.params || {})) { if (v === null) delete params[k]; else put(params, k, v, b[k]); }
+  if (Object.keys(params).length) p.params = params; else delete p.params;
+  return p;
+}
 /**
- * one change of one rule's patch, checked, nothing written -> { id, file, from, to (stateOf), before (the file's text | null), after (the
+ * one change of one rule's patch, checked, nothing written -> { id, file, from, to, was, now (the same two in the table's words), before (the file's text | null), after (the
  * new text), same (nothing changes), copy (S4: the project's published copy this text makes, slop-rules.json at its repo root - { file,
- * before, after, changed } | null: no repo) }. The caller writes after, then copy.after when changed: one plan, both files. change: { state?: on | watch | off, level?, params?: { key: value | null (back to the rule file's) } }.
- * A key that equals the rule file's value leaves the patch, so changing a rule back leaves no entry. The new text is loaded whole as the
+ * before, after, changed } | null: no repo) }. The caller writes after, then copy.after when changed: one plan, both files. change: { state?: on | watch | off, level?: a level | none (back to the rule file's own, one or one per kind), params?: { key: value | null (back to the rule file's) } }.
+ * A key that equals the rule file's value (a level: that all its kinds have) leaves the patch, so changing a rule back leaves no entry. The new text is loaded whole as the
  * loader loads it (its own words: a param the kind does not take, a glob list that is not a list), the patched rule is checked whole
  * (checkRule), and when its params change its own fixture runs (fixtureFault; a level or a switch does not change what it finds).
  * o: { seen: { state?, level? } the page showed (else err.stale), rule: a P- rule Install is about to write }. Throws naming the file.
@@ -228,22 +259,17 @@ export function overridePlan(projectDir, id, change = {}, { seen = {}, rule = nu
   const file = path.join(projectDir, 'rules', 'slop', 'overrides.json'), F = file.split(path.sep).join('/'), extra = rule ? { [rule.id]: rule } : {};
   const cur = ruleSet({ projectDir, extra }), r = cur.rules.find(x => x.id === id), b = cur.base.get(id);
   if (!r) throw new Error(`no slop rule ${id}: a built-in id or a project rule P-<name>.json`);
-  const from = stateOf(r, cur.patch.get(id)), stale = m => Object.assign(new Error(`${id} is ${m}: reload the rule list`), { stale: true });
-  if (seen.state !== undefined && seen.state !== from.state) throw stale(`${from.state} now, not ${seen.state}`);
-  if (seen.level !== undefined && seen.level !== from.level) throw stale(`${from.level} now, not ${seen.level}`);
+  const was = stateOf(r), stale = m => Object.assign(new Error(`${id} is ${m}: reload the rule list`), { stale: true });
+  if (seen.state !== undefined && seen.state !== was) throw stale(`${was} now, not ${seen.state}`);
+  if (seen.level !== undefined && seen.level !== levelText(r)) throw stale(`${levelText(r)} now, not ${seen.level}`);
   if (change.state !== undefined && !['on', 'watch', 'off'].includes(change.state)) throw new Error(`${id}: a slop rule is on, watch or off (not ${JSON.stringify(change.state)})`);
-  const ov = JSON.parse(cur.over ?? '{}'), p = { ...(ov[id] || {}) }, params = { ...(p.params || {}) };
-  const put = (o, k, v, own) => { if (sameJson(v, own)) delete o[k]; else o[k] = v; };
-  if (change.state === 'off') { p.enabled = false; delete p.shadow; }
-  else if (change.state) { put(p, 'enabled', true, b.enabled !== false); put(p, 'shadow', change.state === 'watch', !!b.shadow); }
-  if (change.level !== undefined) put(p, 'level', change.level, b.level);
-  for (const [k, v] of Object.entries(change.params || {})) { if (v === null) delete params[k]; else put(params, k, v, b[k]); }
-  if (Object.keys(params).length) p.params = params; else delete p.params;
+  const ov = JSON.parse(cur.over ?? '{}'), p = changedEntry(ov[id], b, change);
   if (Object.keys(p).length) ov[id] = p; else delete ov[id];
   const after = JSON.stringify(ov, null, 2) + '\n', next = ruleSet({ projectDir, extra, over: after }), nr = next.rules.find(x => x.id === id);
   checkRule(nr, `overrides.json ${id}`);
   if (!sameJson(p.params, cur.patch.get(id)?.params)) { const fx = fixtureFault(nr); if (fx) throw new Error(`${F}: overrides.json ${id}: with this patch the rule misses its own fixture: ${fx}`); }
-  return { id, file: F, from, to: stateOf(nr, next.patch.get(id)), before: cur.over, after, same: cur.over === null ? !Object.keys(ov).length : cur.over === after, copy: copyPlan(projectDir, after, extra) };
+  const [lost, left] = sideLevels(r, nr), side = (x, level) => ({ state: stateOf(x), level, exclude: x.exclude ?? [] });
+  return { id, file: F, from: side(r, lost), to: side(nr, left), was: levelWord(r), now: levelWord(nr), before: cur.over, after, same: cur.over === null ? !Object.keys(ov).length : cur.over === after, copy: copyPlan(projectDir, after, extra) };
 }
 /**
  * slop-rules-ui S2: a rule's own fixture as tests/slop.test.mjs runs it - main = its base files, a branch = its head files, slopCheck with

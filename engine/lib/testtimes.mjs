@@ -36,11 +36,14 @@ export function pythonOf(project) {
 }
 
 // ---------- test impact: which test files cover a source file ----------
-/** the answer of `norn tests for <files>`: per asked file the test files covering it (a test file asked for is itself) ->
- *  { rows: [{ file, tests, known }], tests: [the union] } */
+/** what the map says of a file it holds with no test: it is read from the imports, so it can miss a test that starts the file as a program:
+ *  "not covered" would say more than it knows (pages/tests.mjs has the same words) */
+export const NO_TEST = 'no test found that imports';
+/** the answer of `norn tests for <files>`: per asked file the test files covering it (a test file asked for is itself); known = the map holds
+ *  it, with a test or with none found (uncovered) -> { rows: [{ file, tests, known }], tests: [the union] } */
 export function testsFor(impact, files) {
-  const src = impact?.sources ?? {}, testFiles = new Set(Object.values(src).flat());
-  const rows = files.map(fwd).map(f => (testFiles.has(f) ? { file: f, tests: [f], known: true } : { file: f, tests: src[f] ?? [], known: f in src }));
+  const src = impact?.sources ?? {}, testFiles = new Set(Object.values(src).flat()), none = impact?.uncovered ?? [];
+  const rows = files.map(fwd).map(f => (testFiles.has(f) ? { file: f, tests: [f], known: true } : { file: f, tests: src[f] ?? [], known: f in src || none.includes(f) }));
   return { rows, tests: [...new Set(rows.flatMap(r => r.tests))].sort() };
 }
 

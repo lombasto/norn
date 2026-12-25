@@ -26,9 +26,9 @@ function closedLine(q) {
   return q.state;
 }
 
-function questionBlock(q) {
+function questionBlock(q, laneOf) {
   const d = q.data;
-  const meta = [`lane ${d.lane}`, d.class ? `class ${d.class}` : null, d.blocks?.length ? `blocks ${d.blocks.join(', ')}` : null,
+  const meta = [`lane ${laneOf(q)}`, d.class ? `class ${d.class}` : null, d.blocks?.length ? `blocks ${d.blocks.join(', ')}` : null,
     `asked ${q.created} by ${who(q)}`, d.source ? `source ${d.source}` : null, d.origin ? `options from ${d.origin.file}#${d.origin.section}` : null].filter(Boolean).join(' · ');
   const out = [`### ${q.id} · ${d.title}`, meta];
   if (d.body) out.push('', d.body);
@@ -40,27 +40,28 @@ function questionBlock(q) {
   return out.join('\n');
 }
 
-export function renderQuestions(st) {
+/** laneOf: a record -> the lane it names, as this home types it (records.mjs laneHere) */
+export function renderQuestions(st, laneOf) {
   const qs = ofKind(st, 'question');
   const open = qs.filter(q => q.state === 'open'), answered = qs.filter(q => q.state === 'answered');
   const closed = qs.filter(q => !['open', 'answered'].includes(q.state));
   const out = [HEADER, '# Owner questions', '', `## Open (${open.filter(q => asksOwner(st, q)).length})`];   // answer-pending: one answered here and waiting for its home is listed, not counted
-  for (const q of open) { const s = qShown(st, q); out.push('', questionBlock(q), ...(s.key === q.state ? [] : ['', s.long])); }
+  for (const q of open) { const s = qShown(st, q); out.push('', questionBlock(q, laneOf), ...(s.key === q.state ? [] : ['', s.long])); }
   out.push('', `## Answered, not applied (${answered.length})`);
-  for (const q of answered) out.push('', questionBlock(q));
+  for (const q of answered) out.push('', questionBlock(q, laneOf));
   out.push('', `## Closed (${closed.length})`, '');
   for (const q of closed) out.push(`- ${q.id} · ${q.data.title} - ${closedLine(q)}`);
   return out.join('\n') + '\n';
 }
 
-export function renderDecisions(st) {
+export function renderDecisions(st, laneOf) {
   const out = [HEADER, '# Decisions log', '', '| id | state | date | lane | question | choice | why | cost | source | by | answers | notify |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|'];
   for (const d of ofKind(st, 'decision')) {
     const x = d.data;
     const state = d.state === 'superseded' ? `superseded by ${d.supersede.by}: ${d.supersede.why}`
       : d.state === 'overruled' ? `overruled: ${d.overrule.text}${d.overrule.rework_lane ? ` (rework ${d.overrule.rework_lane})` : ''}` : d.state;
-    out.push('| ' + [d.id, state, d.created, x.lane, x.question, x.choice, x.why, x.cost, x.source, who(d), x.answers, x.notify ? 'FYI' : ''].map(cell).join(' | ') + ' |');
+    out.push('| ' + [d.id, state, d.created, laneOf(d), x.question, x.choice, x.why, x.cost, x.source, who(d), x.answers, x.notify ? 'FYI' : ''].map(cell).join(' | ') + ' |');
   }
   return out.join('\n') + '\n';
 }
@@ -108,7 +109,7 @@ export function renderQueue(st, { evalAfter = null, ready = null } = {}) {
     '', `## Recent ends (${ends.length})`, '', ...ends.map(r => `- ${tag(r)} ${endWord(r)} ${endedAt(r)}`)].join('\n') + '\n';
 }
 
-const RENDER = { questions: renderQuestions, decisions: renderDecisions, directives: renderDirectives };
+const RENDER = { questions: renderQuestions, decisions: renderDecisions, directives: st => renderDirectives(st) };
 export const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 /** the key of a file in a hash file (the drive letter upper-cased): one launcher passes `c:\...` where another passes `C:\...` - two keys
  * for one file made each writer refuse the other's text as a "hand edit" (views frozen, a false Inbox notice) */
@@ -227,10 +228,10 @@ const ASYNC = {
 export const writeViewSet = ({ hashFile, items }, role) => runSteps(guardSteps(hashFile, items, role), SYNC);
 export const writeViewSetAsync = ({ hashFile, items }, role) => runStepsAsync(guardSteps(hashFile, items, role), ASYNC);
 
-/** The records writer supplies its locked fold. Queue publication has its own lock and snapshot. */
-export function recordViewSet(stateDir, st, paths = {}) {
+/** The records writer supplies its locked fold and which lane a record names. Queue publication has its own lock and snapshot. */
+export function recordViewSet(stateDir, st, paths, laneOf) {
   const dir = path.join(stateDir, 'views');
-  const items = Object.entries(RENDER).map(([name, render]) => ({ file: paths[name] || path.join(dir, VIEW_FILES[name]), text: () => render(st) }));
+  const items = Object.entries(RENDER).map(([name, render]) => ({ file: paths[name] || path.join(dir, VIEW_FILES[name]), text: () => render(st, laneOf) }));
   return { hashFile: path.join(dir, 'hashes.json'), items };
 }
 /** META-ROADMAP S1: (re)write ONE generated file under the same hand-edit guard, its hashes in their own file -> written | unchanged | refused */

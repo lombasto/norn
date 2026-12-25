@@ -6,7 +6,7 @@
 //                      one line in place of the rows when no case has a time; the over-time charts from git folded at its head,
 //                      the last merge check (copy-paste in the changed test files) under them
 //   Impact           - which test files cover a source file or a lane's changed files (`norn tests for`), each test file by what it reaches
-//                      and is the sole guard of (per test FILE: imports are file-level), and the sources no test reaches
+//                      and is the sole guard of (per test FILE: imports are file-level), and the sources no importing test was found for
 //   Run time         - the last CI run of main's slowest test files and cases first, then per worker run its wall time vs test time and
 //                      the cache's savings, then the slowest test cases and the outliers
 //                      (past Tukey's fence; slow sometimes = max over 3x the median)
@@ -26,7 +26,7 @@ const runLink = id => `<button class="lnk mono" ${goAttrs({ tab: 'runs', jump: `
 function testsNumbers(d) {
   const gl = (d.git?.points || []).at(-1), al = (d.alerts || []).length, adv = d.advisories, c = d.index ?? gl;
   return [{ n: c ? int(c.tests) : '-', label: d.index ? 'tests' : 'test cases (git)' }, { n: c ? int(c.test_files) : '-', label: d.index ? 'test files' : 'test files (git)' }, { n: gl ? ratio(gl) : '-', label: 'test lines per code line' },
-    al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv ? int(adv.list.length) : '-', label: 'last merge check findings' }];
+    al ? { n: int(al), label: 'alerts: they need you', cls: 'warn' } : { n: adv && adv.suite !== false ? int(adv.list.length) : '-', label: 'last merge check findings' }];
 }
 function testsAlerts(d) {
   const xs = d.alerts || [];
@@ -98,9 +98,9 @@ function testsCase(d, { now } = {}) {
 
 // ---- the last merge check: a MERGE run writes it, a branch that lands by code has none, so its time stands first ----
 function testsAdv(d, { now } = {}) {
-  const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
+  const adv = d.advisories, none = adv?.suite === false, head = `<h3>Last merge check <span class="mute small">${adv ? `${fmtTime(adv.at, now)} · ${adv.head ? esc(adv.head) : 'no commit yet'}${none ? '' : ` ${adv.merge ? 'merged into' : 'vs'} ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s)`} · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
   if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet: a MERGE run writes it (<span class="mono">norn tests check</span>)</p></div>`;
-  return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no finding</p>'}</div>`;
+  return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.places.length ? a.places.map(p => p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : `<p class="mute" style="padding:0 12px">${none ? 'it found no test suite it can read in the project\'s folder: nothing was compared' : 'no finding'}</p>`}</div>`;
 }
 
 // ---- Impact ----
@@ -116,7 +116,7 @@ function testsPick(d, { now } = {}) {
   if (p.error) return form + `<div class="card" id="tests-impact-out">${chip('bad', 'refused')} ${esc(p.error)}</div>`;
   return form + `<div class="tablecard" id="tests-impact-out"><h3>${p.lane ? `Lane ${esc(p.lane)}: ${int(p.files.length)} changed file(s)` : `${int(p.files.length)} file(s)`} → <b>${int(p.tests.length)} test file(s)</b></h3>
     ${p.tests.length ? `<p class="small" style="padding:0 12px">${p.tests.map(t => srcBtn(t, null, t)).join(' ')}</p>` : ''}
-    <ul class="tlist">${p.rows.map(r => `<li><span class="mono">${esc(r.file)}</span> <span class="small mute">${r.tests.length ? `${int(r.tests.length)} test file(s)` : r.known ? 'covered by no test' : 'not in the impact map (a test file, or not run by any test)'}</span></li>`).join('')}</ul>
+    <ul class="tlist">${p.rows.map(r => `<li><span class="mono">${esc(r.file)}</span> <span class="small mute">${r.tests.length ? `${int(r.tests.length)} test file(s)` : r.known ? 'no test found that imports it' : 'not in the impact map (for example a test file, a doc or a new file)'}</span></li>`).join('')}</ul>
     <p class="small mute" style="padding:0 12px">The same answer in a terminal: <span class="mono" style="overflow-wrap:anywhere">${esc(forCmd(d))} ${esc(p.files.join(' '))}</span></p></div>`;
 }
 const IMPACT_COLS = [{ key: 'file', label: 'test file', html: r => srcBtn(r.file, null, r.file) }, { key: 'reaches', label: 'reaches', num: true },
@@ -126,9 +126,9 @@ function testsGuards(d, { now } = {}) {
   if (!d.impact) return '';
   const xs = d.files || [], un = d.uncovered || [];
   return `<div class="tablecard" id="tests-guards"><h3>Test files by what they protect <span class="mute small">impact map at ${esc(d.impact.sha ?? '?')}, ${fmtTime(d.impact.at, now)} · per test file: imports are file-level · sole guard = no other test file reaches it</span></h3>
-    ${xs.length ? fileTable(xs, IMPACT_COLS, { id: 'tests-guard-rows' }) : '<p class="small mute" style="padding:0 12px">no test file reaches a source file</p>'}
-    <details class="tuncov" id="tests-uncovered"${un.length ? '' : ' hidden'}><summary>Not covered by any test: <b>${int(un.length)}</b> source file${un.length === 1 ? '' : 's'}</summary><p class="small">${un.map(s => srcBtn(s, null, s)).join(' ')}</p></details>
-    ${un.length ? '' : '<p class="small mute" style="padding:0 12px">every source file is reached by a test</p>'}</div>`;
+    ${xs.length ? fileTable(xs, IMPACT_COLS, { id: 'tests-guard-rows' }) : '<p class="small mute" style="padding:0 12px">no test found that imports a source file</p>'}
+    <details class="tuncov" id="tests-uncovered"${un.length ? '' : ' hidden'}><summary>No test found that imports ${un.length === 1 ? 'it' : 'them'}: <b>${int(un.length)}</b> source file${un.length === 1 ? '' : 's'}</summary><p class="small mute">Read from the imports in the code, not from a test run. A file that a test starts as a program, or imports from a folder set at run time, can stand here; so can a Rust file with its own tests.</p><p class="small">${un.map(s => srcBtn(s, null, s)).join(' ')}</p></details>
+    ${un.length || !d.impact.covered ? '' : '<p class="small mute" style="padding:0 12px">a test reaches every source file in the map through its imports</p>'}</div>`;
 }
 const testsImpact = (d, ctx) => testsPick(d, ctx) + testsGuards(d, ctx);
 

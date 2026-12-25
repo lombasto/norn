@@ -4,7 +4,7 @@
 // complexity sum); fan-in and fan-out over the code graph (codegraph.mjs, every graph language). The function numbers and their pairing
 // are fnmeasure.mjs's (ESLint's size rules at zero). JS only today: ruff's and clippy's numbers are a follow-up.
 import { gitRun, blobs, diffEntries } from './check.mjs';
-import { areaOf, landings, num, delta } from './loc.mjs';
+import { areaOf, landings, num, delta, againstWords } from './loc.mjs';
 import { classOf } from './classes.mjs';
 import { isJs } from './scan.mjs';
 import { functionsOf, pairDiff, measured, codeLines, measureTexts } from './fnmeasure.mjs';
@@ -152,9 +152,9 @@ export function fanList(repo, ref, { n = 5, state } = {}) {
 }
 
 // ---------- the daily's growth section ----------
-/** { merges (the week's top five by code growth), areas (each area's change and share of the week's growth), hotspots, fan } */
-export function growthOf({ loc, points, hotspots: hs, fan }) {
-  const then = loc.series.length > 7 ? loc.series[loc.series.length - 8] : loc.series[0], ch = a => (loc.areas[a]?.code || 0) - (then?.areas[a]?.code || 0);
+/** { merges (the week's top five by code growth), areas (each area's change since then, weekAgo's point, and its share of the week's growth), hotspots, fan } */
+export function growthOf({ loc, then, points, hotspots: hs, fan }) {
+  const ch = a => (loc.areas[a]?.code || 0) - (then?.areas[a]?.code || 0);
   const names = [...new Set([...Object.keys(loc.areas), ...Object.keys(then?.areas || {})])], grew = names.reduce((s, a) => s + Math.max(0, ch(a)), 0);
   const areas = names.filter(a => ch(a)).map(a => ({ area: a, code: loc.areas[a]?.code || 0, then: then?.areas[a]?.code || 0, share: grew && ch(a) > 0 ? ch(a) / grew : 0 })).sort((a, b) => (b.code - b.then) - (a.code - a.then));
   return { since: then?.day ?? null, merges: topMerges(points.filter(p => !then || p.day > then.day)), areas, hotspots: hs, fan };
@@ -162,7 +162,7 @@ export function growthOf({ loc, points, hotspots: hs, fan }) {
 /** the markdown lines of growthOf's result ({ error }: the section says it could not run) */
 export function renderGrowth(g) {
   if (g.error) return ['## Growth: could not run', '', g.error, ''];
-  const L = [`## Growth: the five merges that grew the code most in 7 d (since ${g.since ?? '-'})`, ''];
+  const L = [`## Growth: the five merges that grew the code most in 7 d${g.since ? ` (since the end of ${g.since})` : ''}`, ''];
   g.merges.forEach((p, i) => L.push(`${i + 1}. \`${p.sha.slice(0, 7)}\` ${p.branch} code ${sign(p.code_net)}, tests ${sign(p.tests_net)}${movesWords(p.moves) ? `, ${movesWords(p.moves)}` : ''}${p.item ? ` (${p.item})` : ''}: ${p.subject.slice(0, 80)}`));
   if (!g.merges.length) L.push('No merge on main in 7 d.');
   L.push('', '| area | code | 7 d | share of the growth |', '|---|---:|---:|---:|', ...g.areas.map(a => `| ${a.area} | ${num(a.code)} | ${delta(a.code, a.then)} | ${Math.round(100 * a.share)} % |`));
@@ -177,8 +177,8 @@ export function renderGrowth(g) {
 /** a landing's moves in words ('' = none, or not measured) */
 const movesWords = m => (!m ? '' : [[m.new, 'new over a cap'], [m.crossed, 'crossed a cap'], [m.grew, 'over a cap grew'], [m.file, `file over ${num(FILE_CAP.lines)} grew`]].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', '));
 /**
- * RM-42 S2: the daily's Structure section from { now (structurePoint of today, null = nothing to measure), then: { day, point } | null (the series' point 7 days
- * back), top (treeNumbers' top), points (the landing points of 7 days) } or { error }: the numbers with their change, the five functions
+ * RM-42 S2: the daily's Structure section from { now (structurePoint of today, null = nothing to measure), then: { day, point } | null (the numbers at weekAgo's
+ * commit), top (treeNumbers' top), points (the landing points of 7 days) } or { error }: the numbers with their change, the five functions
  * and files with the most excess, the merges that added a function over a cap. It prints numbers; nothing holds by them.
  */
 export function renderStructure(s) {
@@ -189,7 +189,7 @@ export function renderStructure(s) {
   const rows = [['functions', n.functions, b.functions], ['over a cap (any)', n.over_any, b.over_any], ...Object.keys(CAPS).map(m => [`over ${m} ${CAPS[m]}`, n.over[m], b.over[m]]),
     ['summed excess over the caps', n.excess, b.excess], [`files over ${num(FILE_CAP.lines)} code lines`, n.files_over.length, b.files_over.length]];
   const ratio = (x, y) => (Number.isFinite(x) && Number.isFinite(y) ? `${x >= y ? '+' : ''}${(x - y).toFixed(2)}` : '');
-  return ['', `## Structure: functions over a cap, their excess, files over the file cap (at ${n.sha.slice(0, 7)}; the change is against ${then?.day ?? '-'})`, '',
+  return ['', `## Structure: functions over a cap, their excess, files over the file cap (at ${n.sha.slice(0, 7)}; ${againstWords(then)})`, '',
     '| number | now | 7 d |', '|---|---:|---:|', ...rows.map(([w, x, y]) => `| ${w} | ${num(x)} | ${Number.isFinite(y) ? sign(x - y) : ''} |`),
     `| test lines per code line | ${n.tests_per_code?.toFixed(2) ?? 'n/a'} | ${ratio(n.tests_per_code, b.tests_per_code)} |`, '', ...structureLists(s)];
 }

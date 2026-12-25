@@ -24,7 +24,7 @@ import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { meterDelta, loadMeter } from '../../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { copyAtMainA } from '../../lib/slop/runend.mjs';
-import { lintersFiles } from '../../lib/slop/linters.mjs';
+import { lintersFiles, lintersView } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/atomic.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
@@ -118,7 +118,7 @@ export default cx => {
     if (!GUARD_PARTS.includes(name)) throw unknownPart(name);
     const g = await guardOf(p, { ask: name !== 'header' });
     if (name === 'header') return guardHead(g);
-    if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // slop-rules-ui S1: the rule table, for this part only
+    if (name === 'rules') Object.assign(g, await ruleRows(p, g));   // slop-rules-ui S1: the rule table, for this part only
     if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
@@ -127,13 +127,13 @@ export default cx => {
   // findings and waivers, a model rule's thumbs (the precision guardOf read). The same reads as `norn slop rules` (lib/slop/cli.mjs), so
   // both print the same rows; checks.jsonl is followed in memory (lib/slop/store.mjs), as the voice rows' logs are
   // S3: rulefiles = the store as the page shows it (lib/slop/rulestore.mjs storeView): the hand-edit notices, each rule's history; the
-  // table rows stay the CLI's
-  async function ruleRows(p, precision) {
+  // table rows stay the CLI's. linters: the pinned tools' own rules by the level this project gives them
+  async function ruleRows(p, { precision, rows }) {
     const [checks] = await logRows(slopLogs(p.state).slice(0, 1));
     await primeStore(p.state, p.project_dir);
     // S4: the copy at main's tip (async git), so a row says what the PR job runs, as the CLI's does
     const copy = p.project_dir && p.root ? await copyAtMainA(p.root, { main: p.deliverables?.main, remote: p.deliverables?.remote }) : null;
-    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision, copy }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }) };
+    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision, copy }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }), linters: lintersView(rows, { rules: effectiveRules({ projectDir: p.project_dir }) }) };
   }
   // slop-rules-ui S3 (RM-39): Slop > Rules' store acts - found (the first run: every rule file as it is), accept (a hand edit of one file:
   // its difference) and undo (one decision's change of one rule, back through overridePlan, the switch's writer). Each is ONE decision

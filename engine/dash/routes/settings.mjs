@@ -17,6 +17,7 @@ import { homeOf as homeIdOf } from '../../lib/records.mjs';
 import { hbPath, STALE_MS } from '../../lib/heartbeat.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../../lib/share.mjs';
 import { executorExtra } from '../../lib/executors.mjs';
+import { scopeDefault } from '../../lib/scope.mjs';
 import { onClaudeCap } from '../../lib/capacity.mjs';
 import { loadCatalogue, loadCatalogueA, listNames, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../../lib/models.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../../lib/notify.mjs';
@@ -32,7 +33,7 @@ export default cx => {
   // settings-models S4: the catalogue of the project's state home (its live lists), read on fs.promises by the Settings GET (catalogueOf)
   const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
   const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
-  const exExtra = p => ({ ...executorExtra(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
+  const exExtra = p => ({ ...executorExtra(p), own: scopeDefault(p), project: p, projects: cx.projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
   // fair-slots item 8c: the Claude pool per registered project (reserved, ceiling = its shares; using = its running
   // runs on the Claude cap with a fresh heartbeat; queued = its queued ones on it), on fs.promises: no sync read in a GET (DEC-338,
   // tests/dash-async-census)
@@ -290,8 +291,8 @@ export default cx => {
       try { prof = getProfile(String(profile.name)); } catch (e) { throw fail(400, e.message); }
       values = profileChanges(prof, { ...profileFor(p, s), cost: profile.cost });
     }
-    const asked = changes; changes = floorChanges(s.view, changes, exExtra(p)).changes;   // the worker floor: raises ride in the same save
-    const updated = applySettings(s.view, changes, exExtra(p)), next = onlyChanged(s.view, changes, updated), parts = split(next), written = [];
+    const asked = changes, x = exExtra(p); changes = floorChanges(s.view, changes, x).changes;   // the worker floor: raises ride in the same save
+    const updated = applySettings(s.view, changes, x), next = onlyChanged(s.view, changes, updated, x), parts = split(next), written = [];
     if (await writeBudgetAsync(o.budgetFile, s.budget, next)) written.push(o.budgetFile);
     // GAP-2: a budget change reaches the runs already queued by itself - the queue fill reads the budget in force (runs.mjs liveBudget)
     if (JSON.stringify(parts.policy) !== JSON.stringify(s.proj.policy ?? {})) { await cx.writeProject(p.file, JSON.stringify({ ...s.proj, policy: parts.policy }, null, 2) + '\n'); written.push(p.file); }

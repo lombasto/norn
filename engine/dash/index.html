@@ -468,7 +468,7 @@ const chatView = createChatView({ get, ctx: () => ({ prose: proseKeys(C), saniti
 // own feed (GET /api/home) and hands it to the same chatView (side / status / filter); its "/" menu is home.mjs slashMenu. X2b: its "..."
 // head is home.mjs chatHead (cwindow.mjs), its picker's buttons go through pickNow / pickDirty below. M1b: its head's switcher shows another
 // project's controller (cwin.shows); open re-points the one conversation to it, and the page stays where it is
-const cwin = createWindow({ open: p => { if (chatView.project !== p) chatView.open(p).catch(e => err('Chat failed: ' + e.message)); cwStream(p); }, chat: chatView.root, last: () => chatView.last, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
+const cwin = createWindow({ open: p => { if (chatView.project !== p) chatView.open(p).catch(e => err('Chat failed: ' + e.message)); cwStream(p); }, chat: chatView.root, last: () => chatView.last, lastAt: () => chatView.lastAt, top: () => ($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0),
   view: chatView, home: p => get(`/api/home?project=${encodeURIComponent(p)}`), menu: slashMenu, fail: e => err('The controller window could not read its feed: ' + e.message), headDrawn: () => pickDirty(),
   stop: () => post('/api/chat/interrupt', { project: chatView.project }).then(() => err('')).catch(e => err('Not stopped: ' + e.message)),
   // X2d: under all projects Needs you and Resolved are every project's (the Inbox's route reads all); Now and Orders are one project's (inboxPanel says so)

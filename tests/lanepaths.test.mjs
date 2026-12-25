@@ -15,7 +15,7 @@ import { followerPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { lanePathsFile } from '../engine/lib/lanestate.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
-import { loadMqWhy, noteMqWhy } from '../engine/lib/mqwhy.mjs';
+import { loadMqWhy, noteMqWhy, unpushedWhy } from '../engine/lib/mqwhy.mjs';
 import { landLane } from '../engine/bin/cmd/lanes.mjs';
 import { checksAnswer } from './helpers/gh-checks.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -56,7 +56,7 @@ const fakeGh = () => { const calls = []; const gh = args => { calls.push(args); 
 
 test('a DONE end pushes its branch and starts the merge queue pass that opens its PR, with no tick; the tick then finds nothing to do', () => {
   const r = rig(), a = r.lane('a', 2), b = r.lane('b', 1), mq = spawns();
-  noteMqWhy(r.state, { [a.branch]: { tip: a.head, kind: 'unpushed', why: `not pushed at ${a.head.slice(0, 7)}: the tick's path to main pushes it` } });
+  noteMqWhy(r.state, { [a.branch]: { tip: a.head, kind: 'unpushed', why: unpushedWhy(a.head) } });
   const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 2 * H, spawnMergeq: mq });
   assert.equal(r.onOrigin(a.branch), a.head, 'the end pushed the lane branch');
   assert.equal(loadMqWhy(r.state)[a.branch], undefined, 'the queue left it as not pushed: its row said so for up to 43 min after the push, until the next pass');
@@ -82,6 +82,17 @@ test('a home that only opens PRs: the end opens the lane\'s PR itself (followerP
   assert.deepEqual(sweep.map(x => x.lane), ['other'], 'the sweep opens only what no end did');
   assert.ok(!gh.calls.slice(n).some(x => x.includes('lane/a')), 'no gh call for the lane the end took to its PR');
   assert.equal(o.branch, 'lane/other');
+});
+
+// the pass says a result once, in the tick's log; the command, asked again by hand, then said "nothing on its path to main" of a lane whose PR is open, and of one GitHub had refused (25 December)
+test('a home that only opens PRs: asked again, norn lane land says the PR it opened, or why there is none, and the tick\'s pass stays silent', () => {
+  const r = rig(), [, b] = ['a', 'b'].map(n => r.lane(n, 1)), no = args => (args[1] === 'create' ? { code: 1, out: '', err: 'GraphQL: too many pull requests' } : fakeGh()(args));
+  const land = (lane, gh) => landLane(r.project, r.state, { lane, leader: { leader: false, why: 'merge leader is a' }, git: ghGit(), gh, door: null, spawnMergeq: spawns() }), gh = fakeGh(), first = land('a', gh).at(-1), n = gh.calls.length;
+  assert.match(first, /^a: PR OPENED /); assert.deepEqual(land('a', gh), ['a: PR OPENED https://github.com/o/r/pull/7: lane/a -> o/r main']); assert.equal(gh.calls.length, n, 'its note says it: no gh call');
+  const refused = land('b', no).at(-1); assert.match(refused, /^b: NOT OPENED lane\/b: .*too many pull requests/); assert.deepEqual(land('b', no), [refused]);
+  assert.deepEqual(followerPrs(r.project, r.state, { git: ghGit(), gh: no, door: null }), []);
+  rec(r.state, { kind: 'deliverable', ev: 'refuse', id: Object.values(loadDeliverables(r.state)).find(d => d.data.lane === 'b').id, by: 'controller', data: { tip: b.head, why: 'not this' } });
+  const held = land('b', no); assert.match(held[0], /^b: NOT OPENED lane\/b: .*not this/); assert.deepEqual(land('b', no), held);
 });
 
 test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step, and says the tick\'s words', () => {
@@ -142,6 +153,30 @@ test('a DONE run\'s end on a lane with an open PR pushes its new commit to that 
   const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 4 * H, spawnMergeq: mq });
   assert.equal(r.onOrigin(a.branch), f.head, 'the fix commit is on the PR\'s branch');
   assert.equal(lines[0], `path to main L:a: pushed - pushed lane/a ${f.head.slice(0, 7)} (2 commit(s) of ${f.run})`);
+});
+
+// 24 December: with the fetch that drops the names GitHub no longer has, a branch somebody deleted there (its pull request closed without a merge) was pushed again at every tick
+test('a lane branch deleted on GitHub at the tip the walk had pushed is not pushed again, and that is said once; a new commit on it is new work', () => {
+  const r = rig(), a = r.lane('a', 1), at = h => tickPaths(r.state, { project: r.project, now: T0 + h * H }).map(x => [x.act, x.note]), row = () => { const { state, why } = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.a; return [state, why]; };
+  assert.deepEqual(at(2).map(x => x[0]), ['pushed']); assert.equal(r.onOrigin(a.branch), a.head);
+  g(r.origin, 'branch', '-D', a.branch); g(r.repo, 'fetch', '-q', '--prune', 'origin');
+  const gone = 'lane/a was deleted on GitHub: Norn does not push it again (push it by hand if it is still to land)';
+  assert.deepEqual([at(3), at(4), row(), r.onOrigin(a.branch)], [[['stuck', gone]], [], ['stuck', gone], null]);
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'a', now: T0 + 4 * H, spawnMergeq: spawns() }), [`path to main L:a: stuck - ${gone}`], 'asked by hand it said "nothing on its path to main"');
+  const f = later(r, a, 1, T0 + 5 * H);
+  assert.deepEqual([at(7).map(x => x[0]), r.onOrigin(a.branch), row()[0]], [['pushed'], f.head, 'pr']);
+});
+
+test('"was deleted on GitHub" is said of the branch that was there, not of another one at its commit, nor where git keeps no name of it (a clone that fetches main only)', () => {
+  const r = rig(), a = r.lane('a', 1), at = h => tickPaths(r.state, { project: r.project, now: T0 + h * H }).map(x => x.act);
+  assert.deepEqual(at(2), ['pushed']);
+  g(a.wt, 'switch', '-q', '-c', 'lane/a-new');
+  const run = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'S2', worktree: a.wt, base: a.head } }, T0 + 3 * H).id;
+  rec(r.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'lane/a-new', head: a.head } }, T0 + 4 * H);
+  assert.deepEqual([at(5)[0], r.onOrigin('lane/a-new')], ['pushed', a.head]);
+  const m = rig(), b = m.lane('b', 1), on = h => tickPaths(m.state, { project: m.project, now: T0 + h * H }).map(x => x.note).join();
+  g(m.repo, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+  assert.deepEqual([on(2), on(3)].filter(x => /deleted/.test(x)), []); assert.equal(m.onOrigin(b.branch), b.head);
 });
 
 for (const requeue of [false, true]) test(`the tick pushes the DONE commit after the next stage is ${requeue ? 're-queued' : 'withdrawn'}`, () => {

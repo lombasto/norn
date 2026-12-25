@@ -12,7 +12,8 @@ import { diffBlock } from '../diffview.mjs';
 const G_TAB = { context: 'Context', tests: 'Tests', spend: 'Spend', runs: 'Runs', docs: 'Docs', slop: 'Slop' };
 const G_SEV = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
 // RM-43: a second-voice row is rated here (thumbs: the finding is right / wrong), not fixed; its quote is the added line it read
-export const voiceThumbs = r => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="1" aria-label="right" title="Rate this finding right: it teaches the second voice; nothing else changes">&#128077; right</button> <button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="0" aria-label="wrong" title="Rate this finding wrong: it teaches the second voice; nothing else changes">&#128078; wrong</button>`;
+// (a rating is read by lib/slop/host.mjs alone: voicePrecision counts it, voiceFindings leaves the rated row out)
+export const voiceThumbs = r => [[1, 'right', '&#128077;'], [0, 'wrong', '&#128078;']].map(([up, word, icon]) => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="${up}" aria-label="${word}" title="Rate this finding ${word}: it counts for how often this rule is right (Rules view), and the row leaves the list and its count; the second voice does not read it">${icon} ${word}</button>`).join(' ');
 const shortPath = p => String(p).replace(/\\/g, '/').split('/').slice(-2).join('/');
 // doc-findings-view S2: a row names every place it has (the list answer caps them at 12: places_n keeps the count); a file place is a
 // link that opens Docs at that file and line with the finding pinned (S3: &find=, its lines lit, the bar walks its places); a record place
@@ -159,12 +160,12 @@ const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-labe
 // row carries the second voice's precision from the thumbs (RM-43: it was a card of its own). S2: each row's Change is the switch (data-act
 // slop-rule: POST /api/guarantor with the owner's why) - on / watch / off and the level; the server writes one decision, then overrides.json.
 const VOICE_SUGGEST = { BLOCK: ['ok', 'may go to BLOCK'], TREND: ['warn', 'drop to TREND'] };
-const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Change sets a rule here: on, watch (it reports, never holds) or off, and its level; each change asks your reason and is a decision. History lists those decisions per rule; Undo puts a change back, as a new decision. A rule file edited outside Norn says so on its rows until you Accept the edit. Here means this machine: a change and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
+const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Its level is the one its findings get; brackets name the kinds of finding with another level, and the languages in whose files it only watches. A rule that is on and fails while it runs holds the merge whatever its level; a model rule does not, a growth rule only at BLOCK. Change sets a rule here: on, watch (it reports, never holds) or off, and its level, which is then the level of every finding of the rule; each change asks your reason and is a decision. History lists those decisions per rule; Undo puts a change back, as a new decision. A rule file edited outside Norn says so on its rows until you Accept the edit. Here means this machine: a change and a project rule (P-) hold only here; the PR job runs the built-in files, or the project\'s slop-rules.json at main where it has one, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated its row says that it may go to BLOCK, under 50 % that it should drop to TREND; the level is yours to change.</div></details>';
 const RULE_STATE = { on: 'ok', watch: 'idle', off: 'parked' };
 const RULE_LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];   // lib/slop/check.mjs LEVELS (a page module loads no node code)
-// a row's Change: the other two states, then the other levels (its state kept); data-from / data-was are what the row shows (stale: 409)
+// a row's Change: the other two states, then each level some finding of the rule does not have (its state kept), and from a level set here back to a file with more than one; data-from / data-was are what the row shows (stale: 409)
 const ruleSet = r => { const btn = (to, label, level) => `<button class="lnk small" data-act="slop-rule" data-id="${esc(r.id)}" data-from="${esc(r.state)}" data-was="${esc(r.level)}" data-to="${esc(to)}"${level ? ` data-level="${esc(level)}"` : ''}>${esc(label)}</button>`;
-  return `<details class="srule-set small"><summary>Change</summary>${['on', 'watch', 'off'].filter(s => s !== r.state).map(s => btn(s, s === 'on' ? 'switch on' : s === 'watch' ? 'watch only' : 'switch off')).join(' ')} · ${RULE_LEVELS.filter(l => l !== r.level).map(l => btn(r.state, l, l)).join(' ')}</details>`; };
+  return `<details class="srule-set small"><summary>Change</summary>${['on', 'watch', 'off'].filter(s => s !== r.state).map(s => btn(s, s === 'on' ? 'switch on' : s === 'watch' ? 'watch only' : 'switch off')).join(' ')} · ${RULE_LEVELS.filter(l => RULE_LEVELS.some(x => x !== l && r.level.includes(x))).map(l => btn(r.state, l, l)).join(' ')}${r.patch.includes('level') && !RULE_LEVELS.includes(r.base) ? ' ' + btn(r.state, "the file's own levels", 'none') : ''}</details>`; };
 // S3 (lib/slop/rulestore.mjs): a rule file edited by hand says so on its rows with the day (Accept: one decision with the difference); a
 // row opens its history - each decision in order, who, before -> after, why - with Undo on a change (data-act slop-store, POST
 // /api/slop/rules); before the first run one Record as found. F = the part's files (storeView)
@@ -189,13 +190,13 @@ function rulesTable(rows = [], F = null) {
   if (!rows.length) return '';
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length).length;
   const row = r => `<tr id="slop-rule-${esc(r.id)}"${r.patch.length ? ' class="patched"' : ''}><td><b class="mono">${esc(r.id)}</b> ${esc(r.title)} <span class="small mute">${esc(r.kind)} · ${esc(r.source)}</span></td>
-    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleEdited(r, F)}${ruleSet(r)}${ruleHist(r, F)}</td>
+    <td>${chip(RULE_STATE[r.state], r.here)}${r.levels === r.here ? '' : ` <span class="small">${esc(r.levels)}</span>`}${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleEdited(r, F)}${ruleSet(r)}${ruleHist(r, F)}</td>
     <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
   return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3>${storeLine(rows, F)}<div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }
 // NORN-DASH-1123 item 8: the Linters section of the Rules view (lib/slop/linters.mjs) - per tool its pinned version, lock and the rules that
 // run it, its own rules by level ('*' = every other rule), the open findings per rule and the could-not-run findings with their why
-const LINT_LV = { BLOCK: 'bad', WARN: 'warn', shadow: 'idle' };
+const LINT_LV = { BLOCK: 'bad', WARN: 'warn', TREND: 'idle', LIST: 'idle', shadow: 'idle' };
 const lintNames = xs => xs.map(x => (x === '*' ? '<i>every other rule (*)</i>' : `<span class="mono">${esc(x)}</span>`)).join(' ');
 function lintersCard(L, px) {
   if (!L?.tools?.length) return '';

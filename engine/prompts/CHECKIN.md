@@ -206,8 +206,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 - A `clean-up` row says when the first removals begin (`META clean` lists them): nothing to do, name it in the ledger line for the owner.
 - Finished work reaches a PR by code: when a lane's last work run ended DONE with commits not on main, the tick pushes them and queues
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
-  commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage
-  the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
+  commits, a refused push or merge-brief, a branch deleted on GitHub, a merge step that ended without landing it): act on it THIS pass -
+  fix the cause and stage the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
 - A `landing` row is work on its way to main that waits for you: a pull request with red checks (queue the lane's fix run), held for your verdict
   (accept or refuse it), a draft (look, then mark it ready) or closed (reopen, park or drop it), or a merge held up by what the row names (files
   nobody committed, a conflict or a slop block with no run queued for it, a merge step that did not land it): fix the cause as on an `off-main` row.

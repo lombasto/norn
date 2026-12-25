@@ -224,6 +224,7 @@ test('queueSkips: the landing\'s word on a row wins, else its update\'s conflict
   const rows = ['a', 'b', 'c', 'd'].map((x, i) => ({ id: `DLV-${i + 1}`, branch: `feat/${x}`, tip: x.repeat(7) })), up = (id, action, why) => ({ id, action, why });
   const s = queueSkips({ rows }, { updates: [up('DLV-1', 'conflict', 'w'), up('DLV-2', 'skip', 'not pushed: w'), up('DLV-3', 'conflict', 'w'), up('DLV-4', 'updated', 'w')], land: { 'feat/c': null } });
   assert.deepEqual(Object.entries(s).map(([b, x]) => [b, x?.kind ?? null]), [['feat/a', 'conflict'], ['feat/b', 'unpushed'], ['feat/c', null]]);
+  assert.equal(s['feat/b'].why, "not pushed at bbbbbbb: the tick's path to main pushes it, or the lane's line says why not");
 });
 
 test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300) + dlv_h; the queue sorts by it', () => {

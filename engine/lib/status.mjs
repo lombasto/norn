@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
-import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
-import { laneWorld, lanesState, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
+import { loadState, homeOf, laneHere } from './records.mjs';
+import { laneWorld, lanesState, heldReplies, heldReplyLine, queueOfWalk, roadmapLeft, stateLine } from './lanestate.mjs';
 import { lanePolicy } from './lifecycle.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
@@ -245,10 +245,10 @@ function runCountsSection(o, B, items, now, staleMs) {
 }
 
 function recordLines(st, items, dirs, state, now) {
-  const day = 24 * 3600000;
+  const day = 24 * 3600000, home = homeOf(state);
   const recs = [
-    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
-    ...heldReplies(st.items, now.getTime(), homeOf(state)?.bare_home).map(heldReplyLine),
+    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${laneHere(i, home, st.items) ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
+    ...heldReplies(st.items, now.getTime(), home).map(heldReplyLine),
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.park?.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.role !== 'helper')
@@ -265,7 +265,7 @@ function recordLines(st, items, dirs, state, now) {
 function topKeysLine(o, B, now, items) {
   const u = usageWeek([{ project: o.project, items, dlvs: [] }], { now: now.getTime(), week: true, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null, projectsDir: o.projectsDir, money: true, sessions: homeSessions(o.state) });
   const top = u.models.filter(m => m.usd > 0).sort((a, b) => b.usd - a.usd).slice(0, 3).map(m => `${m.key.label ?? '-'}${m.key.effort ? ' ' + m.key.effort : ''} ${usd(m.usd)}`);
-  return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}: ${top.join(', ') || 'none priced'} (norn usage ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
+  return `- top keys ${u.window === 'week' ? 'this week' : 'last 7 days'}, this project: ${top.join(', ') || 'none priced'} (norn usage ${o.project ? `--project ${o.project}` : `--state "${o.state}"`} ${u.window === 'week' ? '--week ' : ''}--by model for the rest)`;
 }
 /** the trailing 2 h rate against the cap (o: the spend sources accountSpend reads) -> { winStart, winUsd, hours, rate (null: not measured),
  *  cap, measured, api, over }. over is the measured verdict: a rate lift (ratelift.mjs) never changes it, only what it holds */
