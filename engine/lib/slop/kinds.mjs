@@ -54,8 +54,8 @@ const subLevel = (rule, sub, toolLevel) => ({ sub, level: rule.levels?.[sub] ?? 
 const TESTS_ONLY = 'tests-only export';
 /** the kinds of finding a rule's data gives a level or a watch by name, '*' (every other one) first: a lint rule's sub-rules, K4's test-only exports */
 export const kindsOf = rule => [...new Set(['*', ...Object.keys(rule.levels || {}), ...(rule.shadow_rules || [])]), ...(rule.tests_level ? [TESTS_ONLY] : [])];
-/** the languages whose files a rule that holds a merge only watches (its shadow_langs) | null */
-export const watchedIn = rule => (rule.level === 'BLOCK' && !rule.shadow && rule.shadow_langs?.length ? rule.shadow_langs : null);
+/** the languages whose files a rule that is on only watches (its shadow_langs) | null */
+export const watchedIn = rule => (!rule.shadow && rule.shadow_langs?.length ? rule.shadow_langs : null);
 /** what the findings of each kind get, by the same reading as the detectors -> [{ sub, level, shadow }] */
 export const kindLevels = (rule, kinds = kindsOf(rule)) => kinds.map(k => (k === TESTS_ONLY ? { sub: k, level: rule.tests_level, shadow: false } : subLevel(rule, k)));
 export function lint(rule, ctx) {

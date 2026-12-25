@@ -58,13 +58,13 @@ test('row 2b: a rule that gives its kinds of finding levels of their own says th
   assert.deepEqual(pick('LR'), all('BLOCK (no-evidence WARN)'));
   // 24 December: ten rules read BLOCK alone in a project of Python and Rust, whose files they only watch
   const k4 = 'BLOCK (tests-only export WARN, watch in py, rs, ts)'; assert.deepEqual(pick('K4'), ['BLOCK (tests-only export WARN)', 'BLOCK (tests-only export WARN)', k4, k4]);
-  assert.deepEqual([pick('K2'), pick('K19')], [['BLOCK', 'BLOCK', 'BLOCK (watch in py, rs, ts)', 'BLOCK (watch in py, rs, ts)'], all('WARN')], 'a finding at WARN holds nothing in any language');
+  assert.deepEqual([pick('K2'), pick('K19')], ['BLOCK', 'WARN'].map(l => [l, l, `${l} (watch in py, rs, ts)`, `${l} (watch in py, rs, ts)`]), 'at any level: the door and the merge\'s report leave out what a rule only watches');
   assert.deepEqual(pick('LJ').slice(0, 3), all('WARN (8 kinds BLOCK)').slice(1));
   assert.match(rows.get('LJ').levels, /^WARN \(no-unused-vars, .*no-console, .*parse, config-changed BLOCK\)$/);
   const line = (id, patch, copy = null) => { const d = mkTmp('slop-2b-'); putIn(d, { 'rules/slop/overrides.json': JSON.stringify({ [id]: patch }) }); return byId(ruleTable({ projectDir: d, copy })).get(id).levels; };
   assert.equal(line('LR', { level: 'WARN' }), 'BLOCK (no-evidence WARN) built-in, WARN here, BLOCK (no-evidence WARN) on the PR job');
   assert.equal(line('LR', { level: 'WARN' }, renderRulesCopy({ LR: { level: 'WARN' } }, {})), 'BLOCK (no-evidence WARN) built-in, WARN here, WARN on the PR job', 'the published copy carries it');
-  assert.equal(line('K4', { level: 'TREND' }), `${k4} built-in, TREND here, ${k4} on the PR job`, 'an export only tests use too');
+  assert.equal(line('K4', { level: 'TREND' }), `${k4} built-in, TREND (watch in py, rs, ts) here, ${k4} on the PR job`, 'an export only tests use too');
   assert.equal(line('K4', { shadow: true }), `${k4} built-in, BLOCK (tests-only export WARN) watch here, ${k4} on the PR job`);
   assert.equal(line('K2', { params: { shadow_langs: ['ts'] } }), 'BLOCK (watch in py, rs, ts) built-in, BLOCK (watch in ts) here, BLOCK (watch in py, rs, ts) on the PR job', 'two languages promoted here');
   assert.match(line('LJ', { level: 'WARN' }), /^WARN \(no-unused-vars, .*config-changed BLOCK\) built-in, WARN here, WARN \(8 kinds BLOCK\) on the PR job$/);
@@ -269,6 +269,7 @@ test('S2: each row of Slop > Rules carries its Change - the other states and lev
   assert.deepEqual(['LR', 'LP', 'K2', 'LJ', 'K1'].map(id => [id, ...offers(id)]), [['LR', 'BLOCK', 'WARN', 'TREND', 'LIST'], ['LP', 'WARN', 'TREND', 'LIST'], ['K2', 'WARN', 'TREND', 'LIST'], ['LJ', 'BLOCK', 'TREND', 'LIST', 'none'], ['K1', 'BLOCK', 'TREND', 'LIST']]);
   assert.match(row('LJ'), /data-level="none">the file&#39;s own levels</);
   assert.match(all, /Its level is the one its findings get; brackets name the kinds of finding with another level, and the languages in whose files it only watches\./, 'the table\'s help reads the brackets');
+  assert.match(all, /A rule that is on and fails while it runs holds the merge whatever its level; a model rule does not, a growth rule only at BLOCK\./, 'as check.mjs couldNotRun');
   assert.deepEqual(['K2', 'LR'].map(id => row(id).replace(/<details[^]*/, '').replace(/^[^]*<\/td>/, '').replace(/<[^>]+>/g, '').trim()), ['BLOCK (watch in py, rs, ts)', 'BLOCK (no-evidence WARN)'], 'an unpatched row says its level once');
 });
 

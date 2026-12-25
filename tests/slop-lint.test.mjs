@@ -157,6 +157,9 @@ test('LP: a [tool.ruff] edit is LP/config-changed; a file ruff cannot parse is L
   const r = slopCheck({ repo, base: 'main', rules: [LP], tool: recorded({ base: [], head: [bad] }) });
   assert.deepEqual(r.blocks.map(b => [b.rule, b.file, b.level]).sort(), [['LP/config-changed', 'pkg/pyproject.toml', 'BLOCK'], ['LP/parse', 'pkg/src/pkg/a.py', 'BLOCK']]);
   assert.equal(explainOf('LP/F401').fix, `${LP.explain.fix} (ruff: https://docs.astral.sh/ruff/rules/ (F401))`);
+  // a level set for the project is that of every finding of the rule: this one stayed BLOCK and held the merge, while the table said WARN
+  const d = mkTmp('meta-slop-lint-proj-'), at = level => { put(d, { 'rules/slop/overrides.json': JSON.stringify({ LP: { level } }) }); const x = slopCheck({ repo, base: 'main', rules: effectiveRules({ projectDir: d }).filter(y => y.id === 'LP'), tool: recorded({ base: [], head: [bad] }) }); return [x.findings.map(f => f.level).join(), x.blocks.length]; };
+  assert.deepEqual([at('WARN'), at('TREND')], [['WARN,WARN', 0], ['TREND,TREND', 0]]);
 });
 
 test('LR: the head\'s clippy log at {git}/norn/clippy/<head>.log names a touched file: LR/<lint> (BLOCK); a diagnostic on an untouched file is not the branch\'s; no log is LR/no-evidence (WARN)', () => {

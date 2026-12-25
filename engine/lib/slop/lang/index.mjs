@@ -15,7 +15,7 @@ const BY_EXT = { mjs: js, cjs: js, js, ts, cts: ts, mts: ts, tsx: ts, py, pyi: p
 export const packOf = f => (CARGO.test(f) ? rs : BY_EXT[/\.(\w+)$/.exec(f)?.[1]] || null);
 /** the packs by id: the keys an ast rule's `match` may use */
 export const PACKS = { js, ts, py, rs };
-/** a lint tool's { parse, doc?, configOf, configs?, run?, fromFile? } (run: a project tool; ESLint runs from Norn's pinned tool set; fromFile: SARIF, a rule's own file per side) */
+/** a lint tool's { parse, unparsed? (it names a file that does not parse: the kind PARSE), doc?, configOf, configs?, run?, fromFile? } (run: a project tool; ESLint runs from Norn's pinned tool set; fromFile: SARIF, a rule's own file per side) */
 export const LINTERS = { eslint: js.ESLINT, ruff: py.RUFF, clippy: rs.CLIPPY, sarif: SARIF };
 
 /** the pack whose lexer reads a file's source (Cargo.toml is the Rust pack's, but TOML), or null */
