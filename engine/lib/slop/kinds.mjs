@@ -1,5 +1,5 @@
 // SloppaChoppa stage C (RM-45; audit REPORT sec. 3 rows 1, 3, 4, 7 and sec. 6): the engine-only detectors - dup (K9), exports
-// (K4), refs (R2), the dependency lock of `imports` (K20), companion (K27), hotpath (HP1), growth (G1-G3) - the ONE lint run per tool behind the
+// (K4), refs (R2), the dependency lock of `imports` (K20), companion (K27), hotpath (HP1), growth (G1-G4) - the ONE lint run per tool behind the
 // kind lint, and the ONE ast-grep scan behind the kind ast (slop-langs SPEC 3.4). Each is
 // (rule, ctx) -> { head: [finding], base: [finding] | null } as check.mjs's DETECT table; ctx carries git, the texts, the trees
 // and the file filter, so this module imports nothing of check.mjs (growth reads the measure through fnmeasure.mjs, pure on texts).
@@ -13,6 +13,7 @@ import { graphAt, symbols, defsByHash, references, callers } from '../codegraph.
 import { CODE, classify, exportsOf, helpers, isJs, isReason, lineAt, lineText, norm, usesOf } from './scan.mjs';
 import { measured, pairDiff, codeLines } from './fnmeasure.mjs';
 import { classOf } from './classes.mjs';
+import { parseReady } from '../ready.mjs';
 
 const SIDE_KEY = { head: 'path', base: 'old' };
 /** the diff's entries a rule reads on one side: [{ e, file (that side's path), text }] */
@@ -521,14 +522,17 @@ export function hotpath(rule, ctx) {
   return { head: [...cand.filter(c => c.edges <= (base.whole.get(c.start) ?? Infinity)).map(out), ...reads], base: base.chains.map(out) };
 }
 
-// ---------- growth (G1-G3, RM-42 S3): the measure's numbers as rules ----------
+// ---------- growth (G1-G4, RM-42 S3): the measure's numbers as rules ----------
 // The shadow ratchet lines of SloppaChoppa 2 S4 were printed on 60 % of merges and held none (PLAN section 2): what is left of them
 // is three narrow rules, each a number the branch makes, so they are stored, counted, waivable and replayed like every other rule.
-// `measure` picks the number (function | file | branch), `threshold` (and the file cap's `grew`) are the params a project may patch.
+// G4 came with the chops (chop.mjs).
+// `measure` picks the number (function | file | branch | chop), `threshold` (and the file cap's `grew`) are the params a project may patch.
 // A finding is new by its own diff (base null): born or crossing is a change of this branch, never a count a base can share.
 const N = new Intl.NumberFormat('en-US');
 const textLines = t => (t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0);   // git numstat's count, so G3 says the size line's number
 const codeEntry = (rule, ctx, e) => e.status !== 'D' && classOf(e.path) === 'code' && ctx.inFiles(rule, e.path);
+// the branch's net lines of code: git numstat's added minus deleted, the size line's code number
+const netCode = (rule, ctx) => ctx.entries.filter(e => classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)).reduce((s, e) => s + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)), 0);
 const GROWTH = {
   // G1: a function born at the threshold or climbing to it (base under it), complexity only; every touched JS code file is measured,
   // so a function moved out of another file pairs with its old self there (pairDiff) and is not "born". A giant that grows is in the series.
@@ -552,8 +556,13 @@ const GROWTH = {
   }),
   // G3: the branch's net code lines (the size line's code number) past the threshold: one finding of the branch, file '*'
   branch: (rule, ctx) => {
-    const net = ctx.entries.filter(e => classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)).reduce((s, e) => s + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)), 0);
+    const net = netCode(rule, ctx);
     return net > rule.threshold ? [{ file: '*', line: 0, msg: `the branch adds code +${N.format(net)} net lines (past ${N.format(rule.threshold)}): the size line names its areas`, snippet: 'branch net code lines' }] : [];
+  },
+  // G4: a chop (the run's brief has a `Chop:` line) that takes out less than `threshold` net lines of code. A door and a hand check have no brief: this rule is `norn done`'s
+  chop: (rule, ctx) => {
+    const net = ctx.brief && parseReady(ctx.brief).chop ? netCode(rule, ctx) : -Infinity;
+    return net > -rule.threshold ? [{ file: '*', line: 0, msg: `the brief is a chop, and the branch changes the code by ${net > 0 ? '+' : ''}${N.format(net)} net lines: a chop takes out ${N.format(rule.threshold)} or more`, snippet: 'chop that does not shrink the code' }] : [];
   },
 };
 export const GROWTH_MEASURES = Object.keys(GROWTH);

@@ -1,4 +1,4 @@
-// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | answer | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
+// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | answer | loc | sweep | daily | chop | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
 // switch, level, exclude). Code only, no model; every write goes through hostWrite, a rule's patch (and S4: its published copy) through check.mjs overridePlan after its decision.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,13 +16,16 @@ import { locReport, formatLoc } from './loc.mjs';
 import { readGrowth, growthLimit, growthWords } from './growth.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { dailyReport } from './daily.mjs';
+import { CHOP, chopsOf, chopOnItsWay, chopWait, lookForChop, skipChop, startChop, dailyChop } from './chop.mjs';
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
+import { metaCli } from '../checkins.mjs';
+import { META_BIN } from '../rustbin.mjs';
 
-export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | answer <id> --why W | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
-  + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L | none] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; answer: you wrote the code and a finding of the second voice is wrong or the code must stay so - one sentence why, for the pull request, and it is not asked again on this branch; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
-const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], answer: ['why'], loc: ['since', 'json!'], sweep: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
+export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | answer <id> --why W | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | chop [--start | --skip W] | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
+  + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L | none] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE] | chop [--start | --skip W] [--target KEY] [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
+  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; answer: you wrote the code and a finding of the second voice is wrong or the code must stay so - one sentence why, for the pull request, and it is not asked again on this branch; chop: the next piece of old slop to take out, found by code, and what keeps it from starting by itself; --start opens its lane and queues its run, --skip leaves it alone for ' + CHOP.quiet_days + ' days and names the one after it, both only while the target is still KEY when --target gives one (exit 3: it is another one now, or the chop before it is still on its way); fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
+const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], answer: ['why'], loc: ['since', 'json!'], sweep: ['json!'], daily: [], chop: ['start!', 'skip', 'target', 'as'], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
   const spec = [...(FLAGS[verb] || []), 'project', 'state', 'repo'], f = {};
@@ -98,8 +101,23 @@ function ruleCmd(f, project, state, { env, out, err }) {
   return 0;
 }
 
-/** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
-export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null } = {}) {
+/** `norn slop chop`: the next target and what holds it; --start and --skip act on it (the Slop page's two buttons are this command too) */
+function chopCmd(f, p, state, { env, out, err, cli }) {
+  const no = w => { err(`refused: ${w}`); return 3; }, by = f.as || env.META_ROLE || 'owner', on = f.start && chopOnItsWay(state, chopsOf(state).started);
+  if (on) return no(`one at a time: ${on.lane} is still on its way`);
+  const look = lookForChop(p, state), t = look.target, next = l => (l.target ? `next: ${l.target.words}` : 'no target');
+  if ((f.start || f.skip) && (!t || (f.target ?? t.key) !== t.key)) return no(next(look));
+  if (f.start) { const r = startChop(p, state, look, { by, cli }); if (!r.run) return no(r.why); out(`${r.lane}: queued (${r.run}): ${t.words}`); return 0; }
+  if (f.skip) { const after = skipChop(state, look, { why: f.skip.trim(), by }); out(`left alone for ${CHOP.quiet_days} days: ${t.words}`); out(next(after)); return 0; }
+  out(next(look));
+  for (const l of t?.facts ?? []) out(`  ${l}`);
+  for (const w of look.why) out(`could not look: ${w}`);
+  if (t) out(chopWait(state, p.policy, chopsOf(state).started) ?? 'it starts at the next daily report; now: norn slop chop --start');
+  return 0;
+}
+
+/** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named), cli: the Norn CLI a chop's run is queued through } */
+export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null, cli = metaCli(META_BIN) } = {}) {
   const verb = argv[0];
   let f;
   try {
@@ -110,6 +128,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     if (verb === 'replay' && f.ratings && !f.budget) throw new Error('--ratings goes with --budget');
     if (verb === 'rule' && !f.rule) throw new Error('rule wants <id> (a built-in id or P-<name>) and --to, --level or --exclude');
     if (verb === 'rule' && !f.why) throw new Error('--why is required: the decision that changes a rule keeps your reason');
+    if (verb === 'chop' && f.skip !== undefined && (f.start || !f.skip.trim())) throw new Error('chop wants --start or --skip "<why this one stays>", not both');
     if (verb === 'replay' && !(f.rule && f.as)) throw new Error('replay wants <rule> --as <ids,...> (the new form: rule or sub-rule ids, LJ/no-console)');
   }
   catch (e) { return fail(err, e.message, SLOP_USAGE); }
@@ -156,7 +175,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     // A partial CI check must not clear this branch's machine holds.
     if (state && !f.diff && !f.ci) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.result.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
-    // S4: the size line (RM-42 S3: a branch past its lines, a function born over the threshold, a file over the cap are the rules G1-G3, among the findings)
+    // S4: the size line (RM-42 S3: a branch past its lines, a function born over the threshold, a file over the cap are the rules G1-G3, among the findings; G4 needs the brief of a run: `norn done` checks it)
     const open = blocks.filter(b => !b.waived), size = sizeOfNumstat(gitRun(repo, ['diff', '--numstat', '-z', '-M', c.result.base, c.result.head]));
     if (f.json) out(JSON.stringify({ branch: c.branch, ...c.result, blocks, size }, null, 1));
     else {
@@ -184,7 +203,12 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     if (!state) { err('error: daily needs --project / --state (it writes the report there)'); return 2; }
     const r = dailyReport({ repo: repoOf(), state, own, main: project?.deliverables?.main, remote: project?.deliverables?.remote, projectDir: project?.project_dir });
     out(`slop daily: ${r.line} -> ${r.file}`);
+    if (project?.file) out(dailyChop({ ...project, state }, state, { cli }));
     return 0;
+  }
+  if (verb === 'chop') {
+    if (!project?.file || !state) { err('error: chop needs --project (it reads its main and opens a lane in it)'); return 2; }
+    return chopCmd(f, { ...project, state }, state, { env, out, err, cli });
   }
   if (verb === 'rules') return rulesCmd(f, project, state, out);
   if (verb === 'rule') return ruleCmd(f, project, state, { env, out, err });

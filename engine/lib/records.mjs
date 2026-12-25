@@ -72,7 +72,7 @@ export const KINDS = {
     revoke: { from: ['active'], to: 'revoked', roles: OWNER },
   } },
   lane: { prefix: 'L:', file: 'records', events: {
-    create: { from: null, to: 'active', roles: [...CK, ...OWNER] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task)
+    create: { from: null, to: 'active', roles: [...CK, ...OWNER, 'tick'] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task); the tick a chop's (slop/chop.mjs)
     park: { from: ['active'], to: 'parked', roles: CK },
     unpark: { from: ['parked'], to: 'active', roles: [...CK, 'launcher'] },   // launcher: only for the stage that overtook the park (check below, reopens)
     done: { from: ['active', 'parked'], to: 'done', roles: CK },

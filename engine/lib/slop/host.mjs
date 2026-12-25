@@ -11,6 +11,8 @@
 //   REPORT.md + report.json - the daily report, its one digest line and the main it read to; daily.started / daily.missed - a daily start, the ones that wrote nothing
 //   answers.jsonl one line per finding of the second voice its author answered instead of fixing { fp, rule, file, line, branch, run, why, at } (the last one counts)
 //   outcomes.jsonl one line per finding the run end acted on { at, branch, lane, run, head, fix, rule, fp, file, line, action } (S1c: autofix | reverted | resume)
+//   chops.jsonl  the chops (chop.mjs), one line per act { at, ev }: next { target { kind, key, words } | null, sha, why, refused? } (the last look), start { kind, key, words, lane, run, by }, skip { kind, key, words, why, by }
+//   growth.json  main's last week of growth, the tick's (growth.mjs writes it by itself: the queue walk loads that module, not this one)
 // Waivers are records (WVR-n, waivers.jsonl; waivers.mjs, and their committed copy slop-waivers.json); a block is open while no active waiver covers it.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,12 +40,15 @@ const checksFile = state => path.join(slopDir(state), 'checks.jsonl');
 const answersFile = state => path.join(slopDir(state), 'answers.jsonl');
 const outcomesFile = state => path.join(slopDir(state), 'outcomes.jsonl');
 const landingsFile = state => path.join(slopDir(state), 'landings.jsonl');
+const chopsFile = state => path.join(slopDir(state), 'chops.jsonl');
 
 export const slopHolds = state => readJ(holdsFile(state), {});
 export const slopReport = state => readJ(path.join(slopDir(state), 'report.json'), null);
 export const slopSeries = state => readJ(path.join(slopDir(state), 'series.json'), { days: {} });
 /** S4: the stored landing points, oldest first */
 export const slopLandings = state => jsonLines(readText(landingsFile(state)));
+/** the rows of chops.jsonl, oldest first (chop.mjs chopsOf reads them) */
+export const slopChops = state => jsonLines(readText(chopsFile(state)));
 
 /** the blocks no active waiver covers */
 export const unwaived = (state, blocks, { now = Date.now() } = {}) => { const ws = activeWaivers(state, now); return blocks.filter(b => !ws.some(w => covers(w, b))); };
@@ -178,6 +183,7 @@ function writeLandings(state, points, rebuild) {
  *         these points (RM-42 S2: the stored points measured again from git, each with its moves)
  *  outcome { branch, lane?, run?, head (the unfixed head), fix? (the autofix commit), action, findings } -> one line per finding in
  *         outcomes.jsonl; a class this switches off is said ONCE on the digest's slop line (report.json; the next daily replaces it) -> { off }
+ *  chop   { row } -> one line in chops.jsonl
  */
 export function hostWrite(state, payload) {
   if (payload.type === 'check') {
@@ -214,6 +220,7 @@ export function hostWrite(state, payload) {
     return { file: path.join(dir, 'REPORT.md') };
   }
   if (payload.type === 'landings') return writeLandings(state, payload.points, !!payload.rebuild);
+  if (payload.type === 'chop') { fs.mkdirSync(slopDir(state), { recursive: true }); return appendLines(chopsFile(state), [{ at: new Date().toISOString(), ...payload.row }]); }
   if (payload.type === 'outcome') {
     const was = fixOff(state), at = new Date().toISOString();
     fs.mkdirSync(slopDir(state), { recursive: true });

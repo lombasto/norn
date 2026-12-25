@@ -48,7 +48,7 @@ Plan and land work:
   norn speed                        worker speed: tok/s, the wall split (model, tests, build, git, agent, lock waits, tools, idle) by workers running, the lock verdict
   norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict
   norn tests                        the test files: run them through the result cache, which ones cover a file, their cases and times, the merge check, CI's results
-  norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the daily report
+  norn slop                         SloppaChoppa: check a branch, fix, the rule list (rules), line counts, the daily report, the next chop
   norn code                         the code history (per tracked file lines, growth, churn, fan-in) and import-graph map: the Code page's data
   norn deliverables                follow finished work to main and to an install
   norn mergeq                      the merge queue of finished branches

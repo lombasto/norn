@@ -285,7 +285,7 @@ export function fixtureFault(rule) {
       g('init', '-q', '-b', 'main'); put(fx.base); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'fx');
       for (const f of Object.keys(fx.base || {})) if (!(f in (fx.head || {}))) fs.rmSync(path.join(repo, f));
       put(fx.head); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'head');
-      return slopCheck({ repo, base: 'main', rules: [{ ...rule, enabled: true }], tool: () => null }).findings.filter(f => f.new);
+      return slopCheck({ repo, base: 'main', rules: [{ ...rule, enabled: true }], tool: () => null, brief: fx.brief ?? null }).findings.filter(f => f.new);
     } finally { fs.rmSync(repo, { recursive: true, force: true }); }
   };
   const hit = run(rule.fixture.hit), unrun = hit.find(f => f.unrun);

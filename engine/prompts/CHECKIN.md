@@ -34,6 +34,8 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
 - GROWTH LIMIT (a queued run's term `growth:`): main gained more lines of code in 7 days than policy.slop.growth_per_week, so a run that would
   add new code waits. It starts by itself when older work leaves the 7 days or when code is removed: do not re-queue it or change its brief to
   get past. A repair and a removal still start: `Fix:` or `Chop:` in the brief (sec. 3), never on a feature.
+- A CHOP (a lane `chop-<n>-...`, opened by the daily report or by the owner): one run takes one piece of old slop out, and the lane has no next
+  stage. An end `kept: <why>` changed nothing and needs nothing.
 - Mail for role:controller (digest row 14, DEC-a-581): every pass, `META mail check --to role:controller` takes the
   controller's mail older than policy.mail.checkin_take_min (15 min; younger mail is refused, left for the controller). Act on each
   within these rules (a ruling, a reply by `META mail send --to <its from>`, an owner question), then `META mail ack MAIL-n`.

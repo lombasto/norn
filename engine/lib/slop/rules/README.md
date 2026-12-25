@@ -278,7 +278,7 @@ a hook or a shared variable is no finding either. A helper call that does not ta
 function of the file, a name imported from a `help` / `support` / `fixture` / `common` / `util` / `conftest` module, a test argument,
 a `fn` of the test's module or a `*test*` / `*util*` path).
 
-## Growth (G1, G2, G3)
+## Growth (G1 to G4)
 
 RM-42 S3: the shadow ratchet lines `norn slop check` printed (a function, file or excess "ratchet" line on 60 % of merges, stored nowhere,
 holding nothing) are three rules of kind `growth`, stored, counted, waivable and replayed like every other rule. S4: the owner's
@@ -291,6 +291,7 @@ run is a finding at the rule's own level.
 | G1 | WARN | a function this branch adds at complexity `threshold` or more, or takes there from under it; the message names its largest nested block. Complexity only, JavaScript only (the measure run is ESLint's size rules at zero, so G1 is a tool rule: `noToolRules` and `norn slop fixtures` treat it as one). A function moved from another file of the diff pairs with its old self (`pairDiff`) and is not new. | 30 |
 | G2 | BLOCK | a code file that crosses `threshold` non-blank lines, or grows by more than `grew` while over it | 1,500, grew 20 |
 | G3 | WARN | a branch whose net code lines (the size line's code number: tests, docs, config apart) pass `threshold`; one finding, file `*` | 600 |
+| G4 | BLOCK | a chop (its brief has a `Chop:` line, `chop.mjs`) that takes out fewer net code lines than `threshold`; one finding, file `*`. Only `norn done` has the brief: at a door and in `norn slop check` the rule finds nothing | 1 |
 
 A function or file already over that grows a little is not a finding: the daily keeps the standing numbers per day (`series.json`
 `structure`, Slop > By age) and counts each landing's moves (new, crossed, grew, file). The size line is a plain line with no WARN word.
