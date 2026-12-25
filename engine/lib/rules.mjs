@@ -23,7 +23,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
-import { frontOf, proseLines, pointsTo } from './instrchecks.mjs';
+import { frontOf, proseLines, pointsTo, looseIn } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -54,6 +54,7 @@ const clean = l => l.replace(/<!--[\s\S]*?-->/g, '').replace(/^\s*(?:[-*+]|\d+[.
 // the declared home: the root instruction files first, then rules, prompts, skills / agents, user files, memory, directives last
 const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, prompt: 3, agent: 4, skill: 4, user: 5, memory: 6, 'memory-topic': 7, directive: 8 };
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
+const LOOSE_RANK = 4.5;   // a file of the checkout that its git does not hold: after all it holds, before the user's own files
 export const STATES = ['prose', 'repeated', 'enforced', 'retired'];
 const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)', REG_SOURCE = 'PLAN-HOMES s.2 (the register is the one index)';
 // a repeat cluster names a rule line ("it is line N of F, and still broken") only at this content-word Jaccard or above (and >= 3
@@ -82,15 +83,17 @@ export function ruleLines(rows, items = {}) {
   return out.filter(x => x.text.length >= 8);
 }
 
+const runs = t => { const ws = words(t); return new Set(ws.slice(5).map((_, k) => ws.slice(k, k + 6).join(' '))); };
+const alike = (a, b) => a.size >= 4 && b.size >= 4 && jac(a, b).j >= 0.7;
 /** the same rule in several lines: a shared 6-word run, or >= 70 % of the content words (>= 4 each) -> groups of line indexes. A directive counts by what the owner said:
  *  four different orders were "the same rule in 4 places" by the header they were relayed with */
 function groups(lines) {
   const parent = lines.map((_, i) => i), find = i => (parent[i] === i ? i : (parent[i] = find(parent[i]))), join = (a, b) => { parent[find(a)] = find(b); };
   const sh = new Map(), said = lines.map(l => l.said ?? l.text), cs = said.map(content);
-  said.forEach((t, i) => { const ws = words(t); for (let k = 0; k + 6 <= ws.length; k++) { const key = ws.slice(k, k + 6).join(' '); if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
+  said.forEach((t, i) => { for (const key of runs(t)) { if (sh.has(key)) join(i, sh.get(key)); else sh.set(key, i); } });
   const byWord = new Map();
   cs.forEach((c, i) => { if (c.size >= 4) for (const x of c) { if (!byWord.has(x)) byWord.set(x, []); byWord.get(x).push(i); } });
-  cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && jac(c, cs[k]).j >= 0.7) join(i, k); } });
+  cs.forEach((c, i) => { if (c.size < 4) return; const seen = new Set(); for (const x of c) for (const k of byWord.get(x)) if (k > i && !seen.has(k)) { seen.add(k); if (find(k) !== find(i) && alike(c, cs[k])) join(i, k); } });
   const g = new Map();
   lines.forEach((_, i) => { const r = find(i); if (!g.has(r)) g.set(r, []); g.get(r).push(i); });
   return [...g.values()];
@@ -327,9 +330,9 @@ const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, q
 /**
  * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, budget (the machine's), items, hints (lint: missing-path /
  * unknown-command), home, files (git ls-files of the repo, relative), remember (store the ids for "retired"), now, tracked (a path ->
- * was it ever in git history; default onceTracked) }
+ * was it ever in git history; default onceTracked), loose (instrchecks.mjs looseIn: a file its git does not hold) }. Its bound (not in the stored view): boundLines
  */
-export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
+export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked, loose = looseIn(p) } = {}) {
   const E = enforcers(p, { home, files }), iso = new Date(now).toISOString(), R = registerScan(p, files);
   const lines = ruleLines(rows, items).filter(l => rowFor(R, l) || !proseFor(R, l));
   const rules = [], adv = [], taken = new Set();
@@ -339,8 +342,9 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
   const regRule = (x, g, found) => ({ register: { class: x.w.class, guarantor: x.w.guarantor ?? null, how: x.w.how ?? null, on: g.on, ids: g.ids }, ...(found && found.kind !== 'prose' ? { found } : {}) });
   const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
   const gens = generatedLines(merged(budget, p.policy), executorExtra(p));   // as a Save of Settings writes them
+  const order = l => (loose(l.path) ? LOOSE_RANK : rank(l));
   for (const ix of groups(lines)) {
-    const all = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
+    const all = ix.map(i => lines[i]).sort((a, b) => order(a) - order(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
     // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
     const x = R?.rows ? all.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
     if (x) { taken.add(x.w.id); const i = all.findIndex(l => rowFor(R, l) === x); all.unshift(...all.splice(i, 1)); }
@@ -365,7 +369,7 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
     if (homes.length > 1 && !e.policy && !dead.length) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
       places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
-      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
+      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `${loose(homes[0].path) ? `git does not hold ${name(homes[0].path)}: put the rule in a file that it holds` : `keep it in ${name(homes[0].path)}`}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim', kind: 'call', ways: ['Name what enforces it', 'Drop the claim'] } }));
@@ -438,7 +442,13 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     try { atomicWrite(file, JSON.stringify({ at: iso, rules: keep, retired, cards }), { dir: true }); } catch { /* a read-only state: the ledger still shows, retired waits for a writable scan */ }
   }
   const counts = Object.fromEntries(STATES.map(s => [s, rules.filter(r => r.state === s).length]));
-  return { rules, counts, advisories: adv, cards, folders };
+  return Object.defineProperty({ rules, counts, advisories: adv, cards, folders }, 'bound', { value: boundLines(lines, (R?.rows || []).filter(x => x.s && gOf(x.w).on).map(x => x.w.text)), enumerable: false });
+}
+/** the lines ("<path>:<line>") whose every "never" sentence is one of quotes, the rules a register row binds to a check that is on, or the same rule in other words: check 19 asks for nothing there */
+function boundLines(lines, quotes) {
+  const same = (q, s) => { const own = runs(s); return covers(q, s) || [...runs(q)].some(k => own.has(k)) || alike(content(q), content(s)); }, ok = new Set(), open = new Set();
+  for (const l of lines) for (const s of sentences(l.raw).filter(x => /\bnever\b/i.test(x.text))) (quotes.some(q => same(q, s.text)) ? ok : open).add(`${lc(l.path)}:${l.line}`);
+  return new Set([...ok].filter(k => !open.has(k)));
 }
 /**
  * the directive that asked for a card (its approval) -> { id, state, at } or null. A card's id is a hash of its cluster's first
@@ -475,11 +485,6 @@ export async function enforceCardsAsync(state, items = {}) {
 /** the directive an approval writes: the check-in turns it into a task brief (Norn installs nothing itself) */
 export const approvalText = c => (c.fold ? `Fold (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix.patch).slice(0, 1500)} - run these supersedes; no brief needed.`
   : `Enforce (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix?.patch || '').slice(0, 1500)} - write a task brief that adds it, red-first, and retire the prose line once it lands.`);
-/** the lines ("<path>:<line>") at which a register row binds a rule to a check that is on, less those that say another "never" with none: check 19 asks for nothing there */
-export function boundLines(rules) {
-  const at = f => new Set(rules.filter(r => r.state !== 'retired' && f(r)).flatMap(r => r.homes.map(h => `${lc(h.path)}:${h.line}`))), open = at(r => !r.register?.on && /\bnever\b/i.test(r.text));
-  return new Set([...at(r => r.register?.on)].filter(k => !open.has(k)));
-}
 /** per row id: { total, prose, repeated, enforced } (the chips on the Instructions rows; a rule counts on every row it sits in) */
 export function rowCounts(rules) {
   const m = new Map();

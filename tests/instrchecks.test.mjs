@@ -12,7 +12,7 @@ import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
 import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
-import { whoLoads } from '../engine/dash/docparts.mjs';
+import { whoLoads } from '../engine/lib/instrwords.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { TIERS } from '../engine/lib/advisory.mjs';
@@ -151,10 +151,26 @@ test('checks 6 and 11: of a CLAUDE.md in git and an AGENTS.md that is not, the s
   for (const n of ['AGENTS.md', 'CLAUDE.md']) w(path.join(repo, n), `# ${n}\nRule: ${RULE}.\n`);
   w(path.join(repo, '.gitignore'), '/AGENTS.md\n'); w(path.join(mem, 'MEMORY.md'), `- Notes: ${RULE}\n`); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'rules');
   const [[id, ...twin], [, ...line]] = said(), two = 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources';
-  assert.deepEqual(twin, [`${two}. AGENTS.md is not in git: a new lane worktree, CI and other clones do not get it`, 'delete AGENTS.md once CLAUDE.md has every rule of it that still applies, or put AGENTS.md in git first']);
+  assert.deepEqual(twin, [`${two}. AGENTS.md is not in git: a new lane worktree, CI and other clones do not get it`, 'give CLAUDE.md each rule that only AGENTS.md has and that still applies; then delete AGENTS.md by hand, or put it in git']);
   assert.deepEqual(line, ['MEMORY.md:1 restates CLAUDE.md:2', 'keep the rule in CLAUDE.md; let the memory line point to it']);
   git(repo, 'add', '-f', 'AGENTS.md');
   assert.deepEqual(said(), [[id, two, 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines'], [said()[1][0], 'MEMORY.md:1 restates AGENTS.md:2', 'keep the rule in AGENTS.md; let the memory line point to it']]);
+  git(repo, 'rm', '-q', '--cached', 'AGENTS.md'); w(path.join(repo, 'CLAUDE.md'), '# CLAUDE.md\n'); w(path.join(repo, 'CLAUDE.local.md'), 'Mine.\n');
+  assert.deepEqual(said()[1].slice(1), ['MEMORY.md:1 restates AGENTS.md:2', 'git does not hold AGENTS.md: put the rule in a file that it holds; let the memory line point to that']);
+  const f = () => staticChecks(discover(p, { home, git: false }), { project: p, home });
+  assert.equal(by(f(), 7).find(x => /shadows AGENTS\.md/.test(x.why)).fix.action, 'move shared lines into a file that git holds (it does not hold AGENTS.md); keep only personal ones here');
+  fs.rmSync(path.join(repo, 'AGENTS.md'));   // the advice followed: check 12 asked for the file back, in a project whose git ignores it
+  assert.deepEqual([...by(f(), 11), ...by(f(), 12)], []);
+  w(path.join(repo, '.gitignore'), ''); assert.equal(by(f(), 12).length, 1);
+});
+
+// "Run only the covering tests, see CLAUDE.md" is a copy with a pointer behind it, and was passed over; a pointer by its whole path or as a link was called a copy
+test('check 6 reads what a memory line says itself: the heading a pointer quotes is no copy, however it names the file; the rule in the line\'s own words is one, also with "see <file>" behind it', () => {
+  const { p, repo, home, mem } = fx(), at = `${fwd(repo)}/AGENTS.md`, copies = p1 => by(staticChecks(discover(p, { home, git: false }), { project: p, home }), 6).filter(x => fwd(x.places[0].file).endsWith('/points.md')).map(x => x.places[0].line - p1);
+  const lines = [`Notes: see AGENTS.md, "${RULE}".`, `Notes: see ${at}, "${RULE}".`, `Notes: see \`${at.replace(/\//g, '\\')}\`, "${RULE}".`, `Notes: see [AGENTS.md](${at}), "${RULE}".`, `Notes: see [${RULE}](AGENTS.md).`, `You must know this: see AGENTS.md, "${RULE}".`,
+    `${RULE}, see AGENTS.md.`, `The owner: "${RULE}".`, `The owner: "${RULE}", see other.md.`];
+  w(path.join(mem, 'points.md'), ['---', 'type: project', 'modified: 2026-11-01', '---', ...lines, ''].join('\n'));
+  assert.deepEqual(copies(4), [7, 8, 9]);
 });
 
 test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, never a hook value)', () => {
@@ -192,9 +208,16 @@ test('checks 16 and 17 leave out an indented example under a list item, but no n
 test('check 17: a closed lane named in brackets is where a rule comes from, no finding, also where the bracket goes over the line; at a line that names one outside, neither way gives up a rule', () => {
   const { p, repo, home, items } = fx();
   w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Wait for a task you started: its run ends with no result (old-lane-7 RUN-296 (the second), 2026-11-19). Record the result.', '- Never leave a lock behind (one held the merges for an hour,',
-    '  old-lane-7 RUN-9), and say who holds it.', '- Rebase on old-lane-7 first (it is long).', ''].join('\n'));
+    '  old-lane-7 RUN-9), and say who holds it.', '- Rebase on old-lane-7 first (it is long).', '- Merge in two steps: a) old-lane-7, b) the rest.', '- Say it once (it was told', '  to old-lane-7 and', '  its merge run), then stop.', '- A bracket that nobody closes (as here', '- hides no line after it: old-lane-7.', ''].join('\n'));
   const xs = by(staticChecks(discover(p, { home, git: false }), { project: p, home, items }), 17).filter(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md'));
-  assert.deepEqual(xs.map(x => [x.places[0].line, x.fix.action, x.fix.ways]), [[5, "take the lane's name out, or move the line to the lane's notes if it is only about that lane", ["Take the lane's name out", 'Move it: it is only about that lane']]]);
+  assert.deepEqual(xs.map(x => [x.places[0].line, x.fix.action, x.fix.ways]), [5, 6, 11].map(n => [n, "take the lane's name out, or move the line to the lane's notes if it is only about that lane", ["Take the lane's name out", 'Move it: it is only about that lane']]));
+});
+
+// "13 never line(s): bind the rule with a hook" counted a line that only says where the rule stands
+test('check 19 counts no line whose only "never" is the heading a pointer quotes', () => {
+  const { p, repo, home } = fx();
+  w(path.join(repo, 'AGENTS.md'), ['# Agents', '- Settings folders when testing: see sub/CLAUDE.md, "Never read or write the real settings folders".', '- Never touch them by hand: see sub/CLAUDE.md, "Settings folders".', '- The owner said "never do that again".', ''].join('\n'));
+  assert.deepEqual(by(staticChecks(discover(p, { home, git: false }), { project: p, home }), 19).find(x => fwd(x.places[0].file).endsWith('/repo/AGENTS.md')).places.map(x => x.line), [3, 4]);
 });
 
 test('home checks 24-28 (H2): a rule in a note, a note no index names, an @-imported note, a misplaced nested rule, nested delivery not measured', () => {
@@ -267,10 +290,30 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
 
 // "memory loaded by check-ins, chat": the chat works in the project's state folder, which lay in another repository's checkout, and all its sessions held that one's index
 test('the managed line names the chat among those that load the project\'s memory only where its work folder, the state, is in the project\'s own repository', () => {
-  const { p, home, repo } = fx(), said = state => { fs.mkdirSync(state, { recursive: true }); const v = instructionsView({ ...p, state }, { home, git: false, standing: null, ages: false });
-    return [renderTab('context', { ...v, sub: 'checks' }, {}).match(/memory loaded by ([^]*?)<div/)[1].replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").trim(), formatInstructions(v).match(/; memory: (.*)/)[1], whoLoads(v.rows.find(r => r.kind === 'memory'))]; };
-  assert.deepEqual(said(path.join(repo, 'state', 'kestrel')), ['check-ins, chat (off: workers, merge runs)', 'worker off, merge off, checkin on, chat on', 'every Claude session with memory on']);
-  assert.deepEqual(said(p.state), ["check-ins (off: workers, merge runs; the chat loads another folder's)", "worker off, merge off, checkin on, chat on (another folder's)", 'every Claude session with memory on except the chat']);
+  const { p, home, repo, mem } = fx(), said = state => { fs.mkdirSync(state, { recursive: true }); const v = instructionsView({ ...p, state }, { home, git: false, standing: null, ages: false });
+    return [renderTab('context', { ...v, sub: 'checks' }, {}).match(/memory loaded by ([^]*?)<div/)[1].replace(/<[^>]+>/g, '').replace(/&#39;/g, "'").trim(), formatInstructions(v).match(/; memory: (.*)/)[1], v.rows.filter(r => r.kind === 'memory').map(r => [whoLoads(r), !!r.some_roles].join('; some roles: '))[0]]; };
+  assert.deepEqual(said(path.join(repo, 'state', 'kestrel')), ['check-ins, chat (off: workers, merge runs)', 'worker off, merge off, checkin on, chat on', 'every Claude session with memory on; some roles: true']);
+  const other = ['check-ins (off: workers, merge runs; not the chat: it works in another folder)', 'worker off, merge off, checkin on, chat on (in another folder)', 'every Claude session with memory on except the chat; some roles: true'];
+  assert.deepEqual(said(p.state), other);
+  fs.rmSync(mem, { recursive: true }); assert.deepEqual(said(p.state), [...other.slice(0, 2), undefined], 'a project with no memory yet: the chat would not get it either');
+});
+
+// an empty MEMORY.md took the findings on the topic files beside it along: no session can find those, and nothing said so
+test('an empty MEMORY.md is listed, with its findings, while topic files stand beside it; alone it is in no list', () => {
+  const { p, home, mem } = fx(); w(path.join(mem, 'MEMORY.md'), '');
+  const rows = () => discover(p, { home, git: false }), listed = () => rows().filter(r => /^memory/.test(r.kind)).map(r => r.name).sort();
+  assert.deepEqual(listed(), ['MEMORY.md', 'norn-paused-2026-11-09.md', 'ok.md', 'orphan.md']);
+  assert.deepEqual(by(staticChecks(rows(), { project: p, home }), 4).map(x => x.why), ['norn-paused-2026-11-09.md', 'ok.md', 'orphan.md'].map(n => `topic file ${n} is in no index`));
+  for (const n of listed().slice(1)) fs.rmSync(path.join(mem, n)); assert.deepEqual(listed(), []);
+});
+
+// the pages said "every full check-in; opened by 362 worker runs in 30 d" and "with memory on except the chat", the command "check-ins" and "every session"
+test('norn instructions says who loads a file in the words of the pages, and which worker runs opened it', () => {
+  const { p, home } = fx(); w(path.join(p.project_dir, 'rules', 'RULES.md'), '# Rules\n');
+  const v = instructionsView({ ...p, rules_read_whole: [path.join(p.project_dir, 'rules', 'RULES.md')] }, { home, git: false, standing: null, ages: false }), line = re => formatInstructions(v).split('\n').find(l => re.test(l)).replace(/ {2,}/g, '|').split('|');
+  v.rows.find(r => r.name === 'RULES.md').worker_opens = { n: 362, days: 30 };
+  assert.equal(line(/MEMORY\.md$/)[0], 'every Claude session with memory on except the chat');
+  const rules = line(/RULES\.md/); assert.deepEqual([rules[0], rules.at(-1).split('/').at(-1)], ['every full check-in', 'RULES.md (opened by 362 worker runs in 30 d)']);
 });
 
 // META-TEND P1-VISUAL (REPORT 5.3 views 2, 3, 5): the shared stack / bars widgets and the three pictures on real view data

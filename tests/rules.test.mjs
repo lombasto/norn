@@ -16,6 +16,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { rulesPart, docsList, guarantorsPart } from '../engine/dash/docparts.mjs';
 import { insPart } from '../engine/dash/insparts.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { memoryDir } from '../engine/lib/instrchecks.mjs';
 
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -369,15 +370,29 @@ test('a rule held by the scope guard reads enforced in a project in a subfolder 
 });
 
 // "2 never line(s) name no hook, deny rule, test or gate: bind the rule" stood at two lines that the register had bound for weeks, one to a hook that had stopped 8 commands
-test('check 19 leaves out a "never" line that a register row binds to a check that is on, and its copy in another file; it counts one whose check only watches, and a long line with another "never" that nothing holds', () => {
+test('check 19 leaves out a "never" line that a register row binds to a check that is on, and its copy in another file; it counts one whose check only watches, and a line, long or short, with another "never" that nothing holds', () => {
   const g = ids => ({ class: 'mechanical', guarantor: { kind: 'hook', ids } }), rows = [{ id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', ...g(['PH-no-stash']) }, { id: 'D-tag', source: 'AGENTS.md', text: 'Never push a tag from a lane.', ...g(['H-tests-direct']) }];
-  const f = withRegister(rows, `- Never use git stash in a run.\n- Never push a tag from a lane. ${'The reason stands in the notes of that day. '.repeat(8)}Never skip a failing test to get to green.\n`), common = f.p.rules_read_whole[0];
+  const f = withRegister(rows, `- Never use git stash in a run.\n- Never push a tag from a lane. ${'The reason stands in the notes of that day. '.repeat(8)}Never skip a failing test to get to green.\n- Never use git stash in a run. Never leave a run without its end mark.\n- Here as well: never use git stash in a run.\n`), common = f.p.rules_read_whole[0];
   fs.writeFileSync(common, `${fs.readFileSync(common, 'utf8')}- On the merge host too, never use git stash in a run.\n`);
   const counted = mode => { w(path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-stash.json'), JSON.stringify({ id: 'PH-no-stash', on: 'command', mode, rule: 'D-stash', program: 'git', args: '^stash( |$)', needles: ['stash'], say: 'no git stash', explain: 'x',
     fixture: { hit: [{ tool_name: 'Bash', tool_input: { command: 'git stash' } }], miss: [{ tool_name: 'Bash', tool_input: { command: 'git status' } }] } }));
     return Object.fromEntries(view(f).findings.filter(x => x.check === 19).map(x => [path.basename(x.places[0].file), x.places.map(q => q.line)]).filter(([n]) => ['AGENTS.md', 'common.md'].includes(n))); };
-  assert.deepEqual(counted('on'), { 'AGENTS.md': [2, 5, 9, 11], 'common.md': [1, 2] });
-  assert.deepEqual(counted('watch'), { 'AGENTS.md': [2, 5, 9, 10, 11], 'common.md': [1, 2, 4] });
+  assert.deepEqual(counted('on'), { 'AGENTS.md': [2, 5, 9, 11, 12], 'common.md': [1, 2] });
+  assert.deepEqual(counted('watch'), { 'AGENTS.md': [2, 5, 9, 10, 11, 12, 13], 'common.md': [1, 2, 4] });
+});
+
+// "keep it in AGENTS.md; replace each copy by a one-line pointer" stood beside "delete AGENTS.md": git did not hold the file, so no lane worktree and no other clone had it
+test('a rule stands at home in a file that git holds: an AGENTS.md on this computer alone comes after those; where only it and the memory have the rule, the advice is a file that git holds', () => {
+  const f = fx(), agents = path.join(f.repo, 'AGENTS.md'), claude = path.join(f.repo, 'CLAUDE.md'), text = fs.readFileSync(agents, 'utf8');
+  const at = () => { const L = view(f).rules, r = L.rules.find(x => x.text.includes('attribution trailers')), a = L.advisories.find(x => x.key === 'rule-several-homes' && x.why.includes('attribution trailers'));
+    return [r.homes.map(h => `${path.basename(h.path)}:${h.line}`), a.fix.action]; };
+  w(claude, `# Claude\n\nSome words.\n\n- ${TRAILER}.\n`);
+  assert.deepEqual(at(), [['AGENTS.md:2', 'CLAUDE.md:5', 'common.md:1'], 'keep it in AGENTS.md; replace each copy by a one-line pointer']);
+  w(path.join(f.repo, '.gitignore'), '/AGENTS.md\n'); git(f.repo, 'rm', '-q', '--cached', 'AGENTS.md'); git(f.repo, 'add', '-A');
+  assert.deepEqual(at(), [['CLAUDE.md:5', 'common.md:1', 'AGENTS.md:2'], 'keep it in CLAUDE.md; replace each copy by a one-line pointer']);
+  w(claude, '# Claude\n'); w(f.p.rules_read_whole[0], 'Nothing.\n'); w(path.join(memoryDir(f.p.root, path.join(f.home, '.claude')), 'MEMORY.md'), `- ${TRAILER}, ever.\n`);
+  assert.deepEqual(at(), [['AGENTS.md:2', 'MEMORY.md:1'], 'git does not hold AGENTS.md: put the rule in a file that it holds; replace each copy by a one-line pointer']);
+  assert.equal(fs.readFileSync(agents, 'utf8'), text);
 });
 
 test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (watch: would) with the last run; Docs > Rules counts it broken; a prose rule is not measured; a hard stop is marked', () => {

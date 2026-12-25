@@ -15,13 +15,13 @@ import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
 import { plan } from '../engine/lib/setup.mjs';
 import { frontOf } from '../engine/lib/instrchecks.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS, LOAD_LABEL } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
-import { whoLoads } from '../engine/dash/docparts.mjs';
+import { whoLoads, loadWord } from '../engine/lib/instrwords.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { threadFile } from '../engine/lib/chatact.mjs';
@@ -112,6 +112,9 @@ test('a test\'s expected output or fixture is no instruction file, in the repo a
   const nested = p => discover(p, { home: f.home, git: false }).filter(r => r.kind === 'repo' && r.folder).map(r => r.folder).sort();
   put('.'); assert.deepEqual(nested(f.p), ['sub', 'tests']);
   put('sub'); assert.deepEqual(nested({ ...f.p, subdir: 'sub' }), ['sub', 'sub/tests']);
+  // by its place in the repository: one checked out below a folder named snapshots lost its .claude/rules files, which every session loads
+  const root = path.join(f.base, 'snapshots', 'repo'); w(path.join(root, '.claude', 'rules', 'x.md'), 'Say it.\n'); w(path.join(root, 'sub', 'CLAUDE.md'), '# Sub\n');
+  assert.deepEqual(discover({ ...f.p, root: fwd(root), subdir: 'sub' }, { home: f.home, git: false }).filter(r => fwd(r.path).startsWith(fwd(root))).map(r => r.name), ['x.md', 'CLAUDE.md']);
 });
 
 // an empty ~/.codex/AGENTS.md stood under "Every run loads", with "1 lines" and an age
@@ -535,7 +538,7 @@ test('H2 homes: a nested file is on-read with its folder; a docs/agents note is 
   assert.equal(b.index, null, 'an item whose first backticked path is not the note is no index line');
   assert.equal(c.kind, 'note'); assert.equal(c.load, 'session', 'an @ import loads it at start'); assert.ok(c.loads.some(s => s.via));
   const L = LOADS.indexOf.bind(LOADS);
-  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(LOAD_LABEL['on-read'], 'in a folder');
+  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(loadWord(at('sub/CLAUDE.md')), 'in a folder');
 });
 
 // doc-findings-view S5 r2: keepSection = keepIn for one section of a file (the curation brief's NEVER MOVE mark): a hard-stop / safety

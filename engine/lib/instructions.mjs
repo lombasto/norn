@@ -28,9 +28,10 @@ import { openStore, inventoryOf, flagsOf, claudeVersion } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
-import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened, proseLines } from './instrchecks.mjs';
+import { staticChecks, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened, proseLines, looseIn } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
-import { ruleLedger, rowCounts, boundLines } from './rules.mjs';
+import { ruleLedger, rowCounts } from './rules.mjs';
+import { loadWord, alsoOpened } from './instrwords.mjs';
 import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
@@ -60,7 +61,6 @@ export const hintSlopId = h => 'H-' + createHash('sha1').update(`${h.kind}|${fwd
 // s.2): session = every run; on-read = the harness delivers it when a run first reads a file in its folder (a nested CLAUDE.md, a
 // .claude/rules file with paths, a monorepo project's own file); on-demand = the run chooses (a docs/agents note, by its index line)
 export const LOADS = ['session', 'checkin', 'chat', 'role', 'on-read', 'on-demand', 'source'];
-export const LOAD_LABEL = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'workers of a role', 'on-read': 'in a folder', 'on-demand': 'on demand', source: 'source (norn gen)' };
 
 // ---------- discovery ----------
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.venv', 'venv', '__pycache__']);
@@ -179,7 +179,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
       const f = path.join(root, rel), base = path.posix.basename(rel);
       if (rows.has(key(f))) continue;
       if (!inSub(rel) && !/^\.claude\//.test(rel)) continue;   // another folder of the monorepo: not this project's
-      if (originOf(f, path.join(root, sub || '')) === 'fixture') continue;   // a test's expected output or fixture: its words are the test's, no rule for a run
+      if (originOf(sub && inSub(rel) ? rel.slice(sub.length + 1) : rel) === 'fixture') continue;   // a test's expected output or fixture: its words are the test's, no rule for a run
       if (/^\.claude\/agents\//.test(rel)) { add(f, { kind: 'agent' }, [{ class: 'role', role: path.basename(rel, '.md'), families: ['claude'] }]); continue; }
       if (/^\.claude\/rules\//.test(rel)) { add(f, { kind: 'rule' }, [ruleLoad(f)]); continue; }   // META-PRACTICE-P1: no (parsable) paths = every session
       if (/^\.claude\/skills\//.test(rel)) { add(f, { kind: 'skill' }, [{ class: 'session', families: ['claude'], part: 'description' }]); continue; }
@@ -248,10 +248,12 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     }
   }
   // finish: size, lines, change, where, the strongest load, families
+  const topics = [...rows.values()].some(r => r.kind === 'memory-topic');
   const out = [], when = changedOf([...rows.values()].filter(r => isFile(r.path)).map(r => r.path), git);
   for (const r of rows.values()) {
     const disk = readText(r.path), exists = disk != null, text = disk ?? r.planned ?? null;   // a missing gen target: the size it will have
-    if (exists && !disk.trim() && !r.generated && !r.loads.some(s => s.class === 'source')) continue;   // nothing in it: no run gets a word from it (an emptied target or source of norn gen is drift, and stays)
+    // nothing in it: no run gets a word from it (an emptied target or source of norn gen is drift, and stays; so does the index of topic files, which no session finds without it)
+    if (exists && !disk.trim() && !r.generated && !r.loads.some(s => s.class === 'source') && !(r.kind === 'memory' && topics)) continue;
     const fm = text != null && /SKILL\.md$/i.test(r.path) ? frontOf(text).meta : null;
     const tokens = tokensOf(text ?? ''), desc = fm ? tokensOf(`${fm.name || ''}: ${fm.description || ''}`) : tokens;
     const load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand';
@@ -537,11 +539,12 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
   const items = p.state ? loadState(p.state).items : {}, homeDir = fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || '');
   // META-TEND P3: the rule ledger (every must / never rule, its one home, its enforcement, when it last fired) + the repeat cards
-  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: homeDir, files, remember, now });
+  const loose = looseIn(p);
+  v.rules = ruleLedger(rows, { project: p, budget, items, hints, home: homeDir, files, remember, now, loose });
   const rc = rowCounts(v.rules.rules);
   for (const r of v.rows) r.rules = rc.get(r.id) || { total: 0, prose: 0, repeated: 0, enforced: 0 };
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
-  v.findings = staticChecks(rows, { project: p, home: homeDir, items, harness: harnessRows(), versions: { claude: measured?.claude_version }, bound: boundLines(v.rules.rules) });
+  v.findings = staticChecks(rows, { project: p, home: homeDir, items, harness: harnessRows(), versions: { claude: measured?.claude_version }, bound: v.rules.bound, loose });
   // META-TEND P1-VISUAL: the file map's colour per file + the memory map (REPORT 5.3 views 3 and 5)
   const conflict = new Set();
   for (const f of v.findings) if (CONFLICT_CHECKS.has(f.check)) for (const x of placeFiles(f)) conflict.add(x);
@@ -564,10 +567,12 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
   for (const h of hints) put(h.id, 'hint', hintSlopId(h));
   for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
   for (const r of v.rows) r.slop = slop.get(r.id);
-  // the chat works in the state folder: where that lies in another repository (Norn's own checkout), Claude Code gives it that one's memory, not this index
-  const idx = v.rows.find(r => r.kind === 'memory'), at = f => fwd(f).toLowerCase();
-  if (idx && p.state && memoryOf(p.policy, 'chat') === 'on' && at(memoryDir(p.state, path.resolve(idx.path, '../../../..'))) !== at(path.dirname(idx.path))) idx.chat_elsewhere = true;
-  v.managed = managedLine(p, v, { remember, now });
+  // the chat works in the state folder: where that lies in another repository (Norn's own checkout), Claude Code gives it that one's memory, not this project's
+  const cfg = machine?.claude?.config_dir || path.join(homeDir, '.claude'), at = dir => fwd(memoryDir(dir, cfg)).toLowerCase(), idx = v.rows.find(r => r.kind === 'memory');
+  const elsewhere = !!p.root && !!p.state && memoryOf(p.policy, 'chat') === 'on' && at(p.state) !== at(p.root);
+  if (idx && elsewhere) idx.chat_elsewhere = true;
+  if (idx && (elsewhere || PROFILE_ROLES.some(r => memoryOf(p.policy, r) !== 'on'))) idx.some_roles = true;   // not every run starts with it
+  v.managed = managedLine(p, v, { remember, now, elsewhere });
   Object.defineProperty(v, 'paras', { value: paras, enumerable: false });
   Object.defineProperty(v, 'ages', { value: lineAgeRuns, enumerable: false });
   return v;
@@ -577,10 +582,10 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
 // AGENTS.md / CLAUDE.md (11), a pointer to a Moved: stub (13). A generated file not in sync with its source wins over the rest.
 const CONFLICT_CHECKS = new Set([6, 11, 13]);
 const mapState = (r, conflict) => (r.generated && !['ok', 'same'].includes(r.drift) ? 'generated-stale' : conflict.has(fwd(r.path).toLowerCase()) ? 'conflict' : r.stale ? 'stale' : 'fresh');
-/** { files, open, by_severity, fixed, since, memory { role: on | off }, chat_elsewhere (set: the chat loads another folder's memory) }; remember: keep the scan's finding keys in <state>/instructions-scan.json
+/** { files, open, by_severity, fixed, since, memory { role: on | off }, chat_elsewhere (set: the chat works in another folder, so with that one's memory) }; remember: keep the scan's finding keys in <state>/instructions-scan.json
  * (a cache, not a record), written when they changed. fixed = how many of the findings before the last change are gone now, since = the scan that
  * first had those (null: no change seen yet) - days ago, while the last scan is minutes old */
-function managedLine(p, v, { remember, now }) {
+function managedLine(p, v, { remember, now, elsewhere }) {
   const keys = [...new Set(v.findings.map(f => f.id))].sort(), sev = {};
   for (const f of v.findings) sev[f.severity] = (sev[f.severity] || 0) + 1;
   const file = p.state ? path.join(p.state, 'instructions-scan.json') : null;
@@ -589,10 +594,9 @@ function managedLine(p, v, { remember, now }) {
   let fixed = last?.fixed || 0, since = last?.since || null;
   if (last?.keys && last.keys.join() !== keys.join()) { const now2 = new Set(keys); fixed = last.keys.filter(x => !now2.has(x)).length; since = last.at; }
   if (remember && file && last?.keys?.join() !== keys.join()) { try { fs.writeFileSync(file, JSON.stringify({ at: new Date(now).toISOString(), keys, fixed, since })); } catch { /* read-only state */ } }
-  return { files: v.rows.length, open: v.findings.length, by_severity: sev, fixed, since, memory: Object.fromEntries(PROFILE_ROLES.map(r => [r, memoryOf(p.policy, r)])), ...(v.rows.some(r => r.chat_elsewhere) ? { chat_elsewhere: true } : {}) };
+  return { files: v.rows.length, open: v.findings.length, by_severity: sev, fixed, since, memory: Object.fromEntries(PROFILE_ROLES.map(r => [r, memoryOf(p.policy, r)])), ...(elsewhere ? { chat_elsewhere: true } : {}) };
 }
 const k = n => (n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
-const loadText = r => (r.load === 'role' ? `role ${r.role}` : r.load === 'session' && r.standing_tokens < r.tokens ? 'every session (description)' : LOAD_LABEL[r.load] || r.load);
 /** the dropped-but-used rows as text lines (empty when none): role, what, name, the profile checked (a what-if or the role's own) */
 function formatDropped(sug) {
   const d = (sug || []).filter(x => x.class === 'dropped-but-used');
@@ -604,15 +608,15 @@ const callsText = (d, of) => `${d.calls} calls in ${d.sessions} of ${of} session
 /** the view as text (norn instructions) */
 export function formatInstructions(v) {
   const rows = [['load', 'harness', 'size', 'today', 'changed', 'gen', 'hints', 'file'],
-    ...v.rows.map(r => [loadText(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', r.changed ? localDay(r.changed) : '-',
-      r.generated ? (r.drift || 'yes') : '-', String(r.hints || '-'), r.path])];
+    ...v.rows.map(r => [loadWord(r), r.harness.join(',') || 'any', k(r.tokens), r.cost_today ? k(r.cost_today) + (r.via ? ' via' : '') : '-', r.changed ? localDay(r.changed) : '-',
+      r.generated ? (r.drift || 'yes') : '-', String(r.hints || '-'), r.path + (alsoOpened(r) ? ` (${alsoOpened(r)})` : '')])];
   const w = rows[0].map((_, i) => Math.max(...rows.map(c => c[i].length)));
   const table = rows.map(c => c.map((s, i) => (i === c.length - 1 ? s : s.padEnd(w[i]))).join('  ').trimEnd());
   return [`Instructions of ${v.project} - ${v.day}: ${v.rows.length} files, ${k(v.total)} tokens loaded today by ${v.sessions} session(s)`,
     `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
     `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.places.map(placeText).join(', ')}  ${h.text}`), '',
-    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}${r === 'chat' && v.managed.chat_elsewhere ? " (another folder's)" : ''}`).join(', ')}`] : []),
+    ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open${v.managed.since ? `, ${v.managed.fixed} fixed since ${dayWord(v.managed.since)} ${localTime(v.managed.since)}` : ''}; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}${r === 'chat' && v.managed.chat_elsewhere ? ' (in another folder)' : ''}`).join(', ')}`] : []),
     ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.places.map(placeText).join(', ')}  ${f.why}  -> ${f.fix.action}`)].join('\n');
 }
 
