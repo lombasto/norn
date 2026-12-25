@@ -327,7 +327,7 @@ export const laneName = (id, stateDir) => laneNameIn(id, homeOf(stateDir)?.id);
 /** the lane a question or a decision names, as this home types it. Each home writes its own lanes bare: the lane x of a question of home a is a/x here, never this home's own x. The other home's
  * lanes it can only write bare too (3.8), so where the asking home has no lane x it is the one of the home that has. it: with no id (not written yet), this home's; home: homeOf's | null (a solo dir) */
 export function laneHere(it, home, items) {
-  const l = it.data?.lane, by = it.id ? homeOfId(it.id, home?.bare_home) : home?.id, has = h => items[laneIdIn(l, h)];
+  const l = it.data?.lane, by = (it.id && homeOfId(it.id, home?.bare_home)) ?? home?.id, has = h => items[laneIdIn(l, h)];
   if (!home || typeof l !== 'string') return l;
   if (!lanesOn.has(items)) lanesOn.set(items, new Set(Object.keys(items).filter(k => k.startsWith('L:')).map(k => homePart(k.slice(2)))));
   return laneNameIn(laneIdIn(l, has(by) ? by : [home.id, ...lanesOn.get(items)].find(has) ?? by), home.id);

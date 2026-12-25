@@ -113,7 +113,7 @@ const LANE_EXPORTS = {
   'lanenew.mjs': ['laneBranch', 'laneBranchPrefix', 'lanePaths', 'laneSteps'], 'laneout.mjs': ['laneAsks', 'lanePlan', 'lanePrs', 'laneRuns'], 'lanes.mjs': ['laneRows'],
   'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['lanePolicy', 'lanesProbe', 'lanesToActOn'],
   'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'progress.mjs': ['laneStages'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
-  'records.mjs': ['laneAddrIn', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
+  'records.mjs': ['laneAddrIn', 'laneHere', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
   'savings.mjs': ['laneLine'], 'scratch.mjs': ['lanesHome', 'lanesTemp'],
 };
 test('lane-state guard: no engine/lib module but lanestate.mjs grows a new lane* export', () => {

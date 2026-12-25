@@ -145,7 +145,7 @@ function indexOf(world) {
     } else if (i.kind === 'question') {
       const q = asHere(world, i);
       if (i.data?.lane) put(ix.qs, laneHere(i, world.home, world.items), q);
-      if (q.state === 'open' && i.history?.[0]?.by === 'controller' && (homeOfId(i.id, world.home?.bare_home) ?? null) === here) asked.push(i);   // this home's controller alone moves its lanes
+      if (q.state === 'open' && i.history?.[0]?.by === 'controller' && (homeOfId(i.id, world.home?.bare_home) ?? here) === here) asked.push(i);   // this home's controller alone moves its lanes
     }
     else if (i.kind === 'decision' || i.kind === 'directive') rulings.push(i);
   }
