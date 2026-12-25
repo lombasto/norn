@@ -1,21 +1,22 @@
 // META-SLOP-A (REVIEW-FABLE 2.5 "he returns data, Norn writes"): the ONE writer of SloppaChoppa. The checks, the line counts and
-// the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/ (hostRate the owner's thumbs):
+// the sweep return result objects; hostWrite turns them into Norn's files under <state>/slop/:
 //   holds.json   { [branch]: { lane, run, base, head, at, blocks } } - a branch whose last check had BLOCK findings; read through openHolds, which leaves out
 //                the ones that are over (branchEnd); a clean check drops an entry, the daily the ended ones
 //   series.json  { days: { YYYY-MM-DD: { loc, sweep, structure? } } } - the daily points (trends), by this PC's day; a day no daily ran is filled from git
 //                ({ loc, structure?, filled: true }); structure (RM-42 S2): the functions over each cap, the summed excess, the files over the file cap (null: no JavaScript function to measure)
 //   landings.jsonl one point per landing on main { sha, day, branch, item, subject, code_net, tests_net, moves } (S4: which merge moved it; S2: moves by kind)
 //   checks.jsonl one line per check { branch, base, head, hash (the rule set), findings (the new ones, every level), voice_reads? (the
-//                second voice's calls: the daily cap counts them), voice_routed? (endCheck's with a voice routed: the run end reads only such a line) } - the door reads it
+//                second voice's calls: the daily cap counts them), voice_routed? (endCheck's with a voice routed: the run end reads only such a line), asks? (the
+//                fingerprints of the second voice's findings handed to the author there) } - the door reads it
 //   REPORT.md + report.json - the daily report, its one digest line and the main it read to; daily.started / daily.missed - a daily start, the ones that wrote nothing
-//   ratings.jsonl one line per thumb on a model finding { fp, rule, up, by, at } (RM-43: the second voice's precision; the last one counts)
+//   answers.jsonl one line per finding of the second voice its author answered instead of fixing { fp, rule, file, line, branch, run, why, at } (the last one counts)
 //   outcomes.jsonl one line per finding the run end acted on { at, branch, lane, run, head, fix, rule, fp, file, line, action } (S1c: autofix | reverted | resume)
 // Waivers are records (WVR-n, waivers.jsonl; waivers.mjs, and their committed copy slop-waivers.json); a block is open while no active waiver covers it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic.mjs';
 import { readText } from '../fsnap.mjs';
-import { jsonLines, appendLines, appendLinesAsync } from '../jsonl.mjs';
+import { jsonLines, appendLines } from '../jsonl.mjs';
 import { loadState, homeOf, laneIdIn } from '../records.mjs';
 import { loadDeliverables } from '../deliverables.mjs';
 import { readBranches } from '../branches.mjs';
@@ -29,12 +30,12 @@ import { localMidnight } from '../clock.mjs';
 export const slopDir = state => path.join(state, 'slop');
 const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : JSON.parse(t); };   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
 export const slopFiles = state => [holdsFile(state), path.join(slopDir(state), 'report.json'), path.join(slopDir(state), 'series.json')];
-/** guard-speed S1: the logs the Guard reads (checks, ratings): the dashboard follows them in memory (store.mjs), never reads them whole */
-export const slopLogs = state => [checksFile(state), ratingsFile(state)];
+/** guard-speed S1: the logs the Slop page reads (checks, answers): the dashboard follows them in memory (store.mjs), never reads them whole */
+export const slopLogs = state => [checksFile(state), answersFile(state)];
 function writeJ(f, v) { atomicWrite(f, JSON.stringify(v, null, 1), { dir: true }); }
 const holdsFile = state => path.join(slopDir(state), 'holds.json');
 const checksFile = state => path.join(slopDir(state), 'checks.jsonl');
-const ratingsFile = state => path.join(slopDir(state), 'ratings.jsonl');
+const answersFile = state => path.join(slopDir(state), 'answers.jsonl');
 const outcomesFile = state => path.join(slopDir(state), 'outcomes.jsonl');
 const landingsFile = state => path.join(slopDir(state), 'landings.jsonl');
 
@@ -108,31 +109,37 @@ export function storedCheck(state, { branch, base, head, hash, voice = null }) {
   return slopChecks(state).findLast(c => c.branch === branch && c.base === base && c.head === head && c.hash === hash && (!voice || c.voice_routed)) || null;
 }
 
-// ---------- RM-43: the second voice's ratings (audit REPORT sec. 5 "Level") ----------
-// a model rule may be set to BLOCK at 90 % precision over 20 rated findings and drops to TREND under 50 % (over as many): the
-// precision view says so; the change itself is a record the owner or the controller makes (overrides.json), never automatic
-export const RATING = { rated: 20, block: 0.9, trend: 0.5 };
-/** rating rows (oldest first) -> fp -> its last rating { fp, rule, up, by, at } */
-export const ratedOf = rows => new Map(rows.map(r => [r.fp, r]));
-export const slopRatings = state => ratedOf(jsonLines(readText(ratingsFile(state))));
-const modelFinding = (state, fp) => slopChecks(state).flatMap(c => c.findings).find(f => f.fp === fp && f.voice) || null;
+// ---------- the second voice's findings and their author ----------
+// A finding of a model rule goes to the run that wrote the line: it fixes the line, or answers in one sentence why it is right (`norn slop answer`).
+// A BLOCK holds the merge by itself, and a rule in watch or under WARN asks nobody.
+/** is this a finding its author must fix or answer */
+export const isAsk = f => !!f.voice && !f.shadow && f.level === 'WARN';
+export const slopAnswers = state => jsonLines(readText(answersFile(state)));
+const answersOn = (state, branch) => new Map(slopAnswers(state).filter(a => a.branch === branch).map(a => [a.fp, a.why]));
+/** the findings of a check on a branch its author has neither fixed nor answered (a waived one is settled too) */
+export function openAsks(state, branch, findings) { const told = answersOn(state, branch); return unwaived(state, findings.filter(f => isAsk(f) && !told.has(f.fp))); }
+/** the branch's last check with a voice routed: it carries every finding of the second voice still in the diff (endCheck) */
+const lastRouted = (state, branch) => slopChecks(state).findLast(c => c.branch === branch && c.voice_routed);
+/** every finding of the second voice on a branch, for its pull request -> [{ ...finding, answer (null: left open) }] */
+export function asksOn(state, branch) { const told = answersOn(state, branch); return (lastRouted(state, branch)?.findings ?? []).filter(isAsk).map(f => ({ ...f, answer: told.get(f.fp) ?? null })); }
+/** what came of the findings handed to an author -> Map(rule -> { n, fixed, answered, open }): fixed = the branch's last routed check has it no more */
+export function handedOf(checks, answers, { since = 0 } = {}) {
+  const told = new Set(answers.map(a => `${a.branch} ${a.fp}`)), last = new Map(), by = new Map(), seen = new Set();
+  const routed = checks.filter(c => c.voice_routed);
+  for (const c of routed) last.set(c.branch, new Set(c.asks));
+  for (const c of routed) for (const f of c.findings) {
+    const k = `${c.branch} ${f.fp}`;
+    if (!c.asks?.includes(f.fp) || seen.has(k) || Date.parse(c.at) < since) continue;
+    seen.add(k);
+    const r = by.get(f.rule) ?? by.set(f.rule, { n: 0, fixed: 0, answered: 0, open: 0 }).get(f.rule);
+    r.n++; r[told.has(k) ? 'answered' : last.get(c.branch).has(f.fp) ? 'open' : 'fixed']++;
+  }
+  return by;
+}
 /** the second voice's calls today, from the stored checks: the daily cap (policy.slop.voice_reads_per_day) counts these */
 export function voiceReadsToday(state, now = Date.now()) {
   const from = localMidnight(now);
   return slopChecks(state).filter(c => Date.parse(c.at) >= from).reduce((n, c) => n + (c.voice_reads || 0), 0);
-}
-/** the unrated model findings of each branch's last check: [{ branch, run, findings }]; checks / rated (ratedOf): the dashboard's kept rows (store.mjs), else read */
-export function voiceFindings(state, { checks = slopChecks(state), rated = slopRatings(state) } = {}) {
-  return [...lastChecks(checks).values()].map(c => ({ branch: c.branch, run: c.run, findings: c.findings.filter(f => f.voice && !rated.has(f.fp)) })).filter(b => b.findings.length);
-}
-/** per model rule: { rule, title, level, shadow, rated, up, precision (null: none rated), suggest: 'BLOCK' | 'TREND' | null } */
-export function voicePrecision(state, rules, { rated = slopRatings(state) } = {}) {
-  const all = [...rated.values()];
-  return rules.map(r => {
-    const mine = all.filter(x => x.rule === r.id), up = mine.filter(x => x.up).length, precision = mine.length ? up / mine.length : null;
-    const suggest = mine.length < RATING.rated ? null : precision >= RATING.block ? 'BLOCK' : precision < RATING.trend ? 'TREND' : null;
-    return { rule: r.id, title: r.title, level: r.level, shadow: !!r.shadow, rated: mine.length, up, precision, suggest };
-  });
 }
 
 // ---------- SloppaChoppa 2 S1c (SPEC 3.5): the outcomes of the run end's autofix, and its demotion rule ----------
@@ -162,8 +169,9 @@ function writeLandings(state, points, rebuild) {
 }
 /**
  * The one host write. payload.type:
- *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed? } -> one line in checks.jsonl
+ *  check  { branch, lane?, run?, base, head, hash (the rule set's), blocks, findings, voice_reads?, voice_routed?, asks? } -> one line in checks.jsonl
  *         (the new findings of every level) + the branch's hold set (blocks) or dropped (none); -> { open, check }
+ *  answer { branch, fp, why, run? } -> one line in answers.jsonl, only for a finding of the second voice in the branch's last routed check -> { finding }
  *  daily  { day, report (markdown), line (the digest line), point ({ loc, sweep, structure? }), fill? ({ day: point } from git: a day with no point gets
  *         it, a day with no structure gets its structure), main (the sha the landed-unchecked list ran to) } -> the report files; the holds that are over leave holds.json
  *  landings { points, rebuild? } -> one line per point whose sha is not stored yet in landings.jsonl -> { added }; rebuild: the file is
@@ -176,7 +184,7 @@ export function hostWrite(state, payload) {
     if (!payload.hash) throw new Error('hostWrite check: no rule-set hash (a stored check is keyed on branch, base, head and selected rules)');
     const holds = slopHolds(state), { branch } = payload, at = payload.at || new Date().toISOString();
     const check = { branch: branch ?? null, base: payload.base, head: payload.head, hash: payload.hash, lane: payload.lane ?? null, run: payload.run ?? null, at,
-      findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}), ...(payload.voice_routed ? { voice_routed: true } : {}) };
+      findings: payload.findings.filter(f => f.new !== false), ...(payload.voice_reads ? { voice_reads: payload.voice_reads } : {}), ...(payload.voice_routed ? { voice_routed: true } : {}), ...(payload.asks?.length ? { asks: payload.asks } : {}) };
     fs.mkdirSync(slopDir(state), { recursive: true });
     appendLines(checksFile(state), [check]);
     if (!branch) return { open: unwaived(state, payload.blocks), check };
@@ -185,6 +193,12 @@ export function hostWrite(state, payload) {
     else delete holds[branch];
     writeJ(holdsFile(state), holds);
     return { open: unwaived(state, payload.blocks), check };
+  }
+  if (payload.type === 'answer') {
+    const f = lastRouted(state, payload.branch)?.findings.find(x => isAsk(x) && x.fp === payload.fp);
+    if (!f) throw new Error(`no finding ${payload.fp} of the second voice on ${payload.branch}: a BLOCK is fixed or waived, never answered`);
+    appendLines(answersFile(state), [{ fp: f.fp, rule: f.rule, file: f.file, line: f.line, branch: payload.branch, run: payload.run ?? null, why: payload.why, at: new Date().toISOString() }]);
+    return { finding: f };
   }
   if (payload.type === 'daily') {
     const dir = slopDir(state);
@@ -214,30 +228,21 @@ export function hostWrite(state, payload) {
   }
   throw new Error(`hostWrite: unknown payload type ${payload.type}`);
 }
-/** RM-43: a thumb on a model finding { fp, up (true: the finding is right), by } -> one line in ratings.jsonl (the last one counts); only a stored
- *  model finding is rated -> { rating }. On fs.promises (dash-speed S8b3): the dashboard's thumb is its caller, and a sync append blocks its loop */
-export async function hostRate(state, { fp, up, by }) {
-  if (typeof up !== 'boolean') throw new Error('hostRate: up is true or false');
-  const f = modelFinding(state, fp);
-  if (!f) throw new Error(`hostRate: no model finding ${fp} in the stored checks`);
-  const rating = { fp: f.fp, rule: f.rule, up, by: by || null, at: new Date().toISOString() };
-  await fs.promises.mkdir(slopDir(state), { recursive: true });
-  await appendLinesAsync(ratingsFile(state), [rating]);
-  return { rating };
-}
 
 /** one line per finding for a worker / a resume prompt; the path in backticks (it is code: the dashboard's prose shows it as a path) */
 // RM-27 S2: a finding on a generated file or a test fixture says so (classes.mjs originOf), so no one "fixes" the output or the bad case
 export const findingLine = f => { const o = originOf(f.file); return `${f.rule} \`${f.file}${f.line ? ':' + f.line : ''}\`${o ? ` (${o})` : ''} ${f.msg} [${f.fp}]`; };
 /** RM-27: the waiver path for one finding - the one way a finding may stay (owner / controller only) */
 export const waiverCmd = f => `norn rec add waiver --rule ${f.rule} --scope ${f.fp} --why "<why it may stay>"`;
+// the last line of a finding's explanation: how it may stay. The second voice's is its author's to answer, a rule's the owner's to waive
+const stayLine = f => (isAsk(f) ? `right as it is: norn slop answer ${f.fp} --why "<why it is right>"` : `keep it: only the owner or the controller waives a finding: ${waiverCmd(f)}`);
 /** RM-27 S2: what a finding's origin means for fixing it, one plain line (null = a plain file) */
 const originLine = (f, o) => ({ generated: 'generated - this file is made by a generator: fix the generator or its input, not this file (a hand edit is lost at the next generation)',
   fixture: `fixture - this file is test data on purpose: fix the test that reads it, or waive the finding: ${waiverCmd(f)}` })[o] || null;
 /** RM-27: a finding with its rule explanation and its origin (generated | fixture, absent for a plain file), as the CLI's --json tells it */
 export const explained = (f, projectDir = null) => { const o = originOf(f.file, projectDir); return { ...f, explain: explainOf(f.rule, projectDir), ...(o ? { origin: o } : {}) }; };
-/** RM-27: a finding's rule explanation as lines (what / why / fix / origin / keep it), for the CLI and the resume prompt; [] = no such rule */
+/** RM-27: a finding's rule explanation as lines (what / why / fix / origin / how it may stay), for the CLI and the resume prompt; [] = no such rule */
 export function explainLines(f, { pad = '    ', projectDir = null } = {}) {
   const x = explainOf(f.rule, projectDir), o = originLine(f, originOf(f.file, projectDir));
-  return x ? [`${pad}what: ${x.what}`, `${pad}why:  ${x.why}`, `${pad}fix:  ${x.fix}`, ...(o ? [`${pad}origin: ${o}`] : []), `${pad}keep it: only the owner or the controller waives a finding: ${waiverCmd(f)}`] : [];
+  return x ? [`${pad}what: ${x.what}`, `${pad}why:  ${x.why}`, `${pad}fix:  ${x.fix}`, ...(o ? [`${pad}origin: ${o}`] : []), pad + stayLine(f)] : [];
 }

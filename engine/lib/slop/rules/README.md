@@ -3,7 +3,8 @@
 A rule is a data file: an id, a level (`BLOCK`, `WARN`, `TREND`, `LIST`), a kind, that kind's parameters and a fixture with a
 `hit` and a near-miss `miss` (each a base and a head tree). Every rule, a project's own too, carries `explain`: `what` (the finding in plain
 words), `why` (why the rule exists) and `fix` (what to do). A rule without all three does not load. `norn slop check`, the run-end
-resume prompt and the Slop page show it under the finding, with the waiver command for that finding. A finding on a generated
+resume prompt and the Slop page show it under the finding, with the one way it may stay as it is: the waiver command, or, for a
+finding of the second voice, its author's answer. A finding on a generated
 file (a pack `norn gen` writes, a lock file) or a test fixture says so: its line carries `(generated)` / `(fixture)`, `--json` an
 `origin`, and one more line says what that means for fixing it (generated: fix the generator or its input, not the file; fixture:
 the file is test data on purpose - fix the test or waive). One function decides it from the path: `originOf` in
@@ -172,7 +173,7 @@ worktree, never imported. No pin for the OS, no network, a wrong checksum or a s
 
 ## The second voice (`model`)
 
-All `model` rules of a check share ONE model call at the run end, in the voice's own empty temp folder, on the route and in
+All `model` rules share ONE model call per finished run, at its DONE, in the voice's own empty temp folder, on the route and in
 the mode `voiceRoute` picks. Where the adapter supports it, the launch profile turns off MCP servers, user setup, skills and
 dynamic system-prompt sections. CLI presets use their own flags and switches. The Grok preset disables external compatibility
 but user plugins and shared skills can still reach the reader.
@@ -181,7 +182,7 @@ Who reads is chosen, never derived from whatever executor the project has:
 - **The default** (`policy.slop.voice_reader` = `default`): the author's own harness family with no tools, at the first model of
   the policy table (the review class first, then the others) other than the author's - a Sonnet row reads an Opus branch and the
   reverse - else the same model. A read never goes to another vendor by default. An author family with no no-tools mode gets no
-  route, so its run ends get no read: each model rule is the WARN "could not run: no second voice is routed for this run".
+  route, so its runs get no read: each model rule is the WARN "could not run: no second voice is routed for this run".
 - **The setting** (Settings, "Second voice: reader", beside the daily cap): `default`, or an executor name, optionally a space
   and a model (`codex-sol gpt-6.1-sol`; no model = its row of the policy table, else its entry's model). A named reader whose
   family has no no-tools mode reads read-only in the empty folder.
@@ -195,12 +196,25 @@ check line); over it each model rule is the WARN "could not run: daily cap n rea
 (`VOICE`, `engine/lib/slop/voice.mjs`): the hunks other rules hit or a rule's `leads` mark, then code, then tests, then the rest listed by name, plus the
 questions, the rule hits and the brief's Scope lines. A docs-only branch is not read; a test-only branch asks only the rules `on`
 `tests`. Every finding must quote an added line of its file verbatim, or the engine drops it; its fingerprint is rule + file +
-quote, so new-only and waivers work as for every rule. At most 10 findings. The voice is advisory and holds nothing. Where no
-voice is routed by design (the doors, `norn slop check` and its `--ci` form, a landing's check, a replay) the model rules are not
-asked: no finding, nothing stored; the check's result names them in `unasked`, the CLI prints one row `M1 M2 M3 M4 M5 M6: read at
-the run end, not here` and its "could not run" list names none of them, and a replay row says "<id> not asked: a replay has no
-second voice". The voice reads in the run's own check at
-`norn done` (`endCheck`, stored with `voice_routed`); a hand `norn slop check` at the same head never stands in for it.
+quote, so new-only and waivers work as for every rule. At most 10 findings on a branch. Where no voice is routed by design (the
+doors, `norn slop check` and its `--ci` form, a landing's check, a replay, the end of a stopped run or a hand-off) the model rules are
+not asked: no finding, nothing stored; the check's result names them in `unasked`, the CLI prints one row `M1 M2 M3 M4 M5 M6: read at
+`norn done`, not here` and its "could not run" list names none of them, and a replay row says "<id> not asked: a replay has no
+second voice". The voice reads in the run's own check at `norn done` (`endCheck`, stored with `voice_routed`), or at the run end of a
+DONE that came without one; a hand `norn slop check` at the same head never stands in for it.
+
+**Its findings go back to the author** (`secondVoice`, `engine/lib/slop/runend.mjs`). `norn done` refuses a DONE (exit 4) while a
+finding is neither fixed nor answered. The run that wrote the line fixes it and commits, or says in one sentence why the code is right:
+`norn slop answer <id> --why W` (`<state>/slop/answers.jsonl`). A run is read once, and its findings stay with the branch: each later
+check takes them along and drops one whose quoted line is no longer an added line, so a fix never draws a new list. A run started to
+finish another one (its open findings, its red Done check) is not read again. A DONE that left findings open gets one resume with the
+list. Nothing here holds a merge: the text of the pull request lists the findings still in the diff, each with its answer or "Not
+answered." (`doorWarns`). The rule table (`norn slop rules`, Slop › Rules) counts per model rule the findings of 30 days and what came
+of them: fixed, answered, open. Many answers and few fixes say that the rule is often wrong.
+
+A model rule in watch (`shadow`), or under `WARN`, is recorded and handed to nobody. M4 (a hunk the brief does not ask for) ships in
+watch: the voice is sent the brief of the last stage only, so on a lane with several stages it reports the work of the stages before. At
+`BLOCK` a finding is fixed or waived, as every BLOCK.
 
 **A key never reaches the voice** (`secretLines`, `withhold`, `engine/lib/slop/voice.mjs`). A key sent to the reader's provider has
 left the machine and is burnt, whatever the merge does. So the check runs every other rule, LS included, before the model rules, and
@@ -211,8 +225,8 @@ closed: LS on but could not run (no pin, no network, a wrong checksum, no scan o
 the WARN "could not run: the secrets rule LS could not run (<why>)". LS switched off for the project (overrides.json): the voice
 reads every hunk as before.
 
-**The risk rank decides which diffs a short day's reads go to** (RM-a-68; `voiceGate`, `engine/lib/slop/voice.mjs`). At each run end
-`left` = the cap minus today's reads, and `expected` = the run-end checks (stored checks with a run) a day over the last 7 full UTC
+**The risk rank decides which diffs a short day's reads go to** (RM-a-68; `voiceGate`, `engine/lib/slop/voice.mjs`). At each read
+`left` = the cap minus today's reads, and `expected` = the finished runs (runs with a check a voice was routed for) a day over the last 7 full UTC
 days (`VOICE_GATE.history_days`) times the share of the UTC day still left, rounded up, at least 1 (this diff included). When `left
 >= expected` the diff is read. When `left < expected`, the diff is read only when its risk percentile (`norn code risk`,
 `engine/lib/coderisk.mjs`: where it stands against the last 100 landings) is at least the bar `100 x (1 - left / expected)`; under
@@ -235,10 +249,6 @@ the two fix numbers and says why). Per number the Borda count over the landings 
 the landings with a lower sum plus half the equal ones. The line names the three numbers standing highest. `RISK_LIMITS`
 (engine/lib/coderisk.mjs, the one place): `landings` 100 (the pool), `min_landings` 10 (under it the rank is n/a), `why` 3.
 
-M1 and M3 to M6 ship `shadow: true`: recorded, on the Slop page only. M2 (a compatibility shim kept alive) is a plain WARN (no-shim S1):
-its findings are in the PR body's WARN list (`doorWarns`) and hold nothing. A thumb on a model finding in the Guard records a rating (`<state>/slop/ratings.jsonl`, the
-last one counts); Slop › Rules shows each rule's precision. At 90 % over 20 rated a rule may go to `BLOCK`, under 50 % (over 20
-rated) to `TREND`: the owner (Slop › Rules, Change) or the controller (`norn slop rule <id> --level L`) records that; nothing changes a level by itself.
 
 ## Test smells (T4, T5)
 
@@ -470,8 +480,8 @@ pr.yml has no path filter on purpose: a required status whose workflow a filter 
 - An admin merge or a direct push cannot be stopped from here. The daily report lists every first-parent landing on main since
   the last report that has no stored check, with its findings ("Landed unchecked"); its digest line carries
   `LANDED UNCHECKED n`.
-- What the gate could not see: over the last 7 days of run-end checks (a stored check with `run`; door and `norn slop check` checks
-  have no voice by design) the daily report and its digest line say `second voice: could not run k of n (<count> <kind>, ...)` - every reason, most
+- What the gate could not see: over the last 7 days of runs, each by its last stored check (door and `norn slop check` checks
+  have no voice by design), the daily report and its digest line say `second voice: could not run k of n (<count> <kind>, ...)` - every reason, most
   first, a kind being the why up to its first ":" or "(" with its numbers out (`277 skipped by the risk rank, 128 daily cap
   reached`) - and
   `Rust unchecked: k of n run ends touched *.rs with no clippy log` (LR/no-evidence), each only when its k > 0.

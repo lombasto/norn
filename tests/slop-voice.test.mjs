@@ -1,6 +1,6 @@
 // SloppaChoppa stage F (RM-43): the second voice - the `model` rule kind. Temp git repos; the model is the fake executor (FAKE_RESULT =
 // the canned answer) or a recorded answer: no real model call. The quote check, the docs / test-only skips, the ranked budget, the
-// routing, the ratings and the Guard rows; RM-a-68: the risk gate that spends short reads on the riskiest diffs; no-shim S1 (RM-38): M2's
+// routing, the findings' way back to their author; RM-a-68: the risk gate that spends short reads on the riskiest diffs; no-shim S1 (RM-38): M2's
 // question, its leads, and a short day's reads spent on shim-like diffs first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,9 +15,8 @@ import { VOICE, voicePrompt, parseHunks, voiceRoute, voiceCall, askVoice, branch
 import { codeIndex } from '../engine/lib/codeindex.mjs';
 import { codeSignals, writeSignals } from '../engine/lib/codesignals.mjs';
 import { SETTINGS, applySettings, sectionOf } from '../engine/lib/policy.mjs';
-import { hostWrite, hostRate, voiceFindings, voicePrecision, voiceReadsToday, RATING, slopChecks } from '../engine/lib/slop/host.mjs';
+import { hostWrite, voiceReadsToday, slopChecks, slopAnswers, handedOf, asksOn } from '../engine/lib/slop/host.mjs';
 import { endCheck } from '../engine/lib/slop/runend.mjs';
-import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { localMidnight } from '../engine/lib/clock.mjs';
 import { noToolRules } from './helpers/slop.mjs';
@@ -35,10 +34,12 @@ const isModel = f => MODEL.some(m => m.id === f.rule);
 const answer = findings => JSON.stringify({ findings });
 // a tool that records the model prompts it got and answers with `text`
 const asking = text => { const asked = []; const tool = (rule, _side) => { if (rule.kind !== 'model') return null; asked.push(rule); return text; }; tool.asked = asked; return tool; };
+// f() with the fake voice answering from the file ans
+const faked = (ans, f) => { const was = process.env.FAKE_RESULT; process.env.FAKE_RESULT = ans; try { return f(); } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; } };
 
-test('the six questions ship as model rules at WARN: M2 (shims, RM-38 S1) plain, so its findings reach the PR body; the other five in shadow', () => {
+test('the six questions ship as model rules at WARN, so their findings go to the author; M4 (a hunk the brief does not ask for) is in watch', () => {
   assert.deepEqual(MODEL.map(r => r.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']);
-  for (const r of MODEL) { assert.equal(!!r.shadow, r.id !== 'M2', r.id); assert.equal(r.level, 'WARN', r.id); assert.ok(r.question.length > 20, r.id); }
+  for (const r of MODEL) { assert.equal(!!r.shadow, r.id === 'M4', r.id); assert.equal(r.level, 'WARN', r.id); assert.ok(r.question.length > 20, r.id); }
   assert.deepEqual(MODEL.filter(r => r.on.includes('tests')).map(r => r.id), ['M3'], 'a test-only branch asks question 3 alone');
 });
 
@@ -56,11 +57,11 @@ test('the quote check: a finding stays only when its quote is an added line of i
   const r = slopCheck({ repo, base: 'main', rules: MODEL, tool });
   assert.equal(tool.asked.length, 1, 'ONE call for all six questions');
   assert.equal(r.findings.length, VOICE.max_findings);
-  assert.ok(r.findings.every(f => f.file === 'src/a.mjs' && added.includes(f.snippet) && f.shadow && f.voice && f.new && f.level === 'WARN'));
+  assert.ok(r.findings.every(f => f.file === 'src/a.mjs' && added.includes(f.snippet) && !f.shadow && f.voice && f.new && f.level === 'WARN'));
   const m6 = r.findings.find(f => f.rule === 'M6');
   assert.equal(m6.line, 2, 'the line of the quoted added line');
   assert.equal(m6.fp, fingerprint('M6', 'src/a.mjs', 'export const v0 = 0;'));
-  assert.deepEqual(r.blocks, [], 'shadow: never holds');
+  assert.deepEqual(r.blocks, [], 'a WARN never holds');
 });
 
 test('a docs-only branch is not read; a test-only branch asks question 3 alone; a code branch asks all six', () => {
@@ -126,7 +127,7 @@ test('the run end calls the routed executor once, no tools (the fake executor); 
   assert.equal(route.executor, 'fake');
   const r = slopCheck({ repo, base: 'main', rules: MODEL, tool: makeTool({ voice: route, env: { ...process.env, FAKE_RESULT: ans } }) });
   assert.ok(!r.findings.some(f => f.unrun), 'every model rule ran');
-  assert.deepEqual(r.findings.map(f => [f.rule, f.line, f.shadow]), [['M6', 2, true]]);
+  assert.deepEqual(r.findings.map(f => [f.rule, f.line]), [['M6', 2]]);
   assert.match(r.findings[0].msg, /a timeout the owner tunes/);
   assert.deepEqual(r.unasked, [], 'a voice is routed: every model rule was asked');
   const none = slopCheck({ repo, base: 'main', rules: MODEL, tool: makeTool() });
@@ -226,9 +227,7 @@ test('the daily cap: the reads of the day are counted from the stored checks; ov
   hostWrite(state, { type: 'check', branch: 'feat/old', base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1, at: new Date(localMidnight() - 1000).toISOString() });
   hostWrite(state, { type: 'check', branch: 'feat/w', base: 'b'.repeat(40), head: 'w'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1 });
   assert.equal(voiceReadsToday(state), 1, 'only today counts, from this PC\'s midnight');
-  const was = process.env.FAKE_RESULT;
-  process.env.FAKE_RESULT = ans;
-  try {
+  faked(ans, () => {
     const one = endCheck({ repo, state, projectDir: pd, voice: route });
     assert.ok(!one.result.findings.some(f => f.unrun && isModel(f)), 'under the cap: read');   // the model rules: K27 (no signals here) is not the voice
     assert.equal(one.check.voice_reads, 1);
@@ -238,14 +237,16 @@ test('the daily cap: the reads of the day are counted from the stored checks; ov
     assert.deepEqual(unrun.map(f => [f.rule, f.level, f.msg]), MODEL.map(m => [m.id, 'WARN', 'could not run: daily cap 2 reached']));
     assert.equal(over.check.voice_reads, undefined, 'no call: no read counted');
     assert.deepEqual(over.result.blocks, []);
-  } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; }
+  });
 });
 
 // ---------- RM-a-68: the risk gate (coderisk.mjs's percentile decides which diffs a short day's reads go to) ----------
 const DAY = 864e5, NOON = Date.parse('2026-11-20T12:00:00Z');
-const runChecks = (perDay, now) => Array.from({ length: perDay * VOICE_GATE.history_days }, (_, i) => ({ run: `RUN-${i}`, at: new Date(Math.floor(now / DAY) * DAY - (1 + (i % VOICE_GATE.history_days)) * DAY + 36e5).toISOString() }));
+const runChecks = (perDay, now) => Array.from({ length: perDay * VOICE_GATE.history_days }, (_, i) => ({ run: `RUN-${i}`, voice_routed: true, at: new Date(Math.floor(now / DAY) * DAY - (1 + (i % VOICE_GATE.history_days)) * DAY + 36e5).toISOString() }));
 test('the gate: enough reads left -> read; fewer than the diffs expected -> only a diff at or over the bar 100 x (1 - left / expected); n/a reads in arrival order', () => {
-  const checks = [...runChecks(10, NOON), { at: new Date(NOON - DAY).toISOString() }, { run: 'RUN-old', at: new Date(NOON - 30 * DAY).toISOString() }];   // a door check (no run) and an old one count for nothing
+  // a run's second check, a door check (no run), a stopped end (no voice) and an old run count for nothing
+  const day = NOON - DAY, at = t => new Date(t).toISOString();
+  const checks = [...runChecks(10, NOON), ...runChecks(10, NOON), { voice_routed: true, at: at(day) }, { run: 'RUN-stop', at: at(day) }, { run: 'RUN-old', voice_routed: true, at: at(NOON - 30 * DAY) }];
   const hi = { pct: 90, line: 'riskier than 90 % of the last 100 landings (x)' }, lo = { pct: 10, line: 'riskier than 10 % of the last 100 landings (y)' };
   assert.deepEqual(voiceGate({ risk: lo, cap: 15, used: 0, checks, now: NOON }), { read: true, left: 15, expected: 5, bar: null, why: '15 reads left, ~5 diffs expected today: read' }, '10 a day, half the day left');
   const short = voiceGate({ risk: lo, cap: 15, used: 13, checks, now: NOON });
@@ -273,11 +274,9 @@ test('the run end: a low-rank diff on a short day is skipped with the gate\'s wo
   for (let i = 0; i < 12; i++) { fs.writeFileSync(path.join(repo, `n${i}.md`), 'one\ntwo\nthree\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', `docs: note ${i}`); }
   writeSignals(state, codeSignals(repo, codeIndex(repo, { now: NOON }), { now: NOON }));
   const branch = (name, text) => { git(repo, 'checkout', '-q', '-b', name, 'main'); fs.writeFileSync(path.join(repo, 'src/a.mjs'), text); git(repo, 'commit', '-q', '-am', `feat: ${name}`); };
-  for (const c of runChecks(10, NOON)) hostWrite(state, { type: 'check', branch: 'feat/old', lane: 'old', run: c.run, base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], at: c.at });
+  for (const c of runChecks(10, NOON)) hostWrite(state, { type: 'check', branch: 'feat/old', lane: 'old', run: c.run, base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], voice_routed: true, at: c.at });
   const route = { ...voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' }), cap: 2 };
-  const was = process.env.FAKE_RESULT;
-  process.env.FAKE_RESULT = ans;
-  try {
+  faked(ans, () => {
     branch('feat/low', 'export const a = 2;\n');
     const low = endCheck({ repo, state, projectDir: pd, voice: route, now: NOON }), unrun = low.result.findings.filter(f => f.unrun && isModel(f));
     assert.equal(low.gate.read, false, low.gate.why);
@@ -299,72 +298,59 @@ test('the run end: a low-rank diff on a short day is skipped with the gate\'s wo
     assert.equal(shim.gate.read, true, shim.gate.why);
     assert.match(shim.gate.why, /^1 reads left, ~5 diffs expected today; a shim-like line \(src\/a\.mjs:1\), M2 reads it first: read$/);
     assert.equal(shim.check.voice_reads, 1, 'a low-rank diff with a shim-like line is read on a short day');
-  } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; }
+  });
 });
 
-// ---------- ratings: thumbs on a model finding, per-rule precision, the promotion / demotion line (records the owner makes) ----------
-const stateWith = findings => {
-  const state = mkTmp('slop-voice-state-');
-  hostWrite(state, { type: 'check', branch: 'feat/v', lane: 'v', run: 'RUN-1', base: 'b'.repeat(40), head: 'h'.repeat(40), hash: 'x', blocks: [], findings });
-  return state;
-};
-const vf = (rule, i) => ({ rule, level: 'WARN', file: 'src/a.mjs', line: i + 1, msg: `${rule} finding ${i}`, snippet: `line ${i}`, fp: fingerprint(rule, 'src/a.mjs', `line ${i}`), new: true, shadow: true, voice: true });
+// ---------- the findings go back to their author (runend.mjs secondVoice; host.mjs asksOn, handedOf) ----------
+const WAIT = 'export const wait = 45000;', GET = 'export const get = f => { try { return f(); } catch { return null; } };', rulesOf = list => list.map(f => f.rule).sort();
+// a branch with the two lines; says(...): the fake voice's next answer, so a read a check should not make shows by its finding
+function handed() {
+  const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': `export const a = 1;\n${WAIT}\n${GET}\n` }), src = path.join(repo, 'src/a.mjs');
+  const state = mkTmp('slop-voice-handed-'), pd = noToolRules(mkTmp('slop-voice-proj-')), ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md');
+  const route = voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' });
+  const says = (...list) => fs.writeFileSync(ans, answer(list.map(([rule, quote]) => ({ rule, file: 'src/a.mjs', quote, why: `${rule} says so` }))));
+  const edit = (from, to) => { fs.writeFileSync(src, fs.readFileSync(src, 'utf8').split(from).join(to)); git(repo, 'commit', '-q', '-am', 'edit'); };
+  const check = (run, o = {}) => faked(ans, () => endCheck({ repo, state, projectDir: pd, voice: route, lane: 'v', run, ...o }));
+  return { state, route, ans, says, edit, check };
+}
 
-test('a rating is recorded once per finding (the last one counts) and only on a stored model finding', async () => {
-  const state = stateWith([vf('M1', 0), vf('M1', 1), { ...vf('K2', 2), level: 'BLOCK', shadow: undefined, voice: undefined }]);
-  await hostRate(state, { fp: vf('M1', 0).fp, up: false, by: 'dashboard' });
-  await hostRate(state, { fp: vf('M1', 0).fp, up: true, by: 'dashboard' });
-  await assert.rejects(hostRate(state, { fp: vf('K2', 2).fp, up: true, by: 'dashboard' }), /no model finding/);
-  await assert.rejects(hostRate(state, { fp: 'f'.repeat(16), up: true, by: 'dashboard' }), /no model finding/);
-  await assert.rejects(hostRate(state, { fp: vf('M1', 1).fp, up: 'yes', by: 'dashboard' }), /up is true or false/);
-  const p = voicePrecision(state, MODEL).find(x => x.rule === 'M1');
-  assert.deepEqual([p.rated, p.up, p.precision], [1, 1, 1]);
-  assert.deepEqual(voiceFindings(state).flatMap(b => b.findings.map(f => f.fp)), [vf('M1', 1).fp], 'a rated finding leaves the list');
+test('one run, one read: a finding stays with the branch until it is fixed or answered; the run that finishes this one is not read, the next one is', () => {
+  const { state, says, edit, check } = handed();
+  says(['M6', WAIT], ['M1', GET], ['M4', WAIT]);
+  const one = check('RUN-1');
+  assert.deepEqual([rulesOf(one.asks), one.check.voice_reads, rulesOf(one.check.findings.filter(isModel))], [['M1', 'M6'], 1, ['M1', 'M4', 'M6']], 'M4 is recorded, handed to nobody');
+  says(['M5', 'export const wait = WAIT_MS;']);
+  edit(WAIT, 'export const wait = WAIT_MS;');
+  hostWrite(state, { type: 'answer', branch: 'feat/v', fp: one.asks.find(f => f.rule === 'M1').fp, why: 'no file is no error here', run: 'RUN-1' });
+  const two = check('RUN-1');
+  assert.deepEqual([two.asks, rulesOf(two.check.findings.filter(isModel)), two.check.voice_reads], [[], ['M1'], undefined], 'M6 is fixed, M1 answered, nothing read again');
+  edit('export const a = 1;', 'export const a = 2;');
+  assert.deepEqual(check('RUN-2', { after: 'RUN-1' }).asks, [], 'the resume that finishes RUN-1');
+  edit('export const a = 2;', 'export const a = 3;');
+  const next = check('RUN-3');
+  assert.deepEqual([rulesOf(next.asks), next.check.voice_reads], [['M5'], 1], 'the next run is read; what was answered is not asked again');
+  assert.deepEqual(asksOn(state, 'feat/v').map(f => [f.rule, f.answer]), [['M1', 'no file is no error here'], ['M5', null]], 'the pull request lists both');
+  const came = handedOf(slopChecks(state), slopAnswers(state)), row = o => ({ n: 1, fixed: 0, answered: 0, open: 0, ...o });
+  assert.deepEqual(Object.fromEntries(came), { M1: row({ answered: 1 }), M5: row({ open: 1 }), M6: row({ fixed: 1 }) });
+  assert.throws(() => hostWrite(state, { type: 'answer', branch: 'feat/v', fp: 'f'.repeat(16), why: 'x' }), /no finding f{16} of the second voice on feat\/v/);
 });
 
-test('precision per rule; at 90 % over 20 rated it may go to BLOCK, under 50 % to TREND - a line to act on, never a level change', async () => {
-  const fs20 = Array.from({ length: RATING.rated }, (_, i) => vf('M2', i)), fs19 = Array.from({ length: RATING.rated - 1 }, (_, i) => vf('M3', i)), low = Array.from({ length: RATING.rated }, (_, i) => vf('M4', i));
-  const state = stateWith([...fs20, ...fs19, ...low]);
-  for (const [i, f] of fs20.entries()) await hostRate(state, { fp: f.fp, up: i < 18, by: 'owner' });    // 18 / 20 = 90 %
-  for (const f of fs19) await hostRate(state, { fp: f.fp, up: true, by: 'owner' });                      // 100 % but only 19 rated
-  for (const [i, f] of low.entries()) await hostRate(state, { fp: f.fp, up: i < 9, by: 'owner' });       // 45 %
-  const by = Object.fromEntries(voicePrecision(state, MODEL).map(p => [p.rule, p]));
-  assert.equal(by.M2.suggest, 'BLOCK'); assert.equal(by.M2.precision, 0.9);
-  assert.equal(by.M3.suggest, null, 'fewer than 20 rated: no call yet');
-  assert.equal(by.M4.suggest, 'TREND');
-  assert.deepEqual([by.M5.rated, by.M5.precision, by.M5.suggest], [0, null, null]);
-  assert.ok(MODEL.every(r => r.level === 'WARN'), 'the rule files are untouched: the owner or the controller records the change');
-});
-
-test('the Guard lists each unrated model finding with its thumbs (shadow: low, never a fix batch to send)', () => {
-  const rows = guardRows({ voice: [{ branch: 'feat/v', run: 'RUN-1', findings: [vf('M5', 0)] }] });
-  assert.equal(rows.length, 1);
-  const r = rows[0];
-  assert.equal(r.id, 'V-' + vf('M5', 0).fp);
-  assert.deepEqual([r.type, r.severity, r.kind, r.places], ['code', 'low', 'count', [{ file: 'src/a.mjs', line: 1 }]], 'its one place: the file and line the fix goes to');
-  assert.deepEqual(r.rate, { fp: vf('M5', 0).fp, rule: 'M5' });
-  assert.match(r.why, /^M5: /);
-  assert.equal(r.quote, 'line 0');
-});
-
-test('the dashboard: a V- row with its thumb; POST /api/slop/rate records it, the row leaves and the rule shows its precision', async () => {
-  const { fixture } = await import('./helpers/dash-fixture.mjs');
-  const f = await fixture();
-  try {
-    hostWrite(f.pa.state, { type: 'check', branch: 'feat/v', lane: 'v', run: 'RUN-1', base: 'b'.repeat(40), head: 'h'.repeat(40), hash: 'x', blocks: [], findings: [vf('M1', 0)] });
-    const fp = vf('M1', 0).fp, rules = async () => (await f.get('/api/guard?project=kestrel&part=rules')).data.rules;
-    const voiceRows = async () => (await f.get('/api/guard?project=kestrel&part=fix')).data.fix.batches.flatMap(x => x.rows).filter(r => r.rate);
-    const before = await rules(), total = async () => (await f.get('/api/guard?project=kestrel&part=summary')).data.total, open = await total();
-    assert.deepEqual((await voiceRows()).map(r => [r.id, r.rate.fp]), [['V-' + fp, fp]]);
-    assert.equal(before.table.find(p => p.id === 'M1').precision.rated, 0, 'slop-rules-ui S1: a model row of the rule table carries its thumbs');
-    assert.equal((await f.post('/api/slop/rate', { project: 'kestrel', fp: 'f'.repeat(16), up: true })).status, 400, 'no model finding: refused');
-    assert.equal((await f.post('/api/slop/rate', { project: 'kestrel', fp, up: 'yes' })).status, 400);
-    const r = await f.post('/api/slop/rate', { project: 'kestrel', fp, up: true });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    const after = await rules();
-    assert.deepEqual([(await voiceRows()).length, await total()], [0, open - 1], 'a rated finding leaves the Guard, its count too');
-    assert.deepEqual(['rated', 'up', 'precision'].map(k => after.table.find(p => p.id === 'M1').precision[k]), [1, 1, 1]);
-  } finally { await f.done(); }
+test('an open finding outlives an end that is not read (stopped) and a read that cannot be made (the cap, a bad answer), which still says so', () => {
+  const { route, ans, says, edit, check } = handed(), unrun = c => c.check.findings.filter(f => f.unrun && isModel(f)).map(f => f.msg);
+  says(['M6', WAIT]);
+  assert.deepEqual(rulesOf(check('RUN-1').asks), ['M6']);
+  edit('export const a = 1;', 'export const a = 2;');
+  const stopped = check('RUN-2', { voice: false });
+  assert.deepEqual([stopped.asks, stopped.result.unasked, stopped.check.voice_routed], [[], MODEL.map(m => m.id), undefined]);
+  edit('export const a = 2;', 'export const a = 3;');
+  const over = check('RUN-3', { voice: { ...route, cap: 1 } });
+  assert.deepEqual([rulesOf(over.asks), unrun(over)], [['M6'], MODEL.map(() => 'could not run: daily cap 1 reached')]);
+  edit('export const a = 3;', 'export const a = 4;');
+  fs.writeFileSync(ans, 'I found nothing.');
+  const bad = check('RUN-4');
+  assert.deepEqual([rulesOf(bad.asks), bad.check.voice_reads], [['M6'], 1]); assert.match(unrun(bad)[0], /^could not run: the voice's answer is not the JSON form/);
+  says(['M1', GET]); edit('export const a = 4;', 'export const a = 5;');
+  assert.deepEqual(rulesOf(check('RUN-4').asks), ['M1', 'M6'], 'a read that failed is no read: the next DONE of the run is read');
 });
 
 // RM-a-69 follow-up (secrets-voice): a hunk with a secrets-rule (LS) finding never reaches the voice's model. The key is built at test

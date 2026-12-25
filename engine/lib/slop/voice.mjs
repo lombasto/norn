@@ -1,5 +1,5 @@
-// SloppaChoppa stage F (RM-43, takes in RM-38 S2; audit REPORT sec. 5-6): the second voice - the `model` rule kind. ONE call per check
-// for every model rule the branch asks, no tools (or read-only in an empty folder), a lean launch (no standing context), by the reader
+// SloppaChoppa stage F (RM-43, takes in RM-38 S2; audit REPORT sec. 5-6): the second voice - the `model` rule kind. ONE call per finished
+// run (runend.mjs secondVoice) for every model rule the branch asks, no tools (or read-only in an empty folder), a lean launch (no standing context), by the reader
 // policy.slop.voice_reader chose: by default the author's own family at another model of the policy table, never another vendor. The input is capped and ranked (sec. 5 budget); every finding must quote an added line
 // verbatim or it is dropped (no invented findings), so its fingerprint (rule + file + quote) keeps new-only and waivers unchanged.
 import fs from 'node:fs';
@@ -107,14 +107,14 @@ export function parseVoice(text) {
 
 /**
  * The quote check: a finding is kept only when its rule was asked, its file is in the diff and its quote is an added line of that file
- * (whitespace-normalised: a model drops indentation); at most VOICE.max_findings kept. -> { kept: [finding], dropped: n }
+ * (whitespace-normalised: a model drops indentation), each once; at most VOICE.max_findings kept. -> { kept: [finding], dropped: n }
  */
 export function quoteCheck(found, { asked, hunks }) {
   const kept = [];
   for (const f of found) {
     if (kept.length >= VOICE.max_findings) break;
     const q = norm(f.quote), a = q && asked.includes(f.rule) && hunks.filter(h => h.file === f.file).flatMap(h => h.added).find(x => norm(x.text) === q);
-    if (a) kept.push({ ...f, line: a.line, quote: a.text });
+    if (a && !kept.some(k => k.rule === f.rule && k.file === f.file && k.line === a.line)) kept.push({ ...f, line: a.line, quote: a.text });
   }
   return { kept, dropped: found.length - kept.length };
 }
@@ -142,29 +142,27 @@ export function withhold(hunks, lines = []) {
   return { hunks: hunks.filter(h => !held(h)), withheld: [...new Set(hunks.filter(held).map(h => h.file))] };
 }
 
-// the one read of a check, shared by its model rules (as lint's one ESLint run): { [rule id]: [finding] } | null (no answer), an Error
+// the one read of a check, shared by its model rules (as lint's one ESLint run) -> { found: the findings that quote an added line (first the
+// branch's from its last read, ctx.carried), why: the words of a read that could not be made (what is carried stays) | null }
 function voiceRead(ctx) {
-  if (ctx.voiceRead) { if (ctx.voiceRead instanceof Error) throw ctx.voiceRead; return ctx.voiceRead; }
+  const cls = branchClass(ctx.entries.map(e => e.path), ctx.match), asked = ctx.modelRules.filter(r => (r.on || ['code']).includes(cls)), ids = asked.map(r => r.id);
+  if (!asked.length) return { found: [], why: null };   // docs only, or a test-only branch with no tests question: no call
+  let hunks = [], got = [], why = null;
   try {
-    const cls = branchClass(ctx.entries.map(e => e.path), ctx.match);
-    const asked = ctx.modelRules.filter(r => (r.on || ['code']).includes(cls));
-    if (!asked.length) return (ctx.voiceRead = {});   // docs only, or a test-only branch with no tests question: no call
-    const secrets = secretLines(ctx);   // before any prompt: LS could not run throws here, so nothing is sent
-    const { hunks, withheld } = withhold(parseHunks(ctx.diff(asked.flatMap(r => r.files || ['**']), asked.flatMap(r => r.exclude || []))), secrets || []);
+    hunks = parseHunks(ctx.diff(asked.flatMap(r => r.files || ['**']), asked.flatMap(r => r.exclude || [])));
+    const secrets = secretLines(ctx) || [], safe = withhold(hunks, secrets);   // before any prompt: LS could not run throws here, so nothing is sent
     const context = [...new Set(asked.flatMap(r => r.context || []))].map(f => ({ file: f, text: ctx.text('head', f) })).filter(c => c.text);
     // a rule hit on a reported line quotes it in its snippet: withheld as well
-    const { prompt } = voicePrompt({ rules: asked, hunks, hits: ctx.found.filter(f => f.new && !(secrets || []).some(l => l.file === f.file && l.line === f.line)), brief: ctx.brief, context, match: ctx.match, withheld });
-    const raw = ctx.tool({ id: asked.map(r => r.id).join('+'), kind: 'model', prompt }, 'head', { dir: ctx.repo });
-    if (raw === null) return (ctx.voiceRead = null);
-    const { kept } = quoteCheck(parseVoice(raw), { asked: asked.map(r => r.id), hunks }), by = {};
-    for (const f of kept) (by[f.rule] ||= []).push(f);
-    return (ctx.voiceRead = by);
-  } catch (e) { ctx.voiceRead = e; throw e; }
+    const { prompt } = voicePrompt({ rules: asked, ...safe, hits: ctx.found.filter(f => f.new && !secrets.some(l => l.file === f.file && l.line === f.line)), brief: ctx.brief, context, match: ctx.match });
+    const raw = ctx.tool({ id: ids.join('+'), kind: 'model', prompt }, 'head', { dir: ctx.repo });
+    if (raw !== null) got = parseVoice(raw);
+  } catch (e) { why = e.message.split('\n')[0]; }
+  return { found: quoteCheck([...ctx.carried, ...got], { asked: ids, hunks }).kept, why };
 }
-/** the `model` kind: (rule, ctx) -> { head, base: null } - a kept finding quotes an added line, so it is new by itself */
+/** the `model` kind: (rule, ctx) -> { head, base: null, unrun } - a kept finding quotes an added line, so it is new by itself */
 export function model(rule, ctx) {
-  const by = voiceRead(ctx);
-  return { head: by === null ? null : (by[rule.id] || []).map(f => ({ file: f.file, line: f.line, msg: `${rule.title}: ${f.why}`, snippet: f.quote })), base: null };
+  const { found, why } = ctx.voiceRead ||= voiceRead(ctx);
+  return { head: found.filter(f => f.rule === rule.id).map(f => ({ file: f.file, line: f.line, msg: f.msg ?? `${rule.title}: ${f.why}`, snippet: f.quote })), base: null, unrun: why };
 }
 
 /**
@@ -198,13 +196,13 @@ export function voiceRoute({ project, machine = null, author = 'claude', authorM
   return { executor: r.executor, family: fam(r.executor), mode, cap: pol.slop.voice_reads_per_day, model: r.model || modelOf(r), effort: r.effort || entry?.effort || 'medium', exe, entry };
 }
 
-// RM-a-68: how the day's reads are spent when they are short. history_days: the full UTC days before today whose run-end checks set the
-// expected rate (a run-end check is a stored check with a run)
+// RM-a-68: how the day's reads are spent when they are short. history_days: the full UTC days before today whose finished runs set the
+// expected rate (a run's checks with a voice routed count once: it is read once, and its later checks take the findings along)
 export const VOICE_GATE = { history_days: 7 };
 const DAY_MS = 864e5;
 /**
  * The risk gate of one run-end read (rules/README.md "The second voice"): left = cap - used reads; expected = the diffs still expected
- * today, this one included = ceil(run-end checks a day over the last history_days days x the share of the UTC day left), at least 1.
+ * today, this one included = ceil(finished runs a day over the last history_days days x the share of the UTC day left), at least 1.
  * left >= expected: read. Fewer: read only a diff whose risk percentile (coderisk.mjs) is at least the bar 100 x (1 - left / expected),
  * so the reads go to the riskiest share of the expected diffs. A rank n/a reads in arrival order (the cap alone decides, as before).
  * lead: the diff's first lead (leadLines; no-shim S1, Q-b-150): a short day spends its reads on a shim-like diff first, under the bar
@@ -212,7 +210,7 @@ const DAY_MS = 864e5;
  */
 export function voiceGate({ risk, cap, used = 0, checks = [], now = Date.now(), lead = null }) {
   const left = cap == null ? Infinity : cap - used, day0 = Math.floor(now / DAY_MS) * DAY_MS, from = day0 - VOICE_GATE.history_days * DAY_MS;
-  const past = checks.filter(c => c.run && Date.parse(c.at) >= from && Date.parse(c.at) < day0).length;
+  const past = new Set(checks.filter(c => c.run && c.voice_routed && Date.parse(c.at) >= from && Date.parse(c.at) < day0).map(c => c.run)).size;
   const expected = Math.max(1, Math.ceil(past / VOICE_GATE.history_days * (day0 + DAY_MS - now) / DAY_MS)), x = { left, expected, bar: null };
   if (left <= 0) return { ...x, read: true, why: `daily cap ${cap} reached` };   // the cap's own refusal (makeTool) says it
   if (left >= expected) return { ...x, read: true, why: `${left} reads left, ~${expected} diffs expected today: read` };
@@ -228,7 +226,7 @@ export function voiceGate({ risk, cap, used = 0, checks = [], now = Date.now(), 
 export const VOICE_PROFILE = { name: 'voice', mcp: 'none', user_setup: false, skills: false, dynamic_prompt: false };
 
 /** the command of one read in dir: the brief and answer files in dir, the voice's working folder an empty one under it (a read-only
- *  voice reads nothing but stdin: the precedent is the check-in replay) -> { cmd, cwd, brief, final } */
+ *  voice reads nothing but stdin) -> { cmd, cwd, brief, final } */
 export function voiceCall(route, dir) {
   const a = adapterFor(route.family), brief = path.join(dir, 'voice.md'), final = path.join(dir, 'final.md'), cwd = fs.mkdtempSync(path.join(dir, 'cwd-'));
   const cmd = a.command({ exe: route.exe, mode: route.mode, model: route.model, effort: route.effort, brief, final, worktree: cwd, addDirs: [], session_id: crypto.randomUUID(),

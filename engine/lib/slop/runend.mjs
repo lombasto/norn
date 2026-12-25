@@ -1,12 +1,12 @@
 // META-SLOP-A (REVIEW-FABLE 3.1-3.2): the run-end backstop. Every lane run end that leaves commits is checked on its branch's diff
-// against main (the merge base; RM-44 D1: stopped, Done-red and hand-off too); a DONE's open BLOCK findings go back to the SAME lane
-// as one resume with the list (the supervisor). The merge doors (door.mjs) check the head they merge.
+// against main (the merge base; RM-44 D1: stopped, Done-red and hand-off too); a DONE's open BLOCK findings and the second voice's go
+// back to the SAME lane as one resume with the list (the supervisor). The merge doors (door.mjs) check the head they merge.
 // slop-rules-ui S4: a check with no project folder (the PR job) runs the project's published copy, slop-rules.json at its merge base.
 import { execFile } from 'node:child_process';
 import { gitRun, slopCheck, effectiveRules, fingerprint, rulesHash, matchAny } from './check.mjs';
 import { loadState, loadShared } from '../records.mjs';
 import { makeTool } from './tools.mjs';
-import { findingLine, explainLines, hostWrite, slopChecks, storedCheck, unwaived, voiceReadsToday } from './host.mjs';
+import { findingLine, explainLines, hostWrite, slopChecks, storedCheck, unwaived, voiceReadsToday, isAsk, openAsks } from './host.mjs';
 import { parseRulesCopy, RULES_FILE } from './waivers.mjs';
 import { voiceGate, leadLines, parseHunks } from './voice.mjs';
 import { codeRisk } from '../coderisk.mjs';
@@ -60,12 +60,12 @@ function recordResolver(state) {
 }
 
 /** check a checkout's committed branch: { branch, base, result } | null (no lane branch to check). state + projectDir: projectSlop;
- * no projectDir and no rules: the copy at the merge base (S4); brief: the run's brief text; machine false: skip the machine rules (slopCheck) */
-export function checkBranch({ repo, state = null, base = null, head = 'HEAD', rules, tool = makeTool(), projectDir = null, brief = null, machine = true } = {}) {
+ * no projectDir and no rules: the copy at the merge base (S4); brief: the run's brief text; carried: slopCheck's; machine false: skip the machine rules */
+export function checkBranch({ repo, state = null, base = null, head = 'HEAD', rules, tool = makeTool(), projectDir = null, brief = null, carried = [], machine = true } = {}) {
   const bb = base ? { branch: branchBase(repo)?.branch ?? null, base } : branchBase(repo);
   if (!bb) return null;
   const ps = projectSlop({ state, projectDir, copy: projectDir || rules ? null : parseRulesCopy(copyAt(repo, bb.base)) });
-  return { branch: bb.branch, base: bb.base, result: slopCheck({ repo, base: bb.base, head, tool, resolve: ps.resolve, rules: rules || ps.rules, brief, machine, state }) };
+  return { branch: bb.branch, base: bb.base, result: slopCheck({ repo, base: bb.base, head, tool, resolve: ps.resolve, rules: rules || ps.rules, brief, carried, machine, state }) };
 }
 
 // no-shim S1 (RM-38, Q-b-150): the diff's first lead (leadLines: a shim-like code line by a model rule's leads, in that rule's files) or
@@ -77,29 +77,48 @@ function diffLead(repo, base, head, rules) {
   return leadLines(hunks.filter(h => m.some(r => matchAny(r.files || ['**'], h.file))), m, matchAny)[0] || null;
 }
 
+// One run, one read: the second voice's findings stay with the branch. A check takes along those of the branch's last routed check (carried),
+// and the quote check drops each whose line is no longer an added line (fixed). A run that was read (or `after`, the run it was started to
+// finish: its open findings, its red Done check) is not read again, so a fix never draws a new list; a read that failed is no read.
+// -> { carried, tool (the check's), gate, t (the tool that counts the reads) }
+function secondVoice({ repo, state, base, head, branch, rules, voice, run, after, risk, now }) {
+  const checks = slopChecks(state), routed = checks.filter(c => c.branch === branch && c.voice_routed), models = new Set(rules.filter(r => r.kind === 'model').map(r => r.id));
+  const carried = (routed.at(-1)?.findings ?? []).filter(f => f.voice).map(f => ({ rule: f.rule, file: f.file, quote: f.snippet, msg: f.msg }));
+  const read = routed.some(c => c.voice_reads && c.run && [run, after].includes(c.run) && !c.findings.some(f => f.unrun && models.has(f.rule)));
+  const used = voice && !read ? voiceReadsToday(state, now) : 0, gate = voice && !read ? voiceGate({ risk, cap: voice.cap, used, checks, now, lead: diffLead(repo, base, head, rules) }) : null;
+  const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : gate && !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
+  const tool = (rule, ...a) => {
+    if (rule.kind !== 'model') return t(rule, ...a);
+    if (read) return null;
+    if (skip) throw new Error(skip);
+    return t(rule, ...a);
+  };
+  return { carried, tool, gate, t };
+}
+
 /** SloppaChoppa 2 S2: a run's branch check, once per (branch, base, head, selected rules) - `norn done` runs it in the worker's session, the run end
  * reads the check stored at that head instead of running it again. With a voice routed only a line endCheck stored with one (voice_routed)
  * stands in: a hand `norn slop check` at the same head has no voice (makeTool throws for the model rules), so taking it would skip the
  * run's one read (slop-here S1: 106 of 592 run ends); with none routed a full check of this diff suffices. -> null (no lane branch, or no commits past main) |
- * { branch, check (the stored line), open (its BLOCKs no waiver covers), result (slopCheck's; null = read from the store), risk (the
- * one-line risk rank, coderisk.mjs), gate (voiceGate's answer, a diff with a lead read first; null = no voice) }. The voice reads only when the gate says read: a
+ * { branch, check (the stored line), open (its BLOCKs no waiver covers), asks (the second voice's findings the author has neither fixed nor
+ * answered, host.mjs openAsks), result (slopCheck's; null = read from the store), risk (the one-line risk rank, coderisk.mjs), gate
+ * (voiceGate's answer, a diff with a lead read first; null = no voice, or this run was read) }. The voice reads only when the gate says read: a
  * skipped diff's model rules are the WARN "could not run: skipped by the risk rank: ..." with the gate's words. A run end with no route
  * asks them too (the wrapper: a run end is where they read, so no voice there is a miss, not a design): each is the WARN "could not run:
- * no second voice is routed for this run". Throws as checkBranch. */
-export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, now = Date.now() }) {
+ * no second voice is routed for this run". voice false = an end nobody is handed a list at (stopped, a hand-off): the model rules are not
+ * asked, and what the branch still has open goes to its next DONE. Throws as checkBranch. */
+export function endCheck({ repo, state, projectDir = null, voice = null, brief = null, lane = null, run = null, after = null, now = Date.now() }) {
   const bb = branchBase(repo), head = bb && gitRun(repo, ['rev-parse', 'HEAD']).trim();
   if (!bb || bb.base === head) return null;
   const rules = projectSlop({ projectDir }).rules, had = storedCheck(state, { ...bb, head, hash: rulesHash(rules), voice });
   let rk;
   try { rk = codeRisk({ dir: repo, state, base: bb.base, head }); } catch (e) { const w = String(e.stderr || e.message).trim().split('\n')[0]; rk = { pct: null, na: w, line: `risk rank n/a: ${w}` }; }
   const risk = rk.line;
-  if (had) return { branch: bb.branch, check: had, open: unwaived(state, had.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), result: null, risk, gate: null };
-  const used = voice ? voiceReadsToday(state, now) : 0, gate = voice ? voiceGate({ risk: rk, cap: voice.cap, used, checks: slopChecks(state), now, lead: diffLead(repo, bb.base, head, rules) }) : null;
-  const t = makeTool({ voice, used }), skip = !voice ? 'no second voice is routed for this run' : gate && !gate.read ? gate.why : null;   // the voice's daily cap: today's reads so far
-  const tool = skip ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(skip); return t(rule, ...a); }, { reads: 0 }) : t;
-  const c = checkBranch({ repo, state, base: bb.base, head, rules, projectDir, tool, brief });
+  if (had) return { branch: bb.branch, check: had, open: unwaived(state, had.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow)), asks: openAsks(state, bb.branch, had.findings), result: null, risk, gate: null };
+  const v = voice === false ? { t: makeTool(), gate: null } : secondVoice({ repo, state, ...bb, head, rules, voice, run, after, risk: rk, now });
+  const c = checkBranch({ repo, state, base: bb.base, head, rules, projectDir, tool: v.tool ?? v.t, brief, carried: v.carried }), asks = openAsks(state, c.branch, c.result.findings);
   // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
-  return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, ...(voice ? { voice_routed: true } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate };
+  return { branch: c.branch, asks, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: v.t.reads, ...(voice ? { voice_routed: true, asks: asks.map(f => f.fp) } : {}), at: new Date(now).toISOString() }), result: c.result, risk, gate: v.gate };
 }
 
 /** SPEC 1.3 F7: the hold of a run-end check that threw - one BLOCK "could not check" on the branch, stored under a hash no rule set has
@@ -114,20 +133,23 @@ export function couldNotCheck(repo, why) {
 // the resume prompt names at most SLOP_GROUPS (rule, file) groups and SLOP_FIRST lines of each: a BLOCK list of thousands of hits
 // (one fixture's trailing whitespace) once made a prompt too long to start the resume (solve-shack RUN-140)
 export const SLOP_GROUPS = 20, SLOP_FIRST = 3;
-/** the full BLOCK list, one finding a line (the file the resume prompt names) */
+/** the full list, one finding a line (the file the resume prompt names) */
 export const slopList = open => open.map(f => '- ' + findingLine(f)).join('\n') + '\n';
-/** the resume prompt: per rule and file a count and the first lines, the rule's what / why / fix under its first shown finding (RM-27),
- *  the full list in listFile, and what to do with it */
-export function slopPrompt(open, brief, { listFile = null, projectDir = null } = {}) {
-  const groups = new Map(), told = new Set();
+/** what a run is handed at its end (the DONE it is refused, or the resume prompt): the BLOCK findings - per rule and file a count and the first
+ *  lines, the rule's what / why / fix under its first shown finding (RM-27) -, then the second voice's, each to fix or to answer; the full
+ *  list in listFile, and what to do with it */
+export function slopPrompt(all, brief, { listFile = null, projectDir = null } = {}) {
+  const asks = all.filter(isAsk), open = all.filter(f => !isAsk(f)), groups = new Map(), told = new Set();
   for (const f of open) { const k = `${f.rule} \`${f.file}\``; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }   // the path in backticks, as findingLine
   const shown = [...groups].slice(0, SLOP_GROUPS), rest = groups.size - shown.length;
   const lines = f => ['  - ' + findingLine(f), ...(told.has(f.rule) ? [] : (told.add(f.rule), explainLines(f, { pad: '    ', projectDir })))];
-  return [`Norn's slop check found ${open.length} BLOCK finding(s) your branch adds, in ${groups.size} rule / file group(s):`,
+  return [...(open.length ? [`Norn's slop check found ${open.length} BLOCK finding(s) your branch adds, in ${groups.size} rule / file group(s):`] : []),
     ...shown.flatMap(([k, fs_]) => [`- ${k}: ${fs_.length}`, ...fs_.slice(0, SLOP_FIRST).flatMap(lines), ...(fs_.length > SLOP_FIRST ? [`  - ... ${fs_.length - SLOP_FIRST} more`] : [])]),
     ...(rest > 0 ? [`- ... ${rest} more group(s)`] : []),
+    ...(asks.length ? [`The second voice, another model, read your diff. ${asks.length} finding(s) for you, who wrote it (the id is in [ ]):`, ...asks.flatMap(lines),
+      'Settle each: fix it and commit, or, when the code is right as it is, say why in one sentence: `norn slop answer <id> --why "<why it is right>"`. The answer goes into the text of the pull request, and the finding is not asked again on this branch.'] : []),
     ...(listFile ? [`The full list: ${listFile}`] : []),
-    'Fix each one in this worktree and commit; run `norn slop check` until it lists none; then end with `norn done` as before.',
-    'A finding that must stay needs a waiver from the owner or the controller: say so and end with `norn done --outcome stopped --why "slop waiver needed"`.',
+    ...(open.length ? [`Fix each ${asks.length ? 'BLOCK' : 'one'} in this worktree and commit; run \`norn slop check\` until it lists none; then end with \`norn done\` as before.`,
+      'A finding that must stay needs a waiver from the owner or the controller: say so and end with `norn done --outcome stopped --why "slop waiver needed"`.'] : ['Then end with `norn done` as before.']),
     ...(brief ? [`Your brief: ${brief}`] : [])].join('\n');
 }

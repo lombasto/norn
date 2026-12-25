@@ -28,13 +28,13 @@ import { runTool } from './tools.mjs';
 import { loadDeliverables } from '../deliverables.mjs';
 import { readSignals, checkLine } from '../codesignals.mjs';
 
-/** what the gate could NOT see in the week's run-end checks (a stored check with `run`; the doors and `norn slop check` have no voice by
+/** what the gate could NOT see in the week's run-end checks (the last stored check of each run; the doors and `norn slop check` have no voice by
  * design): the run ends whose second voice could not run (an M* model rule's "could not run") by kind of why, most first, and those that
  * touched Rust with no clippy log (LR/no-evidence) -> { n, voice: { k, whys: [[kind, n]] }, rust: { k } }. A kind is the why up to its
  * first ":" or "(", numbers out: each risk-rank skip's why holds its own numbers, so the commonest exact string was always the cap's. */
 const kindOf = why => why.split(/[:(]/)[0].replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
 export function blindSpots(checks, now = Date.now()) {
-  const ends = checks.filter(c => c.run && Date.parse(c.at) > now - 7 * 864e5), whys = new Map();
+  const ends = [...new Map(checks.filter(c => c.run && Date.parse(c.at) > now - 7 * 864e5).map(c => [c.run, c])).values()], whys = new Map();
   const voice = ends.filter(c => { const f = c.findings.find(x => /^M\d+$/.test(x.rule) && /^could not run: /.test(x.msg)); if (f) { const w = kindOf(f.msg.slice(15)); whys.set(w, (whys.get(w) || 0) + 1); } return !!f; });
   return { n: ends.length, voice: { k: voice.length, whys: [...whys].sort((a, b) => b[1] - a[1]) }, rust: { k: ends.filter(c => c.findings.some(f => f.rule === 'LR/no-evidence')).length } };
 }
@@ -134,7 +134,7 @@ export function rankLines(state) {
   return { sha: s?.sha ?? null, lines: ['fix_first', 'importance'].map(k => checkLine(s?.check ?? null, k)) };
 }
 
-// SloppaChoppa 2 S2: the run ends that went back to their lane with slop BLOCK findings (a resume round each) - what `norn done` saves
+// SloppaChoppa 2 S2: the run ends that went back to their lane with slop findings (a resume round each) - what `norn done` saves
 export const slopResumes = (state, now = Date.now()) => readEvents(recordsFile(state, 'run')).filter(e => e.kind === 'run' && e.ev === 'resume' && e.data?.slop && Date.parse(e.ts) > now - 7 * 864e5).length;
 
 /** the daily run: build, write through the host, return { line, file }. own = { name, subdir } of a monorepo project: the lines of

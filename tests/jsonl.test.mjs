@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { jsonLines, appendLines, appendLinesAsync, endsWhole, mendTail } from '../engine/lib/jsonl.mjs';
 import { mendLogs, readEvents, record, recordsFile } from '../engine/lib/records.mjs';
-import { hostWrite, storedCheck, voiceReadsToday, fixOff, slopLandings, slopRatings } from '../engine/lib/slop/host.mjs';
+import { hostWrite, storedCheck, voiceReadsToday, fixOff, slopLandings, slopAnswers } from '../engine/lib/slop/host.mjs';
 import { readOrders, ordersFile } from '../engine/lib/orders.mjs';
 import { flushNotices } from '../engine/lib/notify.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -57,11 +57,11 @@ test('mendLogs: a torn record log is refused by its readers and writers until it
 test('a torn line in a log of the checks, the orders or the notices costs that line, not the readers', async () => {
   const state = mkTmp('meta-jsonlread-'), at = new Date().toISOString(), tear = f => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, '{"half":'); };
   const check = head => hostWrite(state, { type: 'check', branch: 'feat/x', base: 'b', head, hash: 'r', at, blocks: [], findings: [], voice_reads: 1 });
-  for (const n of ['checks', 'landings', 'ratings', 'outcomes']) tear(path.join(state, 'slop', `${n}.jsonl`));
+  for (const n of ['checks', 'landings', 'answers', 'outcomes']) tear(path.join(state, 'slop', `${n}.jsonl`));
   check('h1');
   assert.equal(storedCheck(state, { branch: 'feat/x', base: 'b', head: 'h1', hash: 'r' }).head, 'h1'); assert.equal(voiceReadsToday(state), 1);
   hostWrite(state, { type: 'landings', points: [{ sha: 's1' }] });
-  assert.deepEqual(slopLandings(state), [{ sha: 's1' }]); assert.equal(slopRatings(state).size, 0); assert.equal(fixOff(state).size, 0);
+  assert.deepEqual(slopLandings(state), [{ sha: 's1' }]); assert.deepEqual(slopAnswers(state), []); assert.equal(fixOff(state).size, 0);
   tear(ordersFile(state)); fs.appendFileSync(ordersFile(state), '\n{"ev":"queue","run":"RUN-1"}\n');
   assert.deepEqual(readOrders(state).map(o => o.run), ['RUN-1']);
   const batch = path.join(state, 'notify-batch.jsonl');

@@ -133,10 +133,10 @@ test('row 5: the "In a project rule?" column of rules/README.md equals PROJECT_K
   assert.deepEqual(Object.keys(KIND_PARAMS).filter(k => !named.includes(k)), [], 'every kind is a row');
 });
 
-// a rules part as the route answers it: two rows of the table, the model one with its thumbs
+// a rules part as the route answers it: two rows of the table, the model one with what came of its findings
 const tablePart = () => ({ ledger: null, rows: [], n: 0, linters: null, table: [
   { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: KIND_PARAMS.pattern, pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 3, waivers: 1 },
-  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', here: 'WARN watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 0, waivers: 0, precision: { rated: 20, up: 18, precision: 0.9, suggest: 'BLOCK' } }] });
+  { id: 'M1', title: 'a catch that hides a failure', kind: 'model', source: 'built-in', level: 'WARN', base: 'WARN', state: 'watch', here: 'WARN watch', patch: [], params: KIND_PARAMS.model, pr: 'WARN watch', holds: 'every check', levels: 'WARN watch', found: 9, waivers: 0, handed: { n: 7, fixed: 4, answered: 2, open: 1 } }] });
 
 test('row 6: Slop > Rules shows the table; the second-voice card is gone, its numbers are in the model rows', () => {
   const html = renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(), parts_loading: false }, { project: 'kestrel' });
@@ -147,7 +147,7 @@ test('row 6: Slop > Rules shows the table; the second-voice card is gone, its nu
   assert.match(k11, /patch: level/);
   assert.match(k11, /3 new in 30 d/); assert.match(k11, /1 waiver/);
   const m1 = html.slice(html.indexOf('id="slop-rule-M1"'));
-  assert.match(m1.slice(0, m1.indexOf('</tr>')), /90 % <span class="mute small">\(18 of 20\)<\/span>[^]*may go to BLOCK/);
+  assert.match(m1.slice(0, m1.indexOf('</tr>')), /9 new in 30 d[^]*7 to the author: 4 fixed, 2 answered, 1 open/);
   assert.equal(guardPart({ rows: [], table: tablePart().table }, 'rules').rules.table.length, 2, 'the part carries the table');
   assert.equal(guardSummary({ rows: [] }).counts.rules, 0);
 });

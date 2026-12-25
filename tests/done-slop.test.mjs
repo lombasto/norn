@@ -1,6 +1,6 @@
 // SloppaChoppa 2 S2 (the worker hears first): `norn done` checks the run's branch in the worker's own session and refuses a DONE
-// with open BLOCK findings (exit 4, no result); stopped / handoff are never refused; the check it ran is stored, and the run end's
-// check (endCheck) reads it instead of checking the same head and rule set again. Temp git repos; K15 (junk names) needs no tool.
+// with open BLOCK findings or one of the second voice neither fixed nor answered (exit 4, no result); stopped / handoff are never refused;
+// the check it ran is stored, and the run end's check (endCheck) reads it instead of checking the same head and rule set again. Temp git repos; K15 (junk names) needs no tool.
 // `norn done` runs in a child process: the slop code it drives is declared, not imported (pr-pick S1, DEC-a-794)
 // reads: engine/lib/slop/**
 import test from 'node:test';
@@ -11,7 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { slopResumes } from '../engine/lib/slop/daily.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { slopChecks, slopHolds } from '../engine/lib/slop/host.mjs';
+import { slopChecks, slopHolds, slopAnswers } from '../engine/lib/slop/host.mjs';
+import { voiceRoute } from '../engine/lib/slop/voice.mjs';
 import { binOf, sourceHash, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 import { doneSlop } from '../engine/bin/cmd/run.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -34,7 +35,8 @@ function fixture({ policy = {} } = {}) {
   fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', worktree: wt, policy: { ...policy, slop: { ...policy.slop, project_dir: pdir } } }));
   return { root, state, wt, pdir };
 }
-const done = ({ root, state }, ...a) => spawnSync(process.execPath, [NORN, 'done', ...a], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '' }, windowsHide: true });
+const norn = ({ root, state, wt, ans }, ...a) => spawnSync(process.execPath, [NORN, ...a], { cwd: wt, encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '', ...(ans ? { FAKE_RESULT: ans } : {}) }, windowsHide: true });
+const done = (fx, ...a) => norn(fx, 'done', ...a);
 const result = state => path.join(state, 'results', 'RUN-1', 'result.json');
 
 test('norn done with a BLOCK on the branch: the list with what / why / fix and the two ways out, no result, exit 4; fixed: DONE', () => {
@@ -51,6 +53,31 @@ test('norn done with a BLOCK on the branch: the list with what / why / fix and t
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /RUN-1 DONE/);
   assert.equal(JSON.parse(fs.readFileSync(result(fx.state), 'utf8')).outcome, 'done');
   assert.equal(slopHolds(fx.state)['feat/x'], undefined, 'the clean check drops the hold');
+});
+
+test('norn done with findings of the second voice: refused with the BLOCKs in one list; each fixed or answered by its author: DONE, on the one read', () => {
+  const fx = fixture({ policy: { slop: { voice: voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' }) } } });
+  const put = text => { fs.writeFileSync(path.join(fx.wt, 'b.mjs'), text); git(fx.wt, 'add', '-A'); git(fx.wt, 'commit', '-q', '-m', 'b'); };
+  put('export const wait = 45000;\nexport const ports = [80, 443];\n');
+  fx.ans = path.join(fx.root, 'answer.json');
+  fs.writeFileSync(fx.ans, JSON.stringify({ findings: ['export const wait = 45000;', 'export const ports = [80, 443];'].map(quote => ({ rule: 'M6', file: 'b.mjs', quote, why: 'a number nobody can set' })) }));
+  let r = done(fx);
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.match(r.stdout, /1 BLOCK finding\(s\)[^]*K15 `a\.txt\.orig`[^]*The second voice, another model, read your diff\. 2 finding\(s\)[^]*M6 `b\.mjs:1`[^]*M6 `b\.mjs:2`[^]*norn slop answer <id> --why/);
+  assert.match(r.stdout, /1 open slop BLOCK finding\(s\) and 2 finding\(s\) of the second voice neither fixed nor answered on feat\/x, no result written/);
+  const id = rule => r.stdout.match(new RegExp(`${rule} .*\\[([0-9a-f]{16})\\]`))[1], ports = id('M6 `b\\.mjs:2`'), junk = id('K15');
+  for (const [a, why] of [[[ports], /answer wants <id> .* and --why/], [[junk, '--why', 'x'], /a BLOCK is fixed or waived, never answered/]]) {
+    const bad = norn(fx, 'slop', 'answer', ...a); assert.equal(bad.status, 2, bad.stdout); assert.match(bad.stderr, why);
+  }
+  git(fx.wt, 'rm', '-q', 'a.txt.orig'); put('export const ports = [80, 443];\n');
+  r = done(fx);
+  assert.equal(r.status, 4); assert.match(r.stdout, /DONE refused: 1 finding\(s\) of the second voice/); assert.doesNotMatch(r.stdout, /BLOCK|waiver/, 'only the open one, and its own way out');
+  const said = norn(fx, 'slop', 'answer', ports, '--why', 'the two ports of the web are no setting');
+  assert.equal(said.status, 0, said.stderr); assert.match(said.stdout, /^answered M6 `b\.mjs:1` .*: the two ports of the web are no setting$/m);
+  r = done(fx);
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.equal(fs.existsSync(result(fx.state)), true);
+  assert.deepEqual(slopAnswers(fx.state).map(a => [a.fp, a.branch, a.run]), [[ports, 'feat/x', 'RUN-1']]);
+  assert.deepEqual(slopChecks(fx.state).map(c => c.voice_reads), [1, undefined], 'read once; the last DONE reads the check stored at its head');
 });
 
 test('norn done: stopped and handoff are never refused; slop off for the project = no check', () => {

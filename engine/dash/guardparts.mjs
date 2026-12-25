@@ -19,7 +19,7 @@ export const GUARD_PARTS = ['summary', 'header', ...GUARD_SUBS.map(x => x[0]), '
 export const unknownPart = name => Object.assign(new Error(`${name === null ? 'no part' : `unknown part ${name}`} (summary, header, or one of ${GUARD_PARTS.slice(2).join(', ')})`), { status: 400 });
 const WARN = s => s === 'high' || s === 'medium';
 // FNV-1a over what a part shows: a row that comes, goes or turns old, the scan landing, the ledger
-const sig = g => fnv(JSON.stringify([g.pending, g.slop, g.ledger, g.precision, (g.rows || []).map(r => `${r.id}:${r.new ? 1 : 0}:${r.severity}${r.sent ? ':' + r.sent : ''}${r.declined ? ':d' : ''}`)]));
+const sig = g => fnv(JSON.stringify([g.pending, g.slop, g.ledger, (g.rows || []).map(r => `${r.id}:${r.new ? 1 : 0}:${r.severity}${r.sent ? ':' + r.sent : ''}${r.declined ? ':d' : ''}`)]));
 function fnv(s) {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
@@ -155,7 +155,7 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
     return { fix: { batches, nb: c.n, n: (g.rows || []).length, ...(open ? { open } : {}), ...(finding ? { finding, found: !!home } : {}) } };
   }
   if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null, refused: (g.rows || []).filter(r => String(r.id).startsWith('R-')).length } };   // hist: lib/slophist.mjs histTypes, which counts no refused call
-  // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row carries its thumbs.
+  // slop-rules-ui S1: table = every rule of the project (check.mjs ruleTable, the route adds it for this part only); a model row says what came of its findings.
   // S3: files = the rule files' store (lib/slop/rulestore.mjs storeView: the hand-edit notices, each rule's history), beside the table
   if (name === 'rules') return { rules: { ledger: g.ledger ?? null, table: g.table ?? [], files: g.rulefiles ?? null, linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };
   if (name === 'age') return { age: { trend: g.trend ?? null, structure: g.structure } };   // structure: structureOf's (none: absent), the route adds it for this part only

@@ -18,9 +18,6 @@ import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
 import { sigsFile, findingSig } from '../engine/lib/fixer.mjs';
-import { hostWrite } from '../engine/lib/slop/host.mjs';
-import { fingerprint } from '../engine/lib/slop/check.mjs';
-
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
 const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child process blocks the loop for its whole run
@@ -131,15 +128,15 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
 });
 
 // guard-speed S1 (RM-b-82): warm GET /api/guard - the header, the summary and each part (S2b: a part is required) - with the logs it reads (slop checks and
-// ratings, scope refusals) grown since the answer before and a finding an ended fixer run declined: 0 event-log reads (the
+// answers, scope refusals) grown since the answer before and a finding an ended fixer run declined: 0 event-log reads (the
 // speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
 // each read whole on every change), the fixer's briefs read sync
 test('no warmed Guard part reads an event log or makes a sync fs call while its logs grow', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, out = [], at = () => new Date().toISOString();
   const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
-  const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
-  const grow = i => { add(chk, { branch: `norn/b-${i}`, base: 'a', head: `h${i}`, hash: 'x', lane: 'seabed', run: 'RUN-1', at: at(), findings: [{ rule: 'M1', fp: `fp${i}`, file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
-    add(rat, { fp: `fp${i - 1}`, rule: 'M1', up: true, by: 'census', at: at() }); add(ref, { at: at(), run: 'RUN-2', lane: 'render', tool: 'Edit', target: `a${i}.mjs`, why: 'outside Scope (DIR-1)' }); };
+  const [chk, ans, ref] = [['slop', 'checks.jsonl'], ['slop', 'answers.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
+  const grow = i => { add(chk, { branch: `norn/b-${i}`, base: 'a', head: `h${i}`, hash: 'x', lane: 'seabed', run: 'RUN-1', at: at(), voice_routed: true, asks: [`fp${i}`], findings: [{ rule: 'M1', fp: `fp${i}`, file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
+    add(ans, { fp: `fp${i - 1}`, rule: 'M1', branch: `norn/b-${i - 1}`, why: 'census', at: at() }); add(ref, { at: at(), run: 'RUN-2', lane: 'render', tool: 'Edit', target: `a${i}.mjs`, why: 'outside Scope (DIR-1)' }); };
   const logs = async () => (await f.get('/api/speed')).data.census['/api/guard']?.log_reads ?? [];
   try {
     grow(0);
@@ -390,21 +387,6 @@ test('no warmed roadmap add / link with a branch link or adopt apply with linked
       ['/api/adopt/apply', async warm => { for (const x of (await adopt()).parts.filter(y => y.status === 'to review' && (warm ? y.id === 'rules' : true))) await decide(x); return { project: 'kestrel' }; }],
     ]);
     assert.ok(Object.values((await f.get('/api/roadmap?project=kestrel')).data.themes).some(t => JSON.stringify(t).includes('census line a on census-x')), 'the apply wrote the linked lines');
-  } finally { await f.done(); }
-  assert.equal(out.length, 0, out.join('\n'));
-});
-// dash-speed S8b3: the thumb on a second-voice finding (Slop > a model finding's up / down) appends one ratings.jsonl line; two stored
-// model findings, so the warm tap and the counted tap each rate their own; a rating the host refuses (not a model finding) is still a 400
-test('no warmed slop rating makes a sync fs write', async () => {
-  const f = await fixture();
-  const vf = i => ({ rule: 'M1', level: 'WARN', file: 'src/a.mjs', line: i + 1, msg: `M1 finding ${i}`, snippet: `line ${i}`, fp: fingerprint('M1', 'src/a.mjs', `line ${i}`), new: true, shadow: true, voice: true });
-  let out;
-  try {
-    hostWrite(f.pa.state, { type: 'check', branch: 'feat/v', lane: 'v', run: 'RUN-1', base: 'b'.repeat(40), head: 'h'.repeat(40), hash: 'x', blocks: [], findings: [vf(0), vf(1)] });
-    out = await tapCount(f, [['/api/slop/rate', warm => ({ project: 'kestrel', fp: vf(warm ? 0 : 1).fp, up: !warm })]]);
-    const r = await f.post('/api/slop/rate', { project: 'kestrel', fp: 'f'.repeat(16), up: true });
-    assert.equal(r.status, 400, JSON.stringify(r.data)); assert.match(r.data.error, /no model finding/);
-    assert.deepEqual(fs.readFileSync(path.join(f.pa.state, 'slop', 'ratings.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(x => [x.fp, x.up]), [[vf(0).fp, false], [vf(1).fp, true]]);
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });

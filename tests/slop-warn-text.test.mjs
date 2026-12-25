@@ -40,7 +40,7 @@ test('text: at most 20 new-warning rows, then one line naming the rest', () => {
   const o = check(23).stdout;
   assert.equal(o.match(/^WARN K26 /gm).length, 20);
   assert.match(o, /^WARN K26 `CLAUDE\.md:23` /m); assert.doesNotMatch(o, /`CLAUDE\.md:24`/);
-  assert.match(o, /^WARN K26 `CLAUDE\.md:23` .*\n\+3 more new warnings \(--json lists all\)\nM1 M2 M3 M4 M5 M6: read at the run end, not here\nslop check: 0 BLOCK /m);
+  assert.match(o, /^WARN K26 `CLAUDE\.md:23` .*\n\+3 more new warnings \(--json lists all\)\nM1 M2 M3 M4 M5 M6: read at `norn done`, not here\nslop check: 0 BLOCK /m);
   assert.match(o, /; warnings: 23 new \(20 listed above\), 1 old/);
 });
 

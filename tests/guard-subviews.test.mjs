@@ -304,18 +304,19 @@ test('the chosen sub-view lives in the URL: a shared link lands on it, a tap pus
 
 // guard-speed S1 (RM-b-82): the Guard's logs are followed in memory (lib/slop/store.mjs), never re-read per answer - and never stale: an
 // append, a bad line, a rewrite (bigger than before: only its head tells) and a removal are each in the very next answer
-test('the Guard answer right after a write to its logs shows it: a check, a rating, a refusal, a rewrite, a removal', async () => {
+test('the Guard answer right after a write to its logs shows it: a check, an answer, a refusal, a rewrite, a removal', async () => {
   const f = await fixture(), S = f.pa.state, at = new Date().toISOString();
-  const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
+  const [chk, ans, ref] = [['slop', 'checks.jsonl'], ['slop', 'answers.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
   const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, (typeof row === 'string' ? row : JSON.stringify(row)) + '\n'); };
   const refusal = target => JSON.stringify({ at, run: 'RUN-2', lane: 'render', tool: 'Edit', target, why: 'outside Scope (DIR-1)' });
   const ids = async () => (await f.get('/api/guard?project=kestrel&part=header')).data.rows.map(r => r.id);
+  const m1 = async () => (await f.get('/api/guard?project=kestrel&part=rules')).data.rules.table.find(r => r.id === 'M1').handed;
   try {
     const was = new Set(await ids()), refused = async () => (await ids()).filter(x => x.startsWith('R-') && !was.has(x));
-    add(chk, { branch: 'norn/b-1', base: 'a', head: 'h1', hash: 'x', at, findings: [{ rule: 'M1', fp: 'fp1', file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
-    assert.ok((await ids()).includes('V-fp1'), 'a check appended: its model finding is a row');
-    add(rat, { fp: 'fp1', rule: 'M1', up: true, by: 'census', at });
-    assert.ok(!(await ids()).includes('V-fp1'), 'a rating appended: the rated finding goes');
+    add(chk, { branch: 'norn/b-1', base: 'a', head: 'h1', hash: 'x', at, voice_routed: true, asks: ['fp1'], findings: [{ rule: 'M1', fp: 'fp1', file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
+    assert.deepEqual(await m1(), { n: 1, fixed: 0, answered: 0, open: 1 }, 'a check appended: the rule row counts what it handed to an author');
+    add(ans, { fp: 'fp1', rule: 'M1', branch: 'norn/b-1', why: 'right as it is', at });
+    assert.deepEqual(await m1(), { n: 1, fixed: 0, answered: 1, open: 0 }, 'an answer appended');
     add(ref, '{ torn'); add(ref, refusal('a.mjs'));
     const one = await refused();
     assert.equal(one.length, 1, 'a refusal appended after a bad line: its row');

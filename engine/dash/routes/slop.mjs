@@ -1,6 +1,6 @@
 // The Slop page's routes (PLAN-W9 3.4, stage D7): the Guard (GET /api/guard: a query over the advisory records, SloppaChoppa's open
-// blocks, the second voice, the scope refusals; its chips, a sub-view's part - Rules with the rule table (slop-rules-ui S1) -, the Fix all sheet) and the fixer's POSTs (Fix all and
-// its rest, Curate this file, a result card's Apply / Discard, a decline's accept / re-scope, an audit hunk, a second-voice thumb).
+// blocks, the scope refusals; its chips, a sub-view's part - Rules with the rule table (slop-rules-ui S1) -, the Fix all sheet) and the fixer's POSTs (Fix all and
+// its rest, Curate this file, a result card's Apply / Discard, a decline's accept / re-scope, an audit hunk).
 // The instruction scan is Context's, the doc list Docs', the tests view Tests' (cx.use). server.mjs loads it with every module of the
 // folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
@@ -15,8 +15,8 @@ import { testsFiles } from '../../lib/testscli.mjs';
 import { guardRows, guardView, openRefusals } from '../../lib/guardview.mjs';
 import { crossingsAsync, placeText } from '../../lib/advisory.mjs';
 import { slopHist } from '../../lib/slophist.mjs';
-import { openHolds, leftWithBranch, slopFiles, waiverCmd, voiceFindings, voicePrecision, hostRate, slopLogs, ratedOf, slopSeries } from '../../lib/slop/host.mjs';
-import { logRows, keep } from '../../lib/slop/store.mjs';
+import { openHolds, leftWithBranch, slopFiles, waiverCmd, handedOf, slopLogs, slopSeries } from '../../lib/slop/host.mjs';
+import { logRows } from '../../lib/slop/store.mjs';
 import { activeWaivers } from '../../lib/slop/waivers.mjs';
 import { effectiveRules, explainOf, primeRules, ruleTable } from '../../lib/slop/check.mjs';
 import { copyAtMainA } from '../../lib/slop/runend.mjs';
@@ -47,11 +47,6 @@ export default cx => {
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
     const world = !slop ? null : part('lanes', () => cx.use('lanes').worldOf(p), null), holds = !world ? [] : part('code', () => openHolds(p.state, { facts: world }), []);
-    // RM-43: the second voice's unrated findings (thumbs) and each model rule's precision (the Rules view)
-    // guard-speed S1: checks.jsonl and ratings.jsonl are followed in memory (lib/slop/store.mjs): a GET stats them, reads no log whole
-    const voiceRows = !slop ? [] : await partA('voice', () => keep('voice ' + p.state, slopLogs(p.state), (checks, ratings) => voiceFindings(p.state, { checks, rated: ratedOf(ratings) })), []);
-    const precision = !slop ? [] : await partA('voice', () => { const rules = effectiveRules({ projectDir: p.project_dir }).filter(r => r.kind === 'model');
-      return keep('precision ' + p.state, slopLogs(p.state).slice(1), ratings => voicePrecision(p.state, rules, { rated: ratedOf(ratings) }), JSON.stringify(rules.map(r => [r.id, r.title, r.level, !!r.shadow]))); }, []);
     // the first Guard scan of a project is its baseline (<state>/advisory/guard-baseline.json, one timestamp): what was open then is
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
@@ -62,7 +57,7 @@ export default cx => {
       return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: l => on.has(l) || world.items[laneIdIn(l, world.home?.id)]?.state === 'archived' }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));
-    const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: cx.use('docs').docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
+    const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, refusals: refused, docs: cx.use('docs').docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
     if (!Number.isFinite(at) && !ig.pending) { at = Date.now(); try { await fs.promises.mkdir(path.dirname(bf), { recursive: true }); await fs.promises.writeFile(bf, JSON.stringify({ at: new Date(at).toISOString() })); forget(bf); } catch { /* read-only state: no baseline */ } }
     const rows0 = crossed.map(r => (r.new && !(Number.isFinite(at) && Date.parse(r.first_seen) > at) ? { ...r, new: false } : r));   // no baseline yet (the scan is pending): nothing is new
     // a fixer's reasoned decline stands on its finding until the finding or its file changes: each declined row's file read from the snapshot
@@ -73,7 +68,7 @@ export default cx => {
     // ui-spend-slop: the closed findings per type (lib/slophist.mjs), stepped only on a whole view - a pending scan or a failed part would close ids it merely lacks
     const hist = await logRows(slopLogs(p.state).slice(0, 1)).then(([checks]) => slopHist(p.state, rows, { types: v.types.map(t => t.type), step: !ig.pending && !errors.length,
       left: () => new Set([...leftWithBranch(p.state, { checks, facts: world })].map(fp => 'S-' + fp)) })).catch(() => null);
-    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, precision, errors, hist };
+    return { project: p.name, ...v, rows: sent.rows, sent: sent.sent, fixcards: sent.cards ?? [], pending: ig.pending, scanned: ig.scanned, slop, voice: pol.voice, errors, hist };
   }
   // Fix all sent and not done yet: every order a Send wrote (data.fixall) holds its findings while it is in force (lib/inforce.mjs). Those
   // rows are marked sent (sent: DEC-n) - Fix all no longer offers them, the page says they are with the fixer - until the fixer runs it
@@ -106,16 +101,16 @@ export default cx => {
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
   }
   // slop-rules-ui S1 (RM-39): the rule table, only for the Rules part - every rule of the project with its levels, its patch, its 30 days of
-  // findings and waivers, a model rule's thumbs (the precision guardOf read). The same reads as `norn slop rules` (lib/slop/cli.mjs), so
-  // both print the same rows; checks.jsonl is followed in memory (lib/slop/store.mjs), as the voice rows' logs are
+  // findings and waivers, what came of a model rule's findings. The same reads as `norn slop rules` (lib/slop/cli.mjs), so both print the
+  // same rows; checks.jsonl and answers.jsonl are followed in memory (lib/slop/store.mjs): a GET stats them, reads no log whole
   // S3: rulefiles = the store as the page shows it (lib/slop/rulestore.mjs storeView): the hand-edit notices, each rule's history; the
   // table rows stay the CLI's. linters: the pinned tools' own rules by the level this project gives them
-  async function ruleRows(p, { precision, rows }) {
-    const [checks] = await logRows(slopLogs(p.state).slice(0, 1));
+  async function ruleRows(p, { rows }) {
+    const [checks, answers] = await logRows(slopLogs(p.state)), handed = handedOf(checks, answers, { since: Date.now() - 30 * 864e5 });
     await primeStore(p.state, p.project_dir);
     // S4: the copy at main's tip (async git), so a row says what the PR job runs, as the CLI's does
     const copy = p.project_dir && p.root ? await copyAtMainA(p.root, { main: p.deliverables?.main, remote: p.deliverables?.remote }) : null;
-    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), precision, copy }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }), linters: lintersView(rows, { rules: effectiveRules({ projectDir: p.project_dir }) }) };
+    return { table: ruleTable({ projectDir: p.project_dir, checks, waivers: activeWaivers(p.state), handed, copy }), rulefiles: storeView({ projectDir: p.project_dir, state: p.state, items: st(p).items }), linters: lintersView(rows, { rules: effectiveRules({ projectDir: p.project_dir }) }) };
   }
   // slop-rules-ui S3 (RM-39): Slop > Rules' store acts - found (the first run: every rule file as it is), accept (a hand edit of one file:
   // its difference) and undo (one decision's change of one rule, back through overridePlan, the switch's writer). Each is ONE decision
@@ -229,14 +224,10 @@ export default cx => {
         return { ok: true, id: r.id, directive: d.id, n: x.ids.length, again: false };
       },
       'POST /api/slop/rules': ({ data }) => storeAct(cx.projectOf(data), data),   // slop-rules-ui S3: found | accept | undo
-      'POST /api/slop/rate': async ({ data }) => { const p = cx.projectOf(data);   // RM-43: a thumb on a second-voice finding = one rating line (the last one counts); only a stored model finding
-        if (typeof data.fp !== 'string' || typeof data.up !== 'boolean') throw fail(400, 'fp (a finding fingerprint) and up (true or false) are needed');
-        try { return { ok: true, ...(await hostRate(p.state, { fp: data.fp, up: data.up, by: 'dashboard' })) }; } catch (e) { throw fail(400, e.message); }   // awaited inside the try: a refusal is the 400
-      },
     },
     // the core's GET snapshot (primeFor) asks it: the audit stamp, each audit run's notes, each fixer run's brief, sigs and notes (fixSent's cards, the declines)
     prime: (p, folded) => folded.then(x => prime({ files: [...auditFiles(p, x.items), ...fixInputs(x.items).files] })),   // both lists once per fold (S11f)
-    // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and ratings logs), one
+    // dash-speed S11a: the Guard's logs (the files guardOf reads: tests, slop holds / report / series, the checks and answers logs), one
     // stat each - a change is the stream's `derived` part guard (the Slop page)
     sig: p => Promise.all([...testsFiles(p.state), ...slopFiles(p.state), ...slopLogs(p.state)].map(f => cx.statSig(f))).then(xs => ({ guard: xs.join('|') })),
   };

@@ -74,7 +74,7 @@ test('`norn slop check` inside a run reads the run\'s state', () => {
 test('a model rule is not asked where no voice is routed, and the check says so in one row', () => {
   const o = slopIn(true).stdout, lines = o.split('\n'), rows = lines.filter(l => l.startsWith('could not run '));
   const m = lines.filter(l => l.startsWith('M1 '));
-  assert.deepEqual(m, ['M1 M2 M3 M4 M5 M6: read at the run end, not here'], o);
+  assert.deepEqual(m, ['M1 M2 M3 M4 M5 M6: read at `norn done`, not here'], o);
   assert.ok(lines.indexOf(m[0]) < lines.findIndex(l => l.startsWith('slop check: ')), 'the row comes before the summary');
   for (const id of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']) assert.ok(!unrunOf(o).includes(id), `${id} is not on the summary's could-not-run list`);
   assert.doesNotMatch(o, /no second voice/, 'nothing failed: the by-design sentence is gone');

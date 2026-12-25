@@ -1,14 +1,14 @@
-// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
+// META-SLOP-A: `norn slop` - check | fix (SloppaChoppa 2 S1c) | answer | loc | sweep | daily | fixtures | replay (S1b) | rules (slop-rules-ui S1) | rule (S2: one rule's
 // switch, level, exclude). Code only, no model; every write goes through hostWrite, a rule's patch (and S4: its published copy) through check.mjs overridePlan after its decision.
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkScratch } from '../scratch.mjs';
-import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, effectiveRules, overridePlan } from './check.mjs';
+import { loadRules, slopCheck, gitRun, replay, budget, budgetLines, ruleTable, overridePlan } from './check.mjs';
 import { atomicWrite } from '../atomic.mjs';
 import { fail } from '../clierr.mjs';
 import { loadState, laneId, record } from '../records.mjs';
-import { checkBranch, projectSlop, copyAtMain } from './runend.mjs';
-import { hostWrite, findingLine, explainLines, explained, fixOff, slopChecks, voicePrecision } from './host.mjs';
+import { checkBranch, branchBase, projectSlop, copyAtMain } from './runend.mjs';
+import { hostWrite, findingLine, explainLines, explained, fixOff, slopChecks, slopAnswers, handedOf } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
@@ -18,10 +18,10 @@ import { dailyReport } from './daily.mjs';
 import { sizeOfNumstat, sizeLine } from './measure.mjs';
 import { subdirOf, inDir } from '../monorepo.mjs';
 
-export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
+export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | answer <id> --why W | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | daily | fixtures | replay <rule> | rules [--json] | rule <id>'   // R2 reads the verbs from this first line
   + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json] | rule <id> [--to on|watch|off] [--level L | none] [--exclude glob,... | none] [--params JSON] --why W [--as ROLE]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
-const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
+  + ' --ci skips the rules that read the machine state; with no --project a check runs the rules the project published in slop-rules.json at the merge base; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; answer: you wrote the code and a finding of the second voice is wrong or the code must stay so - one sentence why, for the pull request, and it is not asked again on this branch; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong }; rules: every rule of the project, an off one too - its source, its level built-in / here / on the PR job, what overrides.json changes, its new findings in 30 days, waivers in force and whether it differs from slop-rules.json at main; rule: switch, relevel or narrow one rule - the decision first (lane slop-rules: before, after, the why; only the owner or the controller loosens), then overrides.json and its published copy slop-rules.json at the repo root, checked as the loader checks it and against the fixture of the rule)';
+const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], answer: ['why'], loc: ['since', 'json!'], sweep: ['json!'], daily: [], fixtures: [], rules: ['json!'], rule: ['to', 'level', 'exclude', 'params', 'why', 'as'], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
   const spec = [...(FLAGS[verb] || []), 'project', 'state', 'repo'], f = {};
@@ -48,7 +48,7 @@ function warnRows(findings, told, projectDir, unasked = []) {
   if (warns.length > shown.length) lines.push(`+${warns.length - shown.length} more new warnings (--json lists all)`);
   for (const x of findings.filter(x => x.unrun && !held(x))) { const w = x.msg.replace(/^could not run: /, ''); why.set(w, [...(why.get(w) || []), x.rule]); }
   for (const [w, ids] of why) lines.push(`could not run ${ids.join(' ')}: ${w}`);
-  if (unasked.length) lines.push(`${unasked.join(' ')}: read at the run end, not here`);
+  if (unasked.length) lines.push(`${unasked.join(' ')}: read at \`norn done\`, not here`);
   const listed = warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : '';
   return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
 }
@@ -57,12 +57,12 @@ function warnRows(findings, told, projectDir, unasked = []) {
 // S4: the project's published copy at main's tip (slop-rules.json, what the PR job reads at a PR's merge base); a root that is no checkout: none
 const mainCopy = project => { try { return project?.root ? copyAtMain(project.root, { main: project.deliverables?.main, remote: project.deliverables?.remote }) : null; } catch { return null; /* the root is not a git checkout: no copy */ } };
 function rulesCmd(f, project, state, out) {
-  const pd = project?.project_dir ?? null, reads = state ? { checks: slopChecks(state), waivers: activeWaivers(state), precision: voicePrecision(state, effectiveRules({ projectDir: pd }).filter(r => r.kind === 'model')) } : {};
+  const pd = project?.project_dir ?? null, checks = state ? slopChecks(state) : [], reads = state ? { checks, waivers: activeWaivers(state), handed: handedOf(checks, slopAnswers(state), { since: Date.now() - 30 * 864e5 }) } : {};
   const copy = pd ? mainCopy(project) : null, rows = ruleTable({ projectDir: pd, ...reads, copy });
   if (f.json) { out(JSON.stringify({ project: project?.name ?? null, rows }, null, 1)); return 0; }
   const wi = Math.max(...rows.map(r => r.id.length)), wl = Math.max(...rows.map(r => r.here.length));
-  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, thumbs = p => (p.precision === null ? 'none rated' : `${Math.round(p.precision * 100)} % of ${p.rated} rated right${p.suggest ? `: may go to ${p.suggest}` : ''}`);
-  for (const r of rows) out(`${r.id.padEnd(wi)}  ${r.here.padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}${r.copy === 'differs' ? ' · differs from slop-rules.json at main' : ''}`);
+  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, came = h => `${h.n} to the author: ${h.fixed} fixed, ${h.answered} answered${h.open ? `, ${h.open} open` : ''}`;
+  for (const r of rows) out(`${r.id.padEnd(wi)}  ${r.here.padEnd(wl)}  ${r.levels}${r.patch.length ? ` · patch: ${r.patch.join(', ')}` : ''} · ${r.kind} · ${r.found} new in 30 d${r.waivers ? ` · ${s(r.waivers, 'waiver')}` : ''}${r.handed ? ` · ${came(r.handed)}` : ''}${r.copy === 'differs' ? ' · differs from slop-rules.json at main' : ''}`);
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length), differ = rows.filter(r => r.copy === 'differs').map(r => r.id);
   const reach = copy ? `the PR job runs slop-rules.json at main${differ.length ? `; ${differ.length} differ from it (${differ.join(' ')}): they hold here until the copy's PR lands` : ', the same as the project folder'}`
     : 'a patch and a P- rule hold on this machine only: the PR job runs the built-in files, another home its own copy of the project folder';
@@ -103,8 +103,9 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
   let f;
   try {
     if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb');
-    const pos = (verb === 'replay' || verb === 'rule') && argv[1] && !argv[1].startsWith('--') ? argv[1] : null;   // replay's and rule's rule id comes first
-    f = { ...parse(verb, argv.slice(pos ? 2 : 1)), rule: pos };
+    const pos = ['replay', 'rule', 'answer'].includes(verb) && argv[1] && !argv[1].startsWith('--') ? argv[1] : null;   // replay's and rule's rule id, answer's finding id come first
+    f = { ...parse(verb, argv.slice(pos ? 2 : 1)), [verb === 'answer' ? 'fp' : 'rule']: pos };
+    if (verb === 'answer' && !(f.fp && f.why?.trim())) throw new Error('answer wants <id> (the finding\'s, in [ ]) and --why "<why the code is right>"');
     if (verb === 'replay' && f.ratings && !f.budget) throw new Error('--ratings goes with --budget');
     if (verb === 'rule' && !f.rule) throw new Error('rule wants <id> (a built-in id or P-<name>) and --to, --level or --exclude');
     if (verb === 'rule' && !f.why) throw new Error('--why is required: the decision that changes a rule keeps your reason');
@@ -121,6 +122,11 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     const lane = state && loadState(state).items[laneId(f.lane, state)];
     if (!lane?.data?.worktree) { err(`error: lane ${f.lane} names no worktree${state ? '' : ' (no state: pass --project / --state)'}`); return 2; }
     repo = lane.data.worktree;
+  }
+  if (verb === 'answer') {
+    const branch = branchBase(toplevel(repo))?.branch, why = f.why.trim();
+    if (!state || !branch) { err(`error: answer needs ${state ? 'the lane branch checked out here (or --repo DIR)' : 'the project of the branch (a run has it; by hand --project or --state)'}`); return 2; }
+    try { out(`answered ${findingLine(hostWrite(state, { type: 'answer', branch, fp: f.fp, why, run: env.META_RUN_ID }).finding)}: ${why}`); return 0; } catch (e) { err(`error: ${e.message}`); return 2; }
   }
   if (verb === 'fix') {
     repo = toplevel(repo);

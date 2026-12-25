@@ -1,4 +1,4 @@
-// guard-speed S1 (RM-b-82): the event logs the Guard answer reads (slop/checks.jsonl, slop/ratings.jsonl, scope/refusals.jsonl), kept
+// guard-speed S1 (RM-b-82): the event logs the Guard answer reads (slop/checks.jsonl, slop/answers.jsonl, scope/refusals.jsonl), kept
 // parsed in memory and followed by their appended bytes - the records store's way (lib/livestate.mjs). A GET stats each log and reads
 // only [offset, size) when it moved; a log rewritten (smaller, a new inode, its head changed) is read anew. The dashboard read each of
 // them whole on every change (dash-speed S13's perChange): on a live machine every few answers, since a check or a refusal lands often.
