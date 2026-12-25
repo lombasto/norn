@@ -501,7 +501,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const merged = !!w.merged && w.dirty === 0 && !w.primary;   // it holds no work, whatever its run came to
     const lost = !merged && r && (r.state === 'lost' || (r.state === 'running' && !live.has(r.id))) ? `its run ${r.id} is lost` : null;
     const s = branchState({ merged: false, live: liveWords([r]), lane: null, lost, detached: true, last: null }, { now, staleDays });
-    const left = [r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : /\/mq\//.test(w.path) ? 'a merge worktree no run names' : null, merged ? 'nothing in it that main lacks: prunable' : null].filter(Boolean).join('; ');
+    const left = [r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : /\/mq\//.test(w.path) ? 'a merge worktree no run names' : null, merged ? 'its commits hold nothing that main lacks, nothing is uncommitted: prunable' : null].filter(Boolean).join('; ');
     const leftover = !s.state.match(/in progress|lost/) && left ? { state: 'stale', why: left } : null;
     rows.push({ name: `(detached) ${path.basename(w.path)}`, kind: 'worktree', where: 'local', diverged: false, tip: w.head, ahead: null, behind: null, last: null, author: null, subject: null,
       merged, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,

@@ -120,7 +120,7 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   assert.equal(row['norn/new-name'].state, 'awaiting merge', 'tracked by a deliverable');
   assert.deepEqual([row['norn/new-name'].dlv.id, row['norn/new-name'].dlv.via, row['norn/new-name'].dlv.branch], ['DLV-1', 'name', 'feat/new-name'], 'the deliverable tracked on a branch of another name links');
   const det = v.rows.find(r => r.kind === 'worktree');
-  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); nothing in it that main lacks: prunable'], 'a merge worktree its ended run left');
+  assert.ok(det, 'the detached worktree is a row'); assert.equal(det.run.id, 'RUN-3'); assert.deepEqual([det.state, det.why], ['stale', 'left by RUN-3 (done); its commits hold nothing that main lacks, nothing is uncommitted: prunable'], 'a merge worktree its ended run left');
   // the order: in progress, awaiting merge, unknown, lost, stale, merged
   const order = v.rows.map(r => BRANCH_STATES.indexOf(r.state));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -228,8 +228,8 @@ test('scan + view + unclosedWork: a clean detached worktree at a commit of main,
   fs.writeFileSync(path.join(at('own-file'), 'wip.txt'), 'wip');
   const v = branchesView({ facts: await scanBranches(repo, { gh: null }), project: 'p', now: NOW });
   assert.deepEqual(Object.fromEntries(v.rows.filter(r => r.kind === 'worktree').map(r => [r.name, [r.state, r.why]])), {
-    '(detached) on-main': ['stale', 'nothing in it that main lacks: prunable'], '(detached) same-files': ['stale', 'nothing in it that main lacks: prunable'],
-    '(detached) took-main': ['stale', 'nothing in it that main lacks: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
+    '(detached) on-main': ['stale', 'its commits hold nothing that main lacks, nothing is uncommitted: prunable'], '(detached) same-files': ['stale', 'its commits hold nothing that main lacks, nothing is uncommitted: prunable'],
+    '(detached) took-main': ['stale', 'its commits hold nothing that main lacks, nothing is uncommitted: prunable'], '(detached) reverts-c': ['unknown', 'a detached worktree no run names'],
     '(detached) own-commit': ['unknown', 'a detached worktree no run names'], '(detached) own-file': ['unknown', 'a detached worktree no run names'] });
   assert.deepEqual(unclosedWork(v, { now: NOW }).filter(r => r.kind === 'worktree').map(r => [r.name, r.why]),
     [['(detached) own-file', '1 uncommitted file, detached HEAD; nothing carries it'], ['(detached) own-commit', 'detached HEAD; nothing carries it'], ['(detached) reverts-c', 'detached HEAD; nothing carries it']]);
