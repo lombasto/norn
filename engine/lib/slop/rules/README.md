@@ -39,7 +39,7 @@ as the loader checks it, then the patched rule whole, then (when its parameters 
 tool rule (its answer is recorded), a model rule or a machine rule. A key equal to the rule file's leaves the patch, so a rule changed
 back leaves no entry (`--level none`, and a button on the page, for a file with more than one level). The decision comes first (lane `slop-rules`, `data.slop_rule`: the rule, its state before and after, the whole
 file before and after, the why), then the file. Only the owner (the dashboard) or the controller loosens a rule - off, watch, a lower
-level, a new `exclude` - or sets another parameter of it: the record refuses it from any other role. The same plan carries the project's published copy
+level, a new `exclude` or the rule file's own again - or sets another parameter of it: the record refuses it from any other role. The same plan carries the project's published copy
 (`slop-rules.json`, below "Rules on the PR job"), and each writer writes it beside the patch; until that copy's PR lands, a change holds
 on this machine only (Slop › Rules and `norn slop rules` say where, and which rules differ from the copy at main).
 

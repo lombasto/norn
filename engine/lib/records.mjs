@@ -710,7 +710,7 @@ function guarantorSwitchData(g, by) {
 }
 // slop-rules-ui S2 (RM-39): a decision that changes a slop rule's patch (POST /api/guarantor, `norn slop rule`: check.mjs overridePlan)
 // names it: { id, from, to: { state, level, exclude (the patch's list, null = the rule file's own) }, before, after (overrides.json's whole
-// text) }. Only the owner or the controller loosens one - off, watch, a lower level, a new exclude - or sets another parameter, whose effect no level tells: a run cannot loosen its own gate
+// text) }. Only the owner or the controller loosens one - off, watch, a lower level, a new exclude or the file's own again - or sets another parameter, whose effect no level tells: a run cannot loosen its own gate
 const SLOP_LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];   // check.mjs LEVELS, strictest first (records.mjs loads no slop code)
 const SLOP_LOOSEN = ['owner', 'dashboard', 'controller'];
 function slopRuleData(g, by) {
@@ -723,9 +723,9 @@ function slopRuleData(g, by) {
   }
   if (g.before !== null) str(g.before, 'slop_rule.before', { max: 20000 });
   str(g.after, 'slop_rule.after', { max: 20000 });
-  const { from: a, to: b } = g, wider = b.exclude !== null && (a.exclude === null || b.exclude.some(x => !a.exclude.includes(x))), others = text => JSON.stringify(Object.entries(JSON.parse(text ?? '{}')[g.id]?.params ?? {}).filter(([k]) => k !== 'exclude'));
+  const { from: a, to: b } = g, wider = b.exclude === null ? a.exclude !== null : a.exclude === null || b.exclude.some(x => !a.exclude.includes(x)), others = text => JSON.stringify(Object.entries(JSON.parse(text ?? '{}')[g.id]?.params ?? {}).filter(([k]) => k !== 'exclude'));
   const looser = (b.state === 'off' && a.state !== 'off') || (b.state === 'watch' && a.state === 'on') || SLOP_LEVELS.indexOf(b.level) > SLOP_LEVELS.indexOf(a.level) || wider;
-  if (looser && !SLOP_LOOSEN.includes(by)) fail(`only the owner or the controller loosens a slop rule: ${by} may not take ${g.id} from ${a.state} ${a.level} to ${b.state} ${b.level}${wider ? ` with exclude ${b.exclude.join(', ')}` : ''}; the owner does it on the dashboard (Slop > Rules)`);
+  if (looser && !SLOP_LOOSEN.includes(by)) fail(`only the owner or the controller loosens a slop rule: ${by} may not take ${g.id} from ${a.state} ${a.level} to ${b.state} ${b.level}${wider ? ` with exclude ${b.exclude?.join(', ') ?? 'as in the rule file'}` : ''}; the owner does it on the dashboard (Slop > Rules)`);
   if (!SLOP_LOOSEN.includes(by) && others(g.before) !== others(g.after)) fail(`only the owner or the controller changes the parameters of a slop rule: ${by} may not set those of ${g.id}`);
 }
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).

@@ -220,6 +220,8 @@ test('S2 row 7: off, watch, a lower level or a new exclude from a role that is n
   for (const to of [{ ...on, state: 'off' }, { ...on, state: 'watch' }, { ...on, level: 'WARN' }, { ...on, exclude: ['gen/**'] }]) assert.throws(dec('checkin', on, to), /only the owner or the controller loosens a slop rule/, JSON.stringify(to));
   assert.doesNotThrow(dec('controller', on, { ...on, level: 'WARN' })); assert.doesNotThrow(dec('dashboard', on, { ...on, state: 'off' }));
   assert.doesNotThrow(dec('checkin', { ...on, level: 'WARN' }, on), 'BLOCK again: the check-in may (a worker writes no decision at all)');
+  const strict = { ...on, exclude: ['gen/**'] }; assert.throws(dec('checkin', strict, on), /may not take K16 from on BLOCK to on BLOCK with exclude as in the rule file;/, 'back to the file\'s own list, which this project had made stricter');
+  assert.doesNotThrow(dec('controller', strict, on)); assert.doesNotThrow(dec('checkin', strict, { ...on, exclude: [] }), 'fewer paths left out');
   assert.throws(dec('controller', on, { ...on, state: 'maybe' }), /slop_rule\.to\.state must be one of on \| watch \| off/);
 });
 
