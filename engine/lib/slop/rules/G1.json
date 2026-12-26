@@ -7,7 +7,7 @@
   "title": "a function born at, or climbing to, complexity 30 or more",
   "explain": {
     "what": "A function this branch adds at complexity 30 or more (the threshold, a parameter), or one it takes there from under it. It names the function and its largest nested block. A function moved from another file is not new: it pairs with its old self.",
-    "why": "Such a function is where the next fault and the next growth land. The cap of 20 counts the debt per day in the series (Slop > By age); this rule warns only where a branch makes a new one, on about 1 merge in 10 (RM-42). A function already over the threshold that grows is in the series, not here.",
+    "why": "Such a function is where the next fault and the next growth land. The cap of 20 counts the debt per day in the series (Slop > Growth); this rule warns only where a branch makes a new one, on about 1 merge in 10 (RM-42). A function already over the threshold that grows is in the series, not here.",
     "fix": "Extract the largest nested block the finding names (its lines) into a function of its own, or split the function by its cases: a helper is measured on its own. If the size is the code's own (a parser, a dispatch table), waive it with the reason."
   },
   "files": [

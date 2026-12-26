@@ -27,10 +27,13 @@ scheduled check-in reviews what finished and starts what is next, and you answer
   (`norn mergeq`). Norn never pushes main.
 - **Records.** Every question, decision and directive is an append-only record. A directive stays in force for every check-in
   and brief until you revoke it; a decision can be overruled.
-- **Slop checks.** Before a branch lands, `norn slop check` reads its changes for leftovers (conflict markers, stray logs, a
-  committed `.only`, empty catch blocks, unused imports, commented-out code). It also reads the instruction files agents load
-  on every turn (CLAUDE.md, AGENTS.md, memory) for stale or repeated text. Findings go back to the agent or to a fixer run whose
-  diff you approve.
+- **Slop.** When a run ends, its changes are read for leftovers (conflict markers, stray logs, a committed `.only`, empty catch
+  blocks, unused imports, commented-out code), and one more model call reads them once. The agent that wrote the code fixes or
+  answers what they find before its work counts as done. You can limit how many lines of code main may gain in 7 days: over the
+  limit new features wait, repairs go on. Norn can also take old slop out, one chop at a time: a run removes code that never runs,
+  or the copies of one job, and lands only when the tests pass and the code shrinks.
+- **Instruction files.** Norn reads the files agents load on every turn (CLAUDE.md, AGENTS.md, memory) for stale or repeated text
+  and says what they cost. A run can draft a file's whole change; you apply or discard it.
 - **Several machines.** Two or more Norn installs can build one project without doing the same work twice; they share records and
   work claims through a private git repo ([docs/MULTI-HOME.md](docs/MULTI-HOME.md)).
 - **Local.** The dashboard listens on 127.0.0.1. Norn stores no API key; each run uses the agent CLI you are already signed in to.
@@ -75,6 +78,7 @@ a second machine.
 | `norn usage` | where the week's tokens went, per lane and stage |
 | `norn tokens check` | the token counter's error per model against the runs' own counts; whether its weights hold |
 | `norn slop check` | the slop checks on a lane or a diff |
+| `norn slop chop` | the next piece of old code to take out (`--start` queues its run, `--skip "<why>"` keeps the code) |
 | `norn doctor`, `norn smoke` | check the install and every project; an end-to-end self-test in a temp clone |
 | `norn clean` | what Norn no longer needs on the disk, with sizes (`--apply` removes it) |
 | `norn sched show\|install\|remove` | the OS scheduler entry that runs `norn tick`, which starts the check-ins (`install --every <min>` sets how often) |
@@ -94,9 +98,7 @@ reach it from your phone over your own Tailscale network.
 
 ![The Records page: two directives in force and two decisions with their reasons](docs/img/records.png)
 
-**Slop** lists the open findings by the kind of fix; "Fix all" sends them to a fixer run.
-
-![The Slop page: open findings grouped by who writes the fix](docs/img/slop.png)
+**Slop** shows how much code main gained in 7 days against your limit, the next chop and what became of the ones before, and the rules.
 
 **Runs** is one table of every running, queued and recent run, and a row opens its live feed. The controller window's **Inbox**
 holds the questions waiting for you, each with its options and a recommended answer.

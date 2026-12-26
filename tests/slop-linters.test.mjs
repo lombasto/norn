@@ -1,6 +1,6 @@
 // NORN-DASH-1123 item 8 (SPEC 8, S1-S3): Slop's Linters section - per tool of slop/tools.mjs TOOLS, its pinned version + lock hash, its
-// rules by level (BLOCK / WARN / shadow), its open findings and its could-not-run findings; the Rules part carries it and the page
-// renders it inside the Rules view (still four views). Synthetic rows only; the rules dir and tools/ are the repo's own.
+// rules by level (BLOCK / WARN / shadow), its open findings and its could-not-run findings, drawn in the Rules view. Synthetic findings
+// only; the rules dir and tools/ are the repo's own.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,16 +8,11 @@ import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { lintersView } from '../engine/lib/slop/linters.mjs';
 import { loadRules, effectiveRules } from '../engine/lib/slop/check.mjs';
-import { guardRows, guardView } from '../engine/lib/guardview.mjs';
-import { GUARD_SUBS, guardPart, guardSummary } from '../engine/dash/guardparts.mjs';
 import { slopPage } from '../engine/dash/pages/slop.mjs';
 
-const hold = blocks => ({ branch: 'norn/a/demo', run: 'RUN-a-1', lane: 'demo', blocks });
-const ROWS = () => guardRows({ holds: [hold([
-  { fp: 'f1', rule: 'LJ/no-console', file: 'src/a.mjs', line: 3, msg: 'Unexpected console statement.' },
-  { fp: 'f2', rule: 'LJ/no-console', file: 'src/b.mjs', line: 1, msg: 'Unexpected console statement.' },
-  { fp: 'f3', rule: 'LJ', file: '*', line: 0, msg: 'could not run: the eslint install failed (no network)' },
-  { fp: 'f4', rule: 'K1', file: 'src/c.mjs', line: 2, msg: 'a stray token' }])] });
+// the blocks of a held branch, as routes/slop.mjs hands them over
+const OPEN = [['LJ/no-console', 'Unexpected console statement.'], ['LJ/no-console', 'Unexpected console statement.'], ['LJ', 'could not run: the eslint install failed (no network)'], ['K1', 'a stray token']].map(([rule, msg]) => ({ rule, msg, branch: 'norn/a/demo' }));
+const rulesPage = linters => slopPage({ slop: true, sub: 'rules', rules: { ledger: null, table: [], files: null, linters } }, { project: 'demo' });
 
 test('lintersView (S1): the real rules dir lists eslint 10.15.0 from tools/lint with a lock hash and LJ\'s levels', () => {
   const [t, ...more] = lintersView([]).tools;
@@ -36,34 +31,28 @@ test('lintersView: a rule set to watch has every kind there, a level set for the
   assert.deepEqual(card({ LJ: { shadow: true } }, 'eslint'), { WARN: ['G1'], shadow: 9 });
   assert.deepEqual(card({ LJ: { level: 'TREND' } }, 'eslint'), { WARN: ['G1'], TREND: 8, shadow: ['*'] });
   assert.deepEqual(card({ LS: { level: 'WARN' } }, 'gitleaks'), { WARN: ['*'] });
-  const page = slopPage({ sub: 'rules', rules: { rows: [], n: 0, linters: { tools: [{ tool: 'eslint', set: 'lint', version: '1', lock: null, rules: ['LJ'], levels: { TREND: ['no-console'], LIST: ['no-debugger'] }, open: { n: 0, by: {}, ids: [] }, could_not_run: [] }] } } });
+  const page = rulesPage({ tools: [{ tool: 'eslint', set: 'lint', version: '1', lock: null, rules: ['LJ'], levels: { TREND: ['no-console'], LIST: ['no-debugger'] }, open: { n: 0, by: {} }, could_not_run: [] }] });
   assert.match(page, /<dt><span class="chip idle">TREND<\/span><\/dt>[^]*<dt><span class="chip idle">LIST<\/span><\/dt>/);
 });
 
 // "ast-grep not pinned · rule none" stood there: npm calls the tool @ast-grep/cli, and the rules that run it are of kind ast, not lint
 test('the ast-grep set: its pinned version and every rule that runs it, each rule under its own level', () => {
-  const v = lintersView([{ id: 'S-a1', rule: 'K2', msg: 'an empty catch' }]), t = v.tools.find(x => x.tool === 'ast-grep');
+  const v = lintersView([{ rule: 'K2', msg: 'an empty catch' }]), t = v.tools.find(x => x.tool === 'ast-grep');
   const pinned = JSON.parse(fs.readFileSync(new URL('../tools/ast/package.json', import.meta.url), 'utf8')).dependencies['@ast-grep/cli'], ids = loadRules().filter(r => r.tool === 'ast-grep').map(r => r.id);
   assert.deepEqual([t.version, t.rules, t.open.n], [pinned, ids, 1]); assert.ok(ids.length > 1);
   assert.deepEqual([t.levels.BLOCK.includes('K2'), t.levels.WARN.includes('K19'), t.levels.shadow.includes('T4')], [true, true, true]);
-  const li = slopPage({ sub: 'rules', rules: { rows: [], n: 0, linters: v } }).split('id="slop-lint-ast-grep"')[1].split('id="slop-lint-gitleaks"')[0].replace(/<[^>]+>/g, '');
+  const li = rulesPage(v).split('id="slop-lint-ast-grep"')[1].split('id="slop-lint-gitleaks"')[0].replace(/<[^>]+>/g, '');
   assert.match(li, new RegExp(`ast-grep ${pinned.replaceAll('.', '\\.')} \\(tools/ast, lock [0-9a-f]{8} · rules ${ids.join(', ')}\\)`));
 });
 
-test('lintersView (S2): a could-not-run row lands under its tool with its why; its other findings count per rule; a rule that runs no tool stays out', () => {
-  const t = lintersView(ROWS()).tools[0];
-  assert.deepEqual(t.could_not_run, [{ id: 'S-f3', rule: 'LJ', why: 'the eslint install failed (no network)', branch: 'norn/a/demo' }]);
-  assert.equal(t.open.n, 2);
-  assert.deepEqual(t.open.by, { 'no-console': 2 });
-  assert.deepEqual(t.open.ids, ['S-f1', 'S-f2']);
+test('lintersView (S2): a could-not-run finding lands under its tool with its why; its other findings count per rule; a rule that runs no tool stays out', () => {
+  const t = lintersView(OPEN).tools[0];
+  assert.deepEqual(t.could_not_run, [{ rule: 'LJ', why: 'the eslint install failed (no network)', branch: 'norn/a/demo' }]);
+  assert.deepEqual(t.open, { n: 2, by: { 'no-console': 2 } });
 });
 
-test('guard view + Rules part (S3): the rules part carries linters (routes/slop.mjs ruleRows makes them, with the rule table); the page renders it in the Rules view; four views', () => {
-  const g = { ...guardView(ROWS()), linters: lintersView(ROWS()), project: 'demo' };
-  const P = guardPart(g, 'rules');
-  assert.deepEqual(P.rules.linters, g.linters);
-  assert.equal(GUARD_SUBS.length, 4);
-  const html = slopPage({ ...guardSummary(g), sub: 'rules', rules: P.rules });
+test('the page draws them in the Rules view (S3)', () => {
+  const html = rulesPage(lintersView(OPEN));
   const sec = html.slice(html.indexOf('id="slop-linters"'));
   assert.ok(html.includes('id="slop-linters"'), 'the Linters section');
   assert.match(sec, /<h2>Linters/);
@@ -74,5 +63,4 @@ test('guard view + Rules part (S3): the rules part carries linters (routes/slop.
   assert.match(sec, /2 open/);
   assert.match(sec, /could not run: 1/);
   assert.match(sec, /the eslint install failed \(no network\)/);
-  assert.doesNotMatch(html, /="linters"/, 'no fifth view');
 });

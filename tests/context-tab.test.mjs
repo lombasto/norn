@@ -126,11 +126,10 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
   assert.doesNotMatch(renderTab('context', { ...s, sub: 'growing', parts_loading: false }), /id="ins-trend"/, 'no alias: sub=growing opens the first view');
   assert.match(renderTab('context', { ...s, sub: 'checkins', parts_loading: false }), /id="ins-checkins"[\s\S]*9<\/b> \(5 mechanical/);
   const checks = renderTab('context', { ...s, sub: 'checks', parts_loading: false, rows: ROWS, findings: [], hints: [], suggest: [], repeats: { cards: [] } });
-  for (const id of ['ins-managed', 'ins-findings-card', 'ins-repeats', 'ins-audits', 'ins-memory']) assert.match(checks, new RegExp(`id="${id}"`), id);
+  for (const id of ['ins-managed', 'ins-findings-card', 'ins-suggest-card', 'ins-hints-card', 'ins-repeats', 'ins-audits', 'ins-memory']) assert.match(checks, new RegExp(`id="${id}"`), id);
   // doc-findings-view H3: the ladder left the checks page for Docs > Rules (every rule once); no alias, no board of rules here
   for (const gone of ['ins-ladder', 'ins-board', 'ins-rule-findings']) assert.doesNotMatch(checks, new RegExp(`id="${gone}"`), `${gone} is gone`);
-  for (const id of ['ins-hints-card', 'ins-suggest-card']) assert.doesNotMatch(checks, new RegExp(`id="${id}"`), `${id} moved to Slop (S5)`);
-  assert.match(checks, /data-go="slop" data-gosub="fix"/, 'the hints and tightening candidates: one link to Slop › To fix');
+  assert.match(renderTab('context', { ...s, sub: 'checks', parts_loading: true }), /id="ins-wait-findings"[^]*id="ins-wait-suggest"[^]*id="ins-wait-hints"[^]*id="ins-wait-repeats"/, 'a part on its way holds its place');
   assert.match(checks, /data-sub="role"/, 'back to Context');
   assert.doesNotMatch(checks, /id="context-subs"/, 'the checks page is no fifth sub-view');
   assert.ok(!CONTEXT_SUBS.some(([k]) => k === 'checks'), 'no checks sub-view');
@@ -145,12 +144,12 @@ test('the audits table says when each audit started, in this PC\'s time', () => 
   } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
 });
 
-test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
+test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; what a check found opens the checks', () => {
   const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, servers: { norn: 600, gh: 200, '': 100 } }, { key: 'skills', label: 'skills list', tokens: 1200 }] };
   const measured = { ...s.measured, parts: { ...s.measured.parts, chat: mcp, worker: { ...s.measured.parts.worker, parts: [...s.measured.parts.worker.parts, { key: 'skills', tokens: 1500, items: [] }] } } };
   assert.deepEqual(measuredRows(measured).map(m => [m.name, m.tokens, m.roles.join(',')]), [['skills list (descriptions)', 1500, 'worker,chat'], ['MCP server norn', 600, 'chat'], ['MCP server gh', 200, 'chat'], ['MCP server instructions', 100, 'chat']]);
-  const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
-  assert.deepEqual(fileAdvice(rows[0]).filter(a => a.go).map(a => a.finding), ['A-1f', 'H-2h'], 'each advice names the Slop row it opens');
+  const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1 }), row('od', 'notes.md', 'on-demand', 400, { loads_day: null, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
+  assert.deepEqual(fileAdvice(rows[0]).filter(a => a.checks).map(a => a.text), ['2 findings', '1 lint hint']);
   // CHECKIN.md, read whole by every check-in, said "5 paragraphs no run has read lately: delete or confirm them": the count is of old paragraphs
   assert.deepEqual([5, 1].map(stale => fileAdvice({ ...rows[0], findings: 0, hints: 0, stale }, 30).map(a => a.text)), [['5 paragraphs older than 30 days and not confirmed, or citing a replaced record: confirm or delete them'],
     ['1 paragraph older than 30 days and not confirmed, or citing a replaced record: confirm or delete it']]);
@@ -168,7 +167,7 @@ test('Per file: the map groups are its filter chips; every block and every name 
     assert.match(html, /on demand<\/b> <span class="mute">1 file · opened 3x in 30 d/, 'on demand says how often a run opened one, never "0 tokens / day"');
     assert.doesNotMatch(html, /0 tokens \/ day/);
     assert.match(html, /class="fmblk st-measured"[^>]*>MCP server norn</); assert.equal((html.match(/<tr class="ctxmeas"/g) || []).length, 4);
-    assert.match(html, /data-go="slop" data-gosub="fix" data-gofinding="A-1f">in Slop/, 'bug 5: the link names its finding');
+    assert.match(html, /2 findings <button class="lnk" data-act="sub" data-sub="checks">in the checks</);
     ctxView.show = 'top'; html = page();
     assert.equal((html.match(/<tr id="ins-row-/g) || []).length, 2); assert.doesNotMatch(html, /ctxmeas/);
     assert.match(html, /<button class="fmblk st-fresh" data-ins="cm"[^>]*>CLAUDE\.md<\/button>/, 'bug 6: a most-tokens-per-day name opens the file');
@@ -236,7 +235,7 @@ test('the loader: the summary alone for growth / check-ins; each role\'s items p
   assert.deepEqual(got, ['/api/instructions?project=kestrel&part=files']);
   const k = await loadTab('context', 'kestrel', get, { sub: 'checks' });
   got.length = 0; await loadParts('context', 'kestrel', k, get);
-  assert.deepEqual(got, INS_PARTS.filter(p => !['hints', 'suggest', 'items'].includes(p)).map(p => `/api/instructions?project=kestrel&part=${p}`), 'hints + suggest are Slop rows now (S5)');
+  assert.deepEqual(got, INS_PARTS.filter(p => p !== 'items').map(p => `/api/instructions?project=kestrel&part=${p}`));
   assert.notEqual(partsKey('context', 'kestrel', f), partsKey('context', 'kestrel', k));
   const f2 = await loadTab('context', 'kestrel', get, { sub: 'file', parts: { context: { key: partsKey('context', 'kestrel', f), data: { rows: ROWS } } } });
   assert.equal(f2.parts_loading, false); assert.equal(f2.rows.length, 45);

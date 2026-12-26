@@ -1,5 +1,5 @@
 // RM-35: THE diff viewer of the dashboard - one renderer for every before / after text and every patch: the "changed outside Norn"
-// notice (last written by Norn vs now), SloppaChoppa's fixer hunks, the audit and enforce drafts; later brief / settings / PR views.
+// notice (last written by Norn vs now), a curation's hunks, the audit and enforce drafts; later brief / settings / PR views.
 // Pure (node + browser): diffLines (line ops, numbered both sides), diffWords (the changed words inside a changed line pair),
 // collapse (unchanged runs folded to n lines of context), parsePatch (a unified-diff hunk -> the same ops), renderDiff (unified or
 // side-by-side HTML; tokens only, styled in index.html / norn.css) and diffBlock (the compact inline form on a card, whose Open

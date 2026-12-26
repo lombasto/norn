@@ -2,7 +2,7 @@
 // its body without the top-level stamps (now, at, ms, cached, generated); the same GET with that etag is 304 with no body, a record
 // written between is 200 with a new etag. The watcher judges a 304 like a 200 but its kb row keeps the last full body, and GET
 // /api/speed lists each route's answers in the window (n, n_304).
-// S11d: the page sends it (home.mjs createGet), skips a paint whose reads were all 304, asks the Guard header by its key.
+// S11d: the page sends it (home.mjs createGet), skips a paint whose reads were all 304, asks the Slop header part by its key.
 // reads: engine/dash/speedwatch.mjs, engine/dash/routes/speed.mjs, engine/dash/home.mjs, engine/dash/index.html
 // reads: engine/dash/routes/shell.mjs, engine/lib/headcount.mjs
 import test from 'node:test';
@@ -15,7 +15,7 @@ import { record } from '../engine/lib/records.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createGet, samePaint, mayKeep, guardDue } from '../engine/dash/home.mjs';
+import { createGet, samePaint, mayKeep, slopDue } from '../engine/dash/home.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { fmtTime } from '../engine/dash/cells.mjs';
 
@@ -87,7 +87,7 @@ test('a 304 is judged like a 200 for ms and counts but does not lower the kb row
 });
 
 // dash-speed S11d (PLAN-S11.md 4): the page sends the etag (home.mjs createGet), a render whose page reads were all 304 paints nothing
-// (samePaint), and the Guard header is asked for on a direct render, `all` or the key `guard` only (guardDue)
+// (samePaint), and the Slop header part is asked for on a direct render, `all` or the key `slop` only (slopDue)
 const resOf = (status, d, etag) => ({ ok: status < 400, status, headers: { get: k => (k.toLowerCase() === 'etag' ? etag ?? null : null) }, json: async () => (status === 304 ? Promise.reject(new Error('no body')) : d) });
 const fakeFetch = answers => { const sent = []; return { sent, fetch: async (u, o = {}) => { sent.push({ u, inm: o.headers?.['if-none-match'] ?? null }); const a = answers.shift(); return typeof a === 'function' ? a() : a; } }; };
 
@@ -134,13 +134,13 @@ test('mayKeep: only a stream render that re-reads may skip its paint; a record (
   assert.ok(html.includes("if (k === 'rec') sched.poke('rec');"), 'the stream listener pokes rec on a record');
 });
 
-test('guardDue: a direct render, `all` and the key `guard` ask for the Guard header; other stream renders do not; index.html asks only through it', () => {
-  assert.deepEqual([[], ['all'], ['guard'], ['strip', 'guard'], ['strip'], ['records', 'strip'], ['runs'], ['again']].map(guardDue), [true, true, true, true, false, false, false, false]);
+test('slopDue: a direct render, `all` and the key `slop` ask for the Slop header part; other stream renders do not; index.html asks only through it', () => {
+  assert.deepEqual([[], ['all'], ['slop'], ['strip', 'slop'], ['strip'], ['records', 'strip'], ['runs'], ['again']].map(slopDue), [true, true, true, true, false, false, false, false]);
   const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8'), at = html.indexOf('async function render(');
   const body = html.slice(at, html.indexOf('\n}\n', at));
-  const calls = body.match(/[^\n;{}]*guardHeader\(\)/g) ?? [];
-  assert.ok(calls.length > 0, 'render asks for the Guard header');
-  for (const c of calls) assert.match(c, /(if \(guardDue\(why\)\) |guardDue\(why\) && )guardHeader\(\)$/, `a guardHeader call in render without guardDue(why): ${c.trim()}`);
+  const calls = body.match(/[^\n;{}]*slopHeader\(\)/g) ?? [];
+  assert.ok(calls.length > 0, 'render asks for the header part');
+  for (const c of calls) assert.match(c, /if \(slopDue\(why\)\) slopHeader\(\)$/, `a slopHeader call in render without slopDue(why): ${c.trim()}`);
 });
 
 // dash-process P4 (RM-b-82, PLAN 3): Settings > Sync's and the Ledger page's Homes rows carried lag_s, the other home's lag counted on

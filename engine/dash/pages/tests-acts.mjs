@@ -8,7 +8,7 @@ export const acts = {
   'tests-sort': (b, c) => list(c, 'testsSort', b.dataset.sort),
   'tests-filter': (b, c) => list(c, 'testsQ', b.value.trim()),
   'test-src': (b, { openSrc }) => openSrc(b.dataset.file, Number(b.dataset.line) || null),
-  'tests-impact': (b, c) => { const v = (c.$('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); list(c, 'batch', v ? 'files:' + v : null); },
-  'tests-impact-lane': (b, c) => { const v = c.$('#tests-impact-lane')?.value; list(c, 'batch', v ? 'lane:' + v : null); },
+  'tests-impact': (b, c) => { const v = (c.$('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); list(c, 'testsPick', v ? 'files:' + v : null); },
+  'tests-impact-lane': (b, c) => { const v = c.$('#tests-impact-lane')?.value; list(c, 'testsPick', v ? 'lane:' + v : null); },
   'tests-rt': ({ dataset: d }, { S, render }) => { const f = { window: '24h', over: false, saved: false, ...S.testsRt }; if (d.rt === 'window') f.window = d.v; else f[d.rt] = !f[d.rt]; S.testsRt = f; render(); },
 };

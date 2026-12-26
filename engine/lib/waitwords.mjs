@@ -95,6 +95,12 @@ function usageWords(t, { billing, reading }) {
     { reason: `API spend ($${m[1]} in the last 24 h) reached the $${m[2]} daily cap`, setting: 'api_usd_per_day', clears: 'by itself as the last 24 h of spend falls under the cap', fix: 'wait, or raise or clear the API daily cap (Settings)' });
   return null;
 }
+// ---- the weekly growth limit (slop/growth.mjs) ----
+function growthTerms(t) {
+  const m = t.match(/^growth: \+([\d,]+) lines of code on main in 7 d, limit ([\d,]+) \(/);
+  return m && W('growth', `held: the code grew ${m[1]} lines in 7 days (limit ${m[2]})`, { reason: `main gained ${m[1]} lines of code in the last 7 days, over the limit of ${m[2]}: only repairs and removals start`, setting: 'policy.slop.growth_per_week',
+    clears: 'by itself as older landings leave the 7 days, or when code is removed', fix: 'wait, remove code, or raise the growth limit (Settings); a repair or a removal starts when its brief says so in a line: Fix: <what is broken> or Chop: <what goes>' });
+}
 // ---- a closed quota, the login ----
 function quotaWords(t, { at }) {
   let m;
@@ -155,15 +161,15 @@ function capacityWords(t, { at, name }) {
 // ---- a term whose kind its prefix names but whose detail no pattern above reads (a form the walk may write later): the kind's plain
 // sentence, the raw term as its reason; only a term of no known kind stays 'unknown' ----
 const KINDS = [[/^resources:/, 'busy', 'held: CPU / memory gate'], [/^cap[ :]/, 'cap', 'waits for a worker slot'], [/^usage:/, 'usage', 'held: the usage guard'],
-  [/^limit:/, 'quota', 'held: out of quota'], [/^auth:/, 'login', 'held: the login guard'], [/^claim:/, 'claim', 'waits for another home: it has claimed this work'],
+  [/^growth:/, 'growth', 'held: the weekly growth limit'], [/^limit:/, 'quota', 'held: out of quota'], [/^auth:/, 'login', 'held: the login guard'], [/^claim:/, 'claim', 'waits for another home: it has claimed this work'],
   [/^collide:/, 'collide', 'waits for another lane: their work collides'], [/^MERGE: /, 'leader', 'waits: this home is not the merge leader'],
   [/^MERGE /, 'lane-writing', 'held: its lane is still writing (a merge needs a prepared merge brief)']];
 function kindWords(t) { const k = KINDS.find(([re]) => re.test(t)); return k ? W(k[1], k[2], { reason: t }) : null; }
-const GROUPS = [runWords, homeWords, usageWords, quotaWords, laneWords, capacityWords, kindWords];
+const GROUPS = [runWords, homeWords, usageWords, growthTerms, quotaWords, laneWords, capacityWords, kindWords];
 
 // CAPACITY-UX 4.3: the one reason a row shows first (the rest are "+ n more"): what only you can clear, then what clears by itself, the
 // slot wait last; the share codes sit between kept and cap
-export const REASON_ORDER = ['withdrawn', 'ruling', 'paused', 'login', 'quota', 'usage', 'budget', 'leader', 'after', 'order', 'not-before', 'folder', 'lane-writing', 'merge', 'dwarf',
+export const REASON_ORDER = ['withdrawn', 'ruling', 'paused', 'login', 'quota', 'usage', 'growth', 'budget', 'leader', 'after', 'order', 'not-before', 'folder', 'lane-writing', 'merge', 'dwarf',
   'claim', 'collide', 'kept', 'ceiling', 'reserved', 'share', 'cap', 'busy', 'refused', 'unknown'];
 const rank = c => REASON_ORDER.indexOf(c);
 const READY = () => ({ ...W('ready', 'ready to start'), term: null, more: 0 });

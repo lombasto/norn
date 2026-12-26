@@ -4,7 +4,7 @@
 // Clauset-Newman-Moore); break an import cycle at the edge the fewest symbols cross; extract from a function over the function ratchet
 // at the block its size numbers point at (measure.mjs). Ranked by the fix-first rank of the files they edit. It proposes; it never edits.
 // The candidates are judged lazily in rank order (a split asks the graph for every symbol's callers, ~1-2 s each), so `--top N` reads only
-// what it prints; the reader's calls run on a small worker pool. `norn code targets` stores its answer for the Slop page (targets.json).
+// what it prints; the reader's calls run on a small worker pool. It prints its answer and stores nothing.
 // The ranked list (docs/code-rank.md, read through readRank and nothing else of it; only one of the graph's commit) adds a fourth kind:
 // remove a file that reads delete (big, never called) and that nothing but tests imports, ranked after the targets on hot files; and a
 // split of a file that reads split names its hot functions, to keep together. No rank, or another commit's: exactly the three kinds.
@@ -13,11 +13,9 @@ import path from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { graphAt, cycles, symbols, callers, references, LOAD_KINDS } from './codegraph.mjs';
 import { readSignals } from './codesignals.mjs';
-import { warnFile } from './codewarn.mjs';
 import { cmp as byPath, r1 } from './codemapgraph.mjs';
 import { testsFor, IMPACT_FILE } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './atomic.mjs';
 import { CAPS, FILE_CAP } from './slop/measure.mjs';
 import { MEASURE_RUN, functionsOf } from './slop/fnmeasure.mjs';
 import { parseEslint, makeTool } from './slop/tools.mjs';
@@ -30,7 +28,6 @@ import { USE_STORE } from './codeusestore.mjs';
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)
 export const TARGET_LIMITS = Object.freeze({
   top: 10,               // targets printed by default
-  page: 5,               // targets the Slop page lists
   workers: 8,            // reader calls at once (at most half the cores)
   min_group_lines: 60,   // a group moves out only from this many lines ...
   min_group_symbols: 2,  // ... and this many top-level symbols
@@ -39,7 +36,6 @@ export const TARGET_LIMITS = Object.freeze({
   per_file: 3,           // extract targets per file (the largest excess first; the rest counted)
   tests: 8,              // test files a Tests line names; past it, those named for a Scope file and the `norn tests for` line
 });
-export const TARGETS_FILE = 'targets.json';
 const KIND_ORDER = { split: 0, cycle: 1, extract: 2, remove: 3 }, CALLED = new Set(['function', 'method', 'class', 'struct', 'enum', 'trait']);
 const codeLines = t => (t || '').split('\n').filter(l => /\S/.test(l)).length;
 const join = xs => xs.join(', ');
@@ -337,16 +333,3 @@ export function targetLines(r) {
   const head = `refactor targets at ${r.stamp.graph}${r.stamp.graph_exact === false ? ' (newest stored)' : ''} · fix first ${r.rank_na ? `n/a (${r.rank_na})` : `from signals ${r.stamp.signals}`} · tests index ${r.stamp.tests ?? 'n/a'} · ${r.stamp.use ? `use from the rank at ${r.stamp.use}` : `use: not read (${r.stamp.use_na})`} · ${r.targets.length} shown, ${r.judged} of ${r.candidates} candidates judged`;
   return [head, ...r.targets.flatMap(t => ['', t.text]), ...(r.na.length ? ['', ...r.na.map(x => `n/a ${x.kind} ${x.file}: ${x.why}`)] : [])];
 }
-const targetsFile = state => path.join(state, 'code', TARGETS_FILE);
-/** what pageTargets reads (the dash primes it first): the stored answer, and warn.json, the smallest file that carries the code index's commit */
-export const targetsFiles = state => [targetsFile(state), warnFile(state)];
-/** the stored answer (the Slop page reads it) | null when `norn code targets` has not run */
-export const readTargets = state => readJsonS(targetsFile(state)) ?? null;
-/** the Slop page's slice of the stored answer: the top TARGET_LIMITS.page targets, each its kind, title, rank, Scope and brief text; older: the
- *  code index is of another commit and was made after it (only the command by hand renews the answer) | null */
-export function pageTargets(state) {
-  const r = readTargets(state), ix = readJsonS(warnFile(state));
-  if (!r?.targets) return null;
-  return { at: r.at, stamp: r.stamp, older: !!ix && ix.sha !== r.stamp.graph && ix.at > r.at, rank_na: r.rank_na ?? null, list: r.targets.slice(0, TARGET_LIMITS.page).map(t => ({ kind: t.kind, title: t.title, rank: t.rank, scope: t.scope, text: t.text })) };
-}
-export const writeTargets = (state, r) => atomicWrite(targetsFile(state), JSON.stringify(r), { dir: true });

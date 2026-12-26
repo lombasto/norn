@@ -47,6 +47,9 @@ test('parseReady: the three plain lines (bullets allowed), Scope split into path
   assert.deepEqual(parseReady('# brief\nScope: a/**\n').missing, ['Tests:', 'Done:']);
   assert.deepEqual(parseReady('Scope:\nTests: x\nDone: y\n').missing, ['Scope:'], 'an empty line is missing');
   assert.deepEqual(parseReady(null).missing, ['Scope:', 'Tests:', 'Done:']);
+  const kind = parseReady('Fix: the queue drops a run\n- Chop: the old meter, and its page\nScope: a/**\nTests: x\nDone: y\n');   // the two kinds the growth limit lets start
+  assert.deepEqual([kind.fix, kind.chop, kind.missing], ['the queue drops a run', 'the old meter, and its page', []]);
+  assert.deepEqual([parseReady('Fix: none\nChop:\n').fix, parseReady('Fix: none\nChop:\n').chop, parseReady('# b\n').fix], [null, null, null]);
 });
 
 // RM-a-117 (DEC-b-562): a note appended to a brief widens its Scope with a `Scope+:` line, which the hook, the Done check and the

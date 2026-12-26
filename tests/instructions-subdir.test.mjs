@@ -1,14 +1,14 @@
 // A monorepo project (subdir): the steering-file scan keeps to its own folder - the repo root's file loads every session, every nested
 // file (the folders down to the subdir, the project's own file, files under it) is on-read with its folder (doc-findings-view H2:
 // delivered when a run reads there, its share of runs measured, not assumed), and the repo's other folders (other projects) are left
-// out (their CLAUDE.md was scanned, flagged and sent to the fixer as this project's). Norn's own prompts are marked as Norn's.
+// out (their CLAUDE.md was scanned and flagged as this project's). Norn's own prompts are marked as Norn's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { discover } from '../engine/lib/instructions.mjs';
-import { guardRows } from '../engine/lib/guardview.mjs';
+import { curateGuard } from '../engine/lib/fixer.mjs';
 
 after(cleanTmp);
 const put = (f, t = '# x\n') => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
@@ -25,11 +25,10 @@ test('subdir project: the root every session, the folders down to the subdir and
   assert.deepEqual(all, ['CLAUDE.md', 'apps/CLAUDE.md', 'apps/other/CLAUDE.md', 'apps/shack/CLAUDE.md', 'apps/shack/ui/CLAUDE.md', 'tools/CLAUDE.md']);
 });
 
-test("Norn's own prompts are marked norn_file and a finding on one is never ticked by a project's Fix all", () => {
+test("Norn's own prompts are marked norn_file: a project's page rewrites one only on the owner's own tap", () => {
   const root = mkTmp('mono2-'), state = mkTmp('mono2-state-'), home = mkTmp('mono2-home-');
   const rows = discover({ name: 'p', root, state }, { home, git: false });
   const ck = rows.find(r => r.name === 'CHECKIN.md');
   assert.ok(ck?.norn_file, 'the check-in prompt is Norn\'s');
-  const g = guardRows({ ins: { rows, findings: [{ id: 'A-1', key: 'instr-c16', check: 16, severity: 'medium', surface: 's', places: [{ file: ck.path, line: 3 }], why: 'w', source: 's', fix: { action: 'a', kind: 'drafts' } }] } });
-  assert.equal(g.find(r => r.id === 'A-1').owner_file, true);
+  assert.equal(curateGuard(ck), "one of Norn's prompts"); assert.equal(curateGuard({ path: 'C:/r/CLAUDE.md' }), null);
 });

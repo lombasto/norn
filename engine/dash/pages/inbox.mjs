@@ -1,14 +1,14 @@
 // The owner's inbox (UI redesign 2026-11-20, owner: "an actual inbox from agents/controller to answer questions"): only what the owner
 // must answer - the open questions agents and the controller ask (options, thread, answer box), a question closed with a reply he has
 // not read yet (resolved, its thread, Got it: inbox-thread S7) and the owner cards that wait on a tap
-// (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Every text goes through
+// (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a curated file, a correction to enforce). Every text goes through
 // the one prose renderer (prose.mjs). controller-window I1: the controller window's inbox panel (inboxPanel) draws them, its four views
 // Needs you, Now, Orders, Resolved. X2e (DEC-a-903): the panel is their one place, the same on every page (no page of their own); the
 // agents' mail is a kind on the Records page (X2d).
 import { renderProse, pageProse } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
-import { fxSection } from './slop.mjs';
+import { diffBlock } from '../diffview.mjs';
 import { icon } from '../icons.mjs';
 import { picStrip } from '../pics.mjs';   // pictures-view S2: the one picture strip - after the body (never in its clamp), in each message
 import { replyLine, reloadBtn, retryBtn, nowRows, ruledRows, orderRows, sideBox, quotaBox, qOpts, answerBtn, recFrom } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
@@ -110,14 +110,31 @@ function resolved(r, ctx) {
   return `<article class="q" id="qr-${esc(r.id)}"><div class="qhead">${chip(r.state, `${r.id} ${r.state}`)}${homeChip(r)}${pendingChips(r)}<b class="qtitle">${line(r.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, r.project)}${esc(r.lane ?? '-')} · ${fmtTime(r.updated, ctx.now)}</span></div>
     ${r.origin || r.options.length ? optsHead(r) : ''}${ansLine(r, px)}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}${r.pending ? sentLine(r) : ''}</article>`;
 }
-// the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, fixer results and enforce cards
+// the ONE result card of a curation run (Docs: "Curate this file"; lib/fixer.mjs fixCards): each file's whole change as ONE diff - its hunks that apply under one ---/+++ header (each
+// patch's first two lines) -, a hunk that does not apply apart with its reason, Skip this file, then Apply all n or Discard = POST /api/fixresult (one decision, with Apply also one directive:
+// the check-in applies the hunks). A run that drafted nothing and says why is declined (Close); one with nothing that applies is failed (Discard). The diffs are the
+// shared component (diffview.mjs; RM-35), Open = the diff viewer
+const wholeDiff = f => { const ok = f.hunks.filter(h => h.applies);
+  return ok.length ? diffBlock({ patch: ok.map((h, i) => (i ? h.patch.split('\n').slice(2).join('\n') : h.patch)).join('') }, { title: f.file, sub: `the whole change: ${plural(ok.length, 'hunk')}`, cls: 'fxdiff' }) : ''; };
+export function curationCard(c, project, px = { project }) {
+  const at = ` data-project="${esc(project)}" data-run="${esc(c.run)}"`, declined = c.state === 'declined', failed = c.state === 'failed';
+  const misfit = (f, h) => `<p class="small fxmisfit">${chip('bad', 'does not apply')} ${line(h.why, px)} · not in Apply all</p>${diffBlock({ patch: h.patch }, { title: f.file + (h.line ? ':' + h.line : ''), sub: 'a drafted hunk', cls: 'fxdiff' })}`;
+  const files = c.files.map(f => `<div class="fxfile" data-file="${esc(f.file)}" data-n="${int(f.n)}"><div class="fxfilehead"><span class="mono">${esc(f.file)}</span> <span class="small mute">${plural(f.hunks.length, 'hunk')}</span><span class="spacer"></span>${f.n ? `<button class="ghost" data-act="fx-skip" data-file="${esc(f.file)}"${at} aria-pressed="false">Skip this file</button>` : ''}</div>
+    ${f.hunks.filter(h => !h.applies).map(h => misfit(f, h)).join('')}${wholeDiff(f)}</div>`).join('');
+  const say = declined ? `The run changed nothing and says why: ${line(c.why, px)}` : c.bad && !failed ? `${plural(c.bad, 'hunk')} ${c.bad === 1 ? 'does' : 'do'} not apply` : !failed ? ''
+    : `${c.bad ? 'No hunk applies to the files as they are' : 'The run ended without one hunk in the format of its brief'}: nothing to apply. Discard it; Curate this file (Docs) starts a new run.`;
+  return `<li class="fxcard" id="fxcard-${esc(c.run)}"><div class="fxtop">${failed ? chip('bad', `failed: ${c.why}`) : declined ? chip('idle', 'declined') : chip('needs', 'to apply')} <b>Curation of ${esc(c.curate)}</b> <span class="small mute">${esc(c.run)} · ${esc(c.directive)} · ${esc(c.dec)} · ${plural(c.n, 'hunk')} in ${plural(c.files.length, 'file')}</span></div>
+    ${say ? `<p class="small">${say}</p>` : ''}${files}
+    <div class="fxbtns">${c.state === 'ready' ? `<button class="primary" data-act="fixresult" data-choice="apply"${at}>Apply all <span class="fx-kept">${int(c.n)}</span></button> ` : ''}<button data-act="fixresult" data-choice="discard"${at}${declined ? ' data-declined="1"' : ''}>${declined ? 'Close' : 'Discard'}</button></div></li>`;
+}
+// the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, curated files and enforce cards
 function cards(items, ctx) {
   const of = t => items.filter(i => i.type === t), px = i => proseCx(ctx, i.project);
   const rows = [...of('hold').map(i => holdRow(i, ctx)), ...of('login').map(i => loginRow(i, ctx)), ...of('handedit').map(i => editRow(i, ctx, px(i))), ...of('setup').map(i => setupRow(i, ctx)), ...of('speed').map(i => speedRow(i, ctx)), ...of('context').map(i => contextRow(i, ctx))].join('');
-  const aud = of('audit'), enf = of('enforce');
+  const aud = of('audit'), cur = of('fixresult'), enf = of('enforce');
   return (rows ? `<section class="card needs" id="inbox-machine">${rows}</section>` : '')
     + (aud.length ? `<section class="tablecard" id="inbox-audit"><h3>Audit hunks <b>${int(aud.length)}</b></h3><ul>${aud.map(i => auditCard(i.card, i.project)).join('')}</ul></section>` : '')
-    + fxSection(of('fixresult').map(i => [i.card, i.project, px(i)]), 'inbox-fixer', 'tablecard')
+    + (cur.length ? `<section class="tablecard" id="inbox-fixer"><h3>Curated files <b>${int(cur.length)}</b> <span class="mute small">Apply = the check-in applies the hunks; Norn edits nothing</span></h3><ul class="fxres">${cur.map(i => curationCard(i.card, i.project, px(i))).join('')}</ul></section>` : '')
     + (enf.length ? `<section class="tablecard" id="inbox-enforce"><h3>Make it enforced? <b>${int(enf.length)}</b></h3><ul>${enf.map(i => enforceCard({ ...i.card, approve: i.approve, asked: i.asked }, i.project, px(i))).join('')}</ul></section>` : '');
 }
 

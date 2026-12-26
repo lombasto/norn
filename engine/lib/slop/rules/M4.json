@@ -8,7 +8,7 @@
   "explain": {
     "what": "A model read the diff and found an added hunk the brief does not ask for.",
     "why": "Work outside the brief is unreviewed scope: it grows the change and hides what the change is for.",
-    "fix": "Drop the hunk, or ask for it to be added to the brief. The second voice is in shadow: it warns only. Rate the finding (thumbs up or down) so its precision can be measured."
+    "fix": "Drop the hunk, or ask for it to be added to the brief."
   },
   "files": ["**/*.mjs","**/*.js","**/*.cjs","**/*.ts","**/*.py","**/*.rs","**/*.md"],
   "on": ["code"],

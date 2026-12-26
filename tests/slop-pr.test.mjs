@@ -58,7 +58,7 @@ test('norn slop check --ci --diff base..HEAD: exit 1 on a BLOCK, the machine rul
   commit(repo, { 'ok.txt': 'fine\n' }, 'clean');
   let r = run('--ci', '--diff', `${base}..HEAD`);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /; ran: G2 G3 HP1 K1 /); assert.doesNotMatch(r.stdout, /\bK14\b/, 'the machine rule is not run under --ci');
+  assert.match(r.stdout, /; ran: G2 G3 G4 HP1 K1 /); assert.doesNotMatch(r.stdout, /\bK14\b/, 'the machine rule is not run under --ci');
   commit(repo, { 'x.orig': 'junk\n' }, 'junk');
   r = run('--ci', '--diff', `${base}..HEAD`);
   assert.equal(r.status, 1, r.stdout + r.stderr);
@@ -121,20 +121,19 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   assert.match(bodies['feat/ok'], /SloppaChoppa at [0-9a-f]{7}: no WARN finding/);
 });
 
-// no-shim S1 (RM-38): M2 is a plain WARN, so its finding of the stored check reaches the PR body (a shadow finding never did)
-test('an M2 finding of the stored check is in the PR body\'s WARN list', () => {
-  const repo = repoWith({ 'src/inbox.mjs': 'export const a = 1;\n' }), state = mkTmp('meta-slop-pr-m2-'), M2 = loadRules().find(r => r.id === 'M2');
+test('the second voice in the PR body: each of its findings still in the diff with its author\'s answer or "Not answered.", none in watch, none among the WARNs', () => {
+  const repo = repoWith({ 'src/inbox.mjs': 'export const a = 1;\n' }), state = mkTmp('meta-slop-pr-voice-'), rules = [loadRules().find(r => r.id === 'K15')];
   git(repo, 'checkout', '-q', '-b', 'feat/shim');
-  const quote = 'export const keyOf = o => o.key ?? o.k;', head = commit(repo, { 'src/inbox.mjs': `export const a = 1;\n${quote}\n` }, 'shim');
-  const tool = rule => (rule.kind === 'model' ? JSON.stringify({ findings: [{ rule: 'M2', file: 'src/inbox.mjs', quote, why: 'the old field k is still read' }] }) : NO_TOOL(rule));
-  doorCheck({ state, repo, branch: 'feat/shim', head, rules: [M2], tool });   // the run end's stored check, at that head
-  const d = doorCheck({ state, repo, branch: 'feat/shim', head, rules: [M2], tool: NO_TOOL }), m2 = d.check.findings.find(f => f.rule === 'M2');
+  const head = commit(repo, { 'src/inbox.mjs': 'export const a = 1;\nexport const keyOf = o => o.key ?? o.k;\n' }, 'shim'), ran = doorCheck({ state, repo, branch: 'feat/shim', head, rules, tool: NO_TOOL });
+  assert.doesNotMatch(doorWarns(ran), /second voice/, 'nothing asked: no word about it');
+  const f = (rule, o) => ({ rule, level: 'WARN', file: 'src/inbox.mjs', line: 2, msg: `${rule} says so`, fp: rule.padEnd(16, '0'), new: true, voice: true, ...o }), findings = [f('M2'), f('M1'), f('M4', { shadow: true })];
+  hostWrite(state, { type: 'check', branch: 'feat/shim', run: 'RUN-1', base: ran.check.base, head, hash: ran.check.hash, blocks: [], findings, voice_reads: 1, voice_routed: true, asks: [findings[0].fp, findings[1].fp] });
+  hostWrite(state, { type: 'answer', branch: 'feat/shim', fp: findings[0].fp, why: 'k is the name of the wire format' });
+  const d = doorCheck({ state, repo, branch: 'feat/shim', head, rules, tool: NO_TOOL });
   assert.equal(d.ran, false, 'the door reads the stored check');
-  assert.ok(m2 && !m2.shadow && m2.voice, JSON.stringify(d.check.findings));
-  const body = doorWarns(d);
-  assert.ok(body.startsWith(`SloppaChoppa at ${head.slice(0, 7)}: 1 WARN finding(s)`), body);
-  assert.ok(body.includes(`- ${findingLine(m2)}`), body);
-  assert.deepEqual(d.open, [], 'a WARN: it holds nothing (S4 decides a hold)');
+  assert.equal(doorWarns(d), [`SloppaChoppa at ${head.slice(0, 7)}: no WARN finding.`, 'The second voice asked the author about 2 place(s) still in the diff:',
+    `- ${findingLine(findings[0])}`, '  Answer: k is the name of the wire format', `- ${findingLine(findings[1])}`, '  Not answered.'].join('\n'));
+  assert.deepEqual(d.open, [], 'they hold nothing');
 });
 
 test('landed unchecked: every first-parent landing on main since the first stored check with no stored check of its head is listed with its findings', () => {

@@ -17,7 +17,6 @@ import { openPrs, openProjectPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
-import { guardRows } from '../engine/lib/guard.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -205,6 +204,33 @@ test('D1 run end: a red Done check and a BLOCK go back as ONE resume carrying bo
   assert.equal((txt.match(/^resumed session /gm) || []).length, 1, 'one resume');
 });
 
+test('the second voice at the run end: a DONE that left its findings open gets ONE resume with them; the resumed run is not read, nothing holds the branch, and a landing is handed nothing', async () => {
+  const state = mkTmp('meta-slopgate-voice-'), root = path.dirname(path.dirname(state));
+  const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md'), ans = path.join(root, 'answer.json');
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
+  commit(repo, { 'a.txt': 'a\n' }, 'a');
+  git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
+  commit(wt, { 'b.mjs': 'export const wait = 45000;\n' }, 'b');
+  fs.writeFileSync(brief, 'mode: done\n');
+  fs.writeFileSync(ans, JSON.stringify({ findings: [{ rule: 'M6', file: 'b.mjs', quote: 'export const wait = 45000;', why: 'a number nobody can set' }] }));
+  // the worker and the voice are both the fake executor: read-only, the voice alone answers from the file (FAKE_RO_RESULT)
+  const voice = { executor: 'fake', family: 'fake', mode: 'read-only', model: 'fake', effort: 'low', cap: 15 }, was = process.env.FAKE_RO_RESULT;
+  process.env.FAKE_RO_RESULT = ans;
+  try {
+    const start = (stage = null) => startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', stage, worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
+      policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { voice, project_dir: noToolRules(path.join(root, 'proj')) } }, budget: {} }).run, ends = id => waitFor(() => settled(loadState(state).items[id]), { what: `${id} ends` });
+    const id = start(), next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
+    await ends(next);
+    assert.equal(loadState(state).items[id].resume.slop, 1);
+    assert.match(fs.readFileSync(notes, 'utf8'), /The second voice, another model, read your diff\. 1 finding\(s\)[^]*M6 `b\.mjs:1`[^]*norn slop answer <id> --why/);
+    assert.equal(loadState(state).items[next].resume, undefined, 'left again: no second resume');
+    assert.deepEqual([slopChecks(state).map(c => c.voice_reads ?? 0), slopHolds(state)], [[1], {}], 'one read; the resumed run ended at the same head');
+    const land = start('resolve'); await ends(land);
+    assert.equal(loadState(state).items[land].resume, undefined, 'the finding is still open, but a landing wrote none of the code');
+  } finally { if (was === undefined) delete process.env.FAKE_RO_RESULT; else process.env.FAKE_RO_RESULT = was; }
+});
+
 test('D3 K14: drift in a generated file whose source the diff does not touch never holds; a touched source does', () => {
   const repo = repoWith({ 'agents/impl.md': 'v1\n', 'other.txt': 'o\n' });
   git(repo, 'checkout', '-q', '-b', 'feat/x');
@@ -242,11 +268,11 @@ test('D4 daily: a start that wrote no report by the next tick becomes a digest r
   assert.match(row.line, /slop daily: 1 start\(s\) since 2026-11-18T06:00:00\.000Z wrote no report/);
 });
 
-test('D6: the Guard names the real waiver command', () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'lib', 'guardview.mjs'), 'utf8');
-  assert.ok(!src.includes('norn slop waive'), 'no command that does not exist');
-  assert.match(src, /norn rec add waiver/);
-  assert.equal(typeof guardRows, 'function');
+test('D6: a finding and a held branch name the real waiver command', () => {
+  for (const f of ['host.mjs', 'door.mjs']) {
+    const src = fs.readFileSync(path.join(import.meta.dirname, '..', 'engine', 'lib', 'slop', f), 'utf8');
+    assert.match(src, /norn rec add waiver/, f); assert.ok(!src.includes('norn slop waive'), `${f}: no command that does not exist`);
+  }
 });
 
 // S1a (SPEC 1.3 F1-F4, F7, F8): `norn slop check --diff` reads the range it names; a check that cannot run holds every door
@@ -269,7 +295,7 @@ test('F1: --diff prints the resolved commits (merge base..head), the files check
   const base = git(repo, 'merge-base', 'main', head); git(repo, 'checkout', '-q', '--detach');
   const r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: G2 G3 HP1 K1 `, 'm'));
+  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: G2 G3 G4 HP1 K1 `, 'm'));
   assert.doesNotMatch(r.stdout, /null|main\.\./);
 });
 

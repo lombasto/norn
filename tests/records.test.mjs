@@ -78,7 +78,7 @@ const SPEC = {
     answer: O, apply: [...C, ...K], supersede: [...C, ...K], withdraw: [...C, ...K], reopen: O },
   decision: { create: [...C, ...K, ...O], overrule: O, supersede: [...C, ...K] },
   directive: { create: O, done: [...C, ...K, ...O], supersede: [...C, ...K, ...O], revoke: O },
-  lane: { create: [...O, ...C, ...K], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C, ...L] },   // launcher unarchives only for this lane's live run, and unparks only for a stage asked for after the park (below)
+  lane: { create: [...O, ...C, ...K, 'tick'], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C, ...L] },   // launcher unarchives only for this lane's live run, and unparks only for a stage asked for after the park (below)
   run: { start: L, end: L, lost: [...L, ...S], kill: [...O, ...C], review: [...K, ...C, ...L] },   // META-CHECKIN-DIET R1: the launcher reviews a routine end (checkins.mjs)
 };
 

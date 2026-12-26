@@ -156,8 +156,10 @@ test('the browser: a page left open over midnight is painted once more, not over
   try {
     const made = loadState(f.pa.state).items['DEC-1'].created, page = 'document.querySelector("#main").textContent', next = Date.now() + 864e5;
     pg = await openPage([1440, 900]);
-    // the server's stream says nothing: a refresh it asks for paints the page whatever a box holds, with the clock of then (its hello or the end of a first scan, on a slow runner)
-    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.EventSource = class { addEventListener() {} close() {} };' });
+    // two answers paint the page by themselves, whatever a box holds and with the clock of then, and on a slow runner each has come within the 2.5 s watched: the server's stream
+    // (its hello, the end of a first scan) and the keys of the links, which the first paint asks for. Neither comes here
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.EventSource = class { addEventListener() {} close() {} };
+      { const real = window.fetch; window.fetch = (u, ...a) => (String(u).includes('/api/prose?') ? new Promise(() => {}) : real(u, ...a)); }` });
     await pg.go(`${f.url}/?project=kestrel&tab=records`);
     const was = await pg.ev(page); assert.ok(was.includes(fmtTime(made)), was.slice(0, 400));
     await pg.ev(`(() => { const box = document.body.appendChild(document.createElement('textarea')); box.id = 'hand'; box.value = 'half a thought'; box.focus(); const now = Date.now.bind(Date); Date.now = () => now() + 864e5; return true; })()`);   // a day later, words in a box
@@ -191,7 +193,6 @@ test('S11a keys: an account change refetches Spend, not Lanes nor the strip; a c
   for (const file of ['collide', 'mail', 'guard']) assert.equal(keysOf('rec', { file }).includes('strip'), false, `${file}: the strip reads no ${file}.jsonl`);
   assert.deepEqual(keysOf('derived', { parts: ['ledger', 'docs'] }), ['ledger', 'docs'], 'one key per part, no strip for parts it does not read');
   assert.deepEqual(keysOf('derived', { parts: ['reading'] }), ['strip', 'reading'], 'the usage reading is the strip\'s');
-  assert.deepEqual(keysOf('derived', { parts: ['guard'] }), ['strip', 'guard'], 'the Guard\'s logs are the strip\'s meter (guard.jsonl\'s alarms are not)');
   assert.deepEqual(refetchFor('docs', keysOf('derived', { parts: ['ledger', 'account', 'dlv', 'plan', 'branches', 'roadmap', 'guard'] })).page, false, 'Docs reads none of the churning parts');
 });
 

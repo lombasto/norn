@@ -309,8 +309,8 @@ export function createGet({ fetch, max = 40 }) {
 // Reset / hello (`all`), derived parts, state and pulse re-read only; a direct or forced render always paints.
 export const mayKeep = (why = [], force = false) => why.length > 0 && !force && !why.includes('rec');
 export const samePaint = (prev, next) => !!prev && prev.key === next.key && next.reads.size > 0 && prev.reads.size === next.reads.size && [...next.reads].every(([u, d]) => prev.reads.get(u) === d);
-// the Guard header (/api/guard ... part=header) is read on a direct render (no reasons), on `all` and on the stream key `guard` only
-export const guardDue = (why = []) => !why.length || why.includes('all') || why.includes('guard');
+// what the header shows of Slop (/api/slop ... part=header) is read on a direct render (no reasons), on `all` and on the stream key `slop` only
+export const slopDue = (why = []) => !why.length || why.includes('all') || why.includes('slop');
 // a page older than the running dashboard says so in one quiet line (#newer) and reloads by itself once nothing would be lost;
 // reloadHold names the first thing it waits for (null: nothing - it reloads now). "reload now" keeps the drafts.
 const HOLD = { sending: 'your send is answered', overlay: 'the open panel is closed', unsaved: 'no box holds unsaved text', typing: 'you stop typing' };

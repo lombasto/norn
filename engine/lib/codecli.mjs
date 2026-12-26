@@ -11,7 +11,7 @@
 // `norn code risk <base>..<head>` ranks a diff against the last 100 landings (coderisk.mjs, RM-a-68).
 // `norn code card <file>..` prints each file's triage card, `--report` the A/B comparison of policy.code.card (codecard.mjs, RM-a-57).
 // `norn code symbol <file>::<name>..` prints one symbol's source and exact lines, checked against the worktree file (codesymbol.mjs, RM-a-64).
-// `norn code targets [--top N]` prints the refactoring targets as briefs and stores them for the Slop page (codetargets.mjs, RM-a-65).
+// `norn code targets [--top N]` prints the refactoring targets as briefs (codetargets.mjs, RM-a-65).
 // `norn code use [<file>] | fold` prints / folds the store of code use (codeusecli.mjs, RM-a-92); the tick starts the fold (tickUse).
 // `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
 // `norn code meaning <file>` prints what a file is for: its header comment, what it owns, who imports it (codemeaning.mjs, code-heat S9);
@@ -41,7 +41,7 @@ import { cards, cardReport, reportLines, ageOf } from './codecard.mjs';
 import { writeWarnTable, warnMarks } from './codewarn.mjs';
 import { loadState } from './records.mjs';
 import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
-import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
+import { refactorTargets, targetLines, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { fail } from './clierr.mjs';
 import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
@@ -76,7 +76,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'commit and its age; a file changed since the index re-locates it from the worktree file or says "moved since the index"; an unknown name lists the file\'s '
   + 'symbols; paths relative to the repo root; exit 0 all shown, 1 one moved / unknown, 3 n/a; docs/code-graph.md)\n'
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
-  + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
+  + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
   + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE + '\n' + MEANING_USAGE + '\n' + SUMMARY_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
@@ -191,15 +191,13 @@ function riskCmd(f, state, dir, { out, err }) {
   for (const x of r.left_out) out(`  left out: ${x.partner} (changes with ${x.file}: ${x.shared} of ${x.landings} landings)`);
   return 0;
 }
-/** `norn code targets [--top N]`: codetargets.mjs's ranked briefs, stored for the Slop page (at least its page's count) -> exit code (3 = no graph) */
+/** `norn code targets [--top N]`: codetargets.mjs's ranked briefs -> exit code (3 = no graph) */
 async function targetsCmd(f, state, dir, { out, err }) {
   const top = f.top === undefined ? TARGET_LIMITS.top : Number(f.top);
   if (!Number.isInteger(top) || top < 1) return fail(err, 'code targets: --top needs a whole number from 1', CODE_USAGE);
-  const r = await refactorTargets({ state, repo: dir, top: Math.max(top, TARGET_LIMITS.page) });
+  const r = await refactorTargets({ state, repo: dir, top });
   if (r.ok === false) { if (f.json) out(JSON.stringify(r)); else err(`n/a: ${r.why}`); return 3; }
-  writeTargets(state, r);
-  const shown = { ...r, targets: r.targets.slice(0, top) };
-  out(f.json ? JSON.stringify(shown) : targetLines(shown).join('\n'));
+  out(f.json ? JSON.stringify(r) : targetLines(r).join('\n'));
   return 0;
 }
 // symbol, like graph: no --project / --state and none found = the repo's own store (<git common dir>/norn), not an error

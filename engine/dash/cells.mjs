@@ -122,11 +122,11 @@ export function laneCard(c, label, g) {
 // backlog-error S2: a project's failed deliverables read leaves its count unknown - its words, never the number (a calm 0 hid a full queue)
 export const backlogLine = b => (!b ? '' : `<p class="small backlog">${b.error ? `${chip('bad', 'done, not merged: could not be read')} <span class="mute">${esc(b.error)}</span>` : b.pending ?'<span class="mute">done, not merged: counting ...</span>'
   : `${chip(b.over ? 'warn' : b.n ? 'idle' : 'ok', b.text)}${b.over ? ` <span class="mute">over ${int(b.max)}: new lanes wait while finished work lands</span>` : ''}`}</p>`);
-export const guardOn = (g, pick) => (g?.rows || []).filter(pick);
-export function guardChip(rows, go = null) {
+/** the findings of one run or one class of work (the header's chips: lib/pagechips.mjs [{ severity, why }]) as one chip in the worst one's colour; go = where it links */
+export function findingsChip(rows, go = null) {
   if (!rows?.length) return '';
   const cls = rows.some(r => r.severity === 'high') ? 'bad' : rows.some(r => r.severity === 'medium') ? 'warn' : 'idle';
-  const t = `${rows.length} Slop finding${rows.length === 1 ? '' : 's'}`, title = esc(`${t}: ${rows[0].why}`);
+  const t = plural(rows.length, 'finding'), title = esc(`${t}: ${rows[0].why}`);
   return go ? ` <button class="lnk gchip" ${goAttrs(go)} title="${title}">${chip(cls, t)}</button>` : ` <span class="gchip" title="${title}">${chip(cls, t)}</span>`;
 }
 export function renderFeedHead(h) {
@@ -184,7 +184,7 @@ export const scopeWords = ctx => (ctx.project === 'all' ? 'all projects' : ctx.p
 export const progDetail = g => !g ? '' : `<ol class="prog-items small">${g.items.map(it => `<li class="prog-${esc(it.state)}"><span aria-hidden="true">${ITEM_MARK[it.state]}</span> ${esc(it.title)}<span class="mute"> - ${esc(it.state)}${it.evidence ? `: ${esc(it.evidence)}` : ''}</span></li>`).join('')}</ol>
   <div class="small"><b>Pace</b> ${esc(g.pace.words)}</div>${g.slow?.line ? `<div class="small"><b>Why</b> ${esc(g.slow.line)}</div>` : ''}
   ${(g.alarms || []).map(a => `<div class="small prog-alarm">${chip(a.cls === 'runaway' ? 'bad' : 'warn', a.cls)} ${esc(a.words)}<div class="mute">${esc(a.numbers)}</div><div>${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc(a.act.join(' / '))}</div></div>`).join('')}`;
-/** a link to where a finding is fixed: data-go (the tab) + the tab's own target (a file + line, a doc, an element id, a Slop row: finding) */
+/** a link to where a finding is fixed: data-go (the tab) + the tab's own target (a file + line, a doc, an element id; finding: pinned in the file Docs opens) */
 export const goAttrs = go => [`data-go="${esc(go.tab)}"`, go.sub ? `data-gosub="${esc(go.sub)}"` : '', go.ins ? `data-goins="${esc(go.ins)}"` : '', go.line ? `data-goline="${esc(go.line)}"` : '',
   go.doc !== undefined ? `data-godoc="${esc(go.doc)}"` : '', go.jump ? `data-gojump="${esc(go.jump)}"` : '', go.finding ? `data-gofinding="${esc(go.finding)}"` : ''].filter(Boolean).join(' ');
 const OUTCOME = { done: 'DONE', stopped: 'STOPPED', handoff: 'HANDOFF' };

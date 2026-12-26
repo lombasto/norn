@@ -362,4 +362,4 @@ and a project's `lane_defaults.worktree` that would no longer find a lane's work
 
 Norn is in beta. When the human is done (or stuck), point them at this repository's **Issues** tab: **New issue**, then
 **Beta feedback** (what they tried, what went wrong or felt confusing, their OS, keep SloppaChoppa or not, and why). If
-SloppaChoppa bothers them, Settings, Guard voice, SloppaChoppa: off turns him off for that project.
+SloppaChoppa bothers them, Settings, Slop voice, SloppaChoppa: off turns him off for that project.

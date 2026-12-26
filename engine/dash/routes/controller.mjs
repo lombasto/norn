@@ -212,7 +212,7 @@ export default cx => {
         return { run: r.id, lane: r.data.lane ?? null, stage: r.data.stage ?? null, ...doerOf(r), state: at, line: l ? stateLine(l) : null, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
       .sort((a, b) => NOW_ORDER.indexOf(a.state) - NOW_ORDER.indexOf(b.state));
     const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
-    const orders = ordersInForce(items, Date.now()).filter(i => !i.data?.fixall).sort(byNew);   // the owner's own standing orders: a Fix all is the engine's
+    const orders = ordersInForce(items, Date.now()).filter(i => !i.data?.fixall).sort(byNew);   // the owner's own standing orders: a curation is the engine's
     const ruled = items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew);
     const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null, models: u.models },
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota

@@ -40,6 +40,7 @@ import { mailHook, raiseFlag } from './mail.mjs';
 import { scopeHookOf, guardSettings, writeScopeFile, launchScope } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
+import { readGrowth, growthRefusal } from './slop/growth.mjs';
 import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { metaRoot, loadProject } from './config.mjs';
@@ -595,6 +596,15 @@ function limitGate(state, o, options) {
   const text = limitRefusal(state, o, options);
   return text ? reason('limit', text, { executor: o.executor }) : null;
 }
+// The weekly growth limit (slop/growth.mjs): over it a run that would add new code waits. Work that has begun goes on - a resume, the re-queue
+// of a started run, a landing, the repair of a lane's red PR or of a red main
+function growthGate(o, facts = null) {
+  if (collideExempt(o) || o.requeueOf || isLandingStage(o.stage)) return null;
+  const g = readGrowth(o.state), text = g?.net > 0 ? growthRefusal(g, o, specPolicy({ ctx_from: policySource(o) })) : null;
+  if (!text) return null;
+  facts ??= fixFacts(o.state);
+  return isPrFix(o, facts) || fixesMain(o, facts) ? null : reason('growth', text);
+}
 function queueImmediate(o) {
   const { queue: _q, ...rest } = o, staleMs = rest.staleMs ?? STALE_MS;
   const mh = heldTrees(rest, staleMs).find(h => !h.own);
@@ -606,14 +616,14 @@ function queueImmediate(o) {
   const ahead = queuedAhead(rest);
   if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
   // gateDirectStart takes the canary once, after these checks.
-  const refused = limitGate(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  const refused = limitGate(rest.state, rest, { now: rest.now }) || accountRefusal(rest) || growthGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
   if (refused) return { ...queueRun(rest), queued: true, why: refused.text };
   try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
 }
 
 function gateDirectStart(o) {
   if (o.fromQueue) return null;
-  const lr = limitGate(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o));
+  const lr = limitGate(o.state, o, { now: o.now }) || (apiBilling(o.budget) && accountRefusal(o)) || growthGate(o);
   if (lr) throw RunRefused.from(lr, 4);
   const ahead = queuedAhead(o);
   if (ahead.length) throw RunRefused.from(reason('cap-order', `${aheadWords(ahead)} (norn run --queue joins the queue)`, { runs: ahead.map(r => r.id) }), 4);
@@ -1013,6 +1023,8 @@ export function walkQueue(state, { now = Date.now(), act = null, resources = sam
     if (usage) add({ ...usage, text: `usage: ${usage.text}` });
     const lim = limitGate(state, spec, { limits: (L ??= openLimits(state, { now })) });   // META-LIMIT-GATE: waits for the reset, holds no cap
     if (lim) add(lim);
+    const grown = growthGate(spec, prs);
+    if (grown) add(grown);
     const land = isLandingStage(q.stage), bc = caps.filter(k => blocked.has(k) && (!land || landRows.has(blocked.get(k))));   // merge-slot: lane rows never block a merge
     if (bc.length) {
       const older = [...new Set(bc.map(k => blocked.get(k)))];

@@ -1,14 +1,13 @@
 {
   "id": "M1",
   "level": "WARN",
-  "shadow": true,
   "kind": "model",
   "title": "a new catch, default or ?? that hides a failure the caller must see",
   "question": "Does a new catch, default or `??` hide a failure the caller must see?",
   "explain": {
     "what": "A model read the diff and found a new catch, default value or ?? that hides a failure the caller must see.",
     "why": "A hidden failure lets the code go on as if the step worked; the real fault shows up later, far from its cause.",
-    "fix": "Let the failure reach the caller, or handle it and say in a comment what happens next. The second voice is in shadow: it warns only. Rate the finding (thumbs up or down) so its precision can be measured."
+    "fix": "Let the failure reach the caller, or handle it and say in a comment what happens next."
   },
   "files": ["**/*.mjs","**/*.js","**/*.cjs","**/*.ts","**/*.py","**/*.rs","**/*.md"],
   "on": ["code"],

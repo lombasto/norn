@@ -7,7 +7,7 @@
   "explain": {
     "what": "A code file that this branch takes over 1,500 non-blank lines (the threshold), or that grows by more than 20 lines (grew) while over them.",
     "why": "Every run that touches a file that size reads it whole; the RM-42 splits brought every code file under it but runs.mjs and calls.rs (waived). The owner ruled it stops a merge (Q-b-160 \"files\") unless an end-dated waiver holds it; a few lines more on a file already over it is in the series only.",
-    "fix": "Split the file along its groups (`norn code targets` proposes the cut, Slop page) or put the new code in a module of its own; or waive it with the reason and an end date."
+    "fix": "Split the file along its groups (`norn code targets` proposes the cut) or put the new code in a module of its own; or waive it with the reason and an end date."
   },
   "files": [
     "**"

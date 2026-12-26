@@ -66,10 +66,10 @@ What the owner can do today:
 - **Watch lanes.** See every lane's state, latest run, progress and type. Filter them, archive or unarchive, pause or stop.
 - **Watch runs.** See every running, queued and recent run as a tree with subagents, with tokens, context size, time run and
   time since it ended. Open a run's live feed.
-- **Answer the Inbox** (the controller window's inbox panel). Pick an option on a question (each has a cost and a recommended option), apply a fixer's result, or
+- **Answer the Inbox** (the controller window's inbox panel). Pick an option on a question (each has a cost and a recommended option), apply a curated file, or
   approve a card.
 - **Steer.** Talk to the controller, add or revoke a directive, overrule a decision, pause or resume check-ins, run a tick.
-- **Check health.** See usage against the weekly guard and the hourly cap, open findings (Slop), test cost and context cost.
+- **Check health.** See usage against the weekly guard and the hourly cap, how fast the code grows (Slop), test cost and context cost.
 - **Read history.** Records, the ledger, the project's docs.
 - **Change settings.** Edit machine and project policy, see what changed before saving, and get a refusal if someone else
   saved first.
@@ -93,7 +93,7 @@ Open product facts (undecided, do not invent):
 - **Two looks are binding.** "norn" is the default: a pixel kit locked to one 32-colour palette, a pixel wordmark and state
   tokens. "classic" is a plain system-UI look. A look is chosen per browser.
 - **The theme lives in the frame and style only** (brief). Structure, words, ids and URLs are the same in both looks.
-- **SloppaChoppa** is an orc character who presents the code findings. The owner can switch him off per project.
+- **SloppaChoppa** is an orc character who says how fast the code grows and takes old code out. The owner can switch him off per project.
 - **Voice.** Plain, short words. A status always carries its word as well as its colour. Times carry their units and their zone.
 
 ## Evidence on Hand

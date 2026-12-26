@@ -5,7 +5,7 @@
 // every mode; a PreToolUse hook sees the whole call first and its `deny` + permissionDecisionReason reaches the model as the reason.
 // So a guarded run gets, in its one --settings: the deny rules (the fixed spellings: a backstop if the hook itself is gone), the
 // write block, and this file's hook `norn scope check` for the rest: Scope narrowing, any spelling of a refused command and every
-// cwd-dependent rule. Every refusal is recorded (<state>/scope/refusals.jsonl): the run's feed and the Slop list read it.
+// cwd-dependent rule. Every refusal is recorded (<state>/scope/refusals.jsonl): the run's feed and its findings on the Runs page read it.
 // TEST-GOVERNANCE S1 (DIR-23, owner Q-26 / Q-28) + test-diet S1: the same hook applies policy.tests (testpolicy.mjs testsCheck) in every
 // claude run - a worker, a MERGE, a check-in, a resumed run whose hand-off says "then one full suite": no full suite, no test past the
 // run's test budget, no browser test, node tests through `norn tests run`. A run whose project has the scope guard off still gets the
@@ -38,7 +38,7 @@ import { PATTERN, asRead, base, expand, folders, native, noValues, plain, runs, 
 
 const SHELLS = ['Bash', 'PowerShell', 'Monitor'];   // Claude Code's Monitor runs its command as Bash does
 export const SCOPE_TOOLS = [...SHELLS, 'Edit', 'Write', 'NotebookEdit'].join('|');
-/** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
+/** a refusal that is still open stays on its run this long (routes/slop.mjs header) */
 export const REFUSAL_DAYS = 30;
 const WIN = process.platform === 'win32';
 const fwd = p => String(p).replace(/\\/g, '/');

@@ -12,7 +12,7 @@ import { parseReady } from '../engine/lib/ready.mjs';
 import { scopeOfLaunch, mailHookOf } from '../engine/lib/runs.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
-import { guardRows } from '../engine/lib/guardview.mjs';
+import { pageChips } from '../engine/lib/pagechips.mjs';
 import { binOf } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
 import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
@@ -438,7 +438,7 @@ test('the claude command of a guarded run: one --settings with the deny rules, t
   assert.ok(!scopeSettings({ ...w.spec, kind: 'checkin' }, hook).permissions.deny.includes('Bash(git push * main)'));
 });
 
-test('norn scope check = the PreToolUse hook: a refusal is a deny with its reason, recorded for the run feed and the Slop list; a pass prints nothing', async () => {
+test('norn scope check = the PreToolUse hook: a refusal is a deny with its reason, recorded for the feed and the row of the run; a pass prints nothing', async () => {
   const w = world();
   fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify(w.spec));
@@ -463,11 +463,8 @@ test('norn scope check = the PreToolUse hook: a refusal is a deny with its reaso
   assert.match(f.events[0].summary, /refused/);
   assert.equal((await refusalFeed(w.state, 'RUN-1', f.cursor)).events.length, 0, 'the cursor moves past it');
   assert.equal((await refusalFeed(w.state, 'RUN-2', {})).events.length, 0, 'another run sees none');
-  const rows = guardRows({ refusals: rs }).filter(r => r.id.startsWith('R-'));
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].type, 'code');
-  assert.equal(rows[0].run, 'RUN-1');
-  assert.match(rows[0].why, /force/);
+  const { chips } = pageChips({ refusals: rs });
+  assert.deepEqual(chips.map(c => [c.run, c.severity]), [['RUN-1', 'medium']]); assert.match(chips[0].why, /force/);
   // a run whose spec cannot be read is refused (the guard fails closed), with the reason
   const lost = hook(bash('ls', w.wt), 'RUN-9');
   assert.match(JSON.parse(lost.stdout).hookSpecificOutput.permissionDecisionReason, /spec/);

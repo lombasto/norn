@@ -182,14 +182,14 @@ function levelsLine(r, b, patched, pr) {
  * that state and the languages in watch), patch (the keys overrides.json sets, a param by its name), params (the keys its kind lets a
  * project patch), pr (what the PR job runs; null = not run there), holds (this machine | every check | the PR job), levels (the three in
  * one line), copy (S4: same | differs from slop-rules.json at main; null = no copy), found (distinct new findings in 30 days, its
- * sub-rules' too), waivers (the active ones naming it), precision? (a model rule's thumbs) }. The PR job (pr.yml: --ci, no --project) runs
+ * sub-rules' too), waivers (the active ones naming it), handed? (what came of a model rule's findings, host.mjs handedOf) }. The PR job (pr.yml: --ci, no --project) runs
  * the built-ins as their files say, minus the machine rules - or, once the project publishes its copy (S4: copy = its text at main, what a
  * PR's merge base holds), the copy's patch and P- rules. A rule whose folder entry or P- file differs from the copy holds here only until
- * the copy lands; a P- rule only the copy has is a row (off here). checks / waivers / precision / copy are the caller's reads (host.mjs,
+ * the copy lands; a P- rule only the copy has is a row (off here). checks / waivers / handed / copy are the caller's reads (host.mjs,
  * waivers.mjs, runend.mjs copyAtMain).
  */
-export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], waivers = [], precision = [], copy = null, now = Date.now() } = {}) {
-  const { rules, base, patch } = ruleSet({ projectDir, dir }), since = now - 30 * 864e5, found = new Map(), waived = new Map(), thumbs = new Map(precision.map(p => [p.rule, p]));
+export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], waivers = [], handed = new Map(), copy = null, now = Date.now() } = {}) {
+  const { rules, base, patch } = ruleSet({ projectDir, dir }), since = now - 30 * 864e5, found = new Map(), waived = new Map();
   const top = id => String(id).split('/')[0], add = (m, k, v) => (m.get(k) || m.set(k, new Set()).get(k)).add(v);
   for (const c of checks) if (Date.parse(c.at) >= since) for (const f of c.findings || []) if (!f.unrun) add(found, top(f.rule), f.fp);
   for (const w of waivers) add(waived, top(w.data?.rule), w.id);
@@ -198,10 +198,10 @@ export function ruleTable({ projectDir = null, dir = RULES_DIR, checks = [], wai
   const counts = r => ({ found: found.get(r.id)?.size ?? 0, waivers: waived.get(r.id)?.size ?? 0 });
   const rows = rules.map(r => {
     const b = base.get(r.id), p = patch.get(r.id), keys = p ? Object.keys(p).flatMap(k => (k === 'params' ? Object.keys(p.params || {}) : [k])) : [];
-    const project = r.id.startsWith('P-'), t = thumbs.get(r.id), d = pub && differs(r.id), ran = r.machine ? null : pub ? job.get(r.id) : project ? null : b, pr = ran ? levelWord(ran) : null;
+    const project = r.id.startsWith('P-'), d = pub && differs(r.id), ran = r.machine ? null : pub ? job.get(r.id) : project ? null : b, pr = ran ? levelWord(ran) : null;
     return { id: r.id, title: r.title ?? '', kind: r.kind, source: project ? 'project' : 'built-in', level: levelText(r), base: levelText(b), state: stateOf(r), here: levelWord(r),
       patch: keys, params: KIND_PARAMS[r.kind] ?? [], pr, holds: (pub ? d || !pr : project || r.machine || keys.length) ? 'this machine' : 'every check', levels: levelsLine(r, b, keys.length > 0, pr),
-      copy: pub ? (d ? 'differs' : 'same') : null, ...counts(r), ...(r.kind === 'model' && t ? { precision: { rated: t.rated, up: t.up, precision: t.precision, suggest: t.suggest } } : {}) };
+      copy: pub ? (d ? 'differs' : 'same') : null, ...counts(r), ...(handed.has(r.id) ? { handed: handed.get(r.id) } : {}) };
   });
   const gone = pub ? Object.keys(pub.rules).filter(id => !base.has(id)).map(id => job.get(id)) : [];
   return [...rows, ...gone.map(r => ({ id: r.id, title: r.title ?? '', kind: r.kind, source: 'project', level: levelText(r), base: levelText(r), state: 'off', here: 'off', patch: [], params: KIND_PARAMS[r.kind] ?? [],
@@ -285,7 +285,7 @@ export function fixtureFault(rule) {
       g('init', '-q', '-b', 'main'); put(fx.base); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'base'); g('checkout', '-q', '-b', 'fx');
       for (const f of Object.keys(fx.base || {})) if (!(f in (fx.head || {}))) fs.rmSync(path.join(repo, f));
       put(fx.head); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'head');
-      return slopCheck({ repo, base: 'main', rules: [{ ...rule, enabled: true }], tool: () => null }).findings.filter(f => f.new);
+      return slopCheck({ repo, base: 'main', rules: [{ ...rule, enabled: true }], tool: () => null, chop: fx.chop }).findings.filter(f => f.new);
     } finally { fs.rmSync(repo, { recursive: true, force: true }); }
   };
   const hit = run(rule.fixture.hit), unrun = hit.find(f => f.unrun);
@@ -507,12 +507,13 @@ const DETECT = {
  * base had fewer of its fingerprint (rule + file, the base path carried through renames, + normalised snippet). key: match
  * (RM-45) fingerprints the matched token tree-wide instead: one finding per token, new only when inBase(token) is false (the token
  * was absent from the whole base tree). A head finding paired with a base one carries the base's value as base_value; a
- * shadow rule's findings are marked shadow (recorded, never held); a model rule's are marked voice (the Guard's thumbs rate them).
+ * shadow rule's findings are marked shadow (recorded, never held); a model rule's are marked voice (they go to the author of the diff) and
+ * keep their whole line, because the branch's next check finds it again by that (voice.mjs quoteCheck).
  */
 export function pairFindings(rule, got, { renamed = new Map(), inBase = () => false } = {}) {
   // got.head null: the tool had no output for head (nothing to report)
   const out = [], id = f => (f.sub ? `${rule.id}/${f.sub}` : rule.id), one = (f, fp, isNew, base) => out.push({ rule: id(f), level: f.level || rule.level, file: f.file, line: f.line, msg: f.msg,
-    snippet: norm(f.snippet).slice(0, 200), fp, new: isNew, ...(f.places ? { places: f.places } : {}), ...(f.value !== undefined ? { value: f.value } : {}),
+    snippet: rule.kind === 'model' ? norm(f.snippet) : norm(f.snippet).slice(0, 200), fp, new: isNew, ...(f.places ? { places: f.places } : {}), ...(f.value !== undefined ? { value: f.value } : {}),
     ...(base?.value !== undefined ? { base_value: base.value } : {}), ...(f.token !== undefined ? { token: f.token } : {}), ...(rule.shadow || f.shadow ? { shadow: true } : {}), ...(rule.kind === 'model' ? { voice: true } : {}) });
   if (rule.key === 'match') {
     const seen = new Set();
@@ -529,19 +530,21 @@ export function pairFindings(rule, got, { renamed = new Map(), inBase = () => fa
 const pathspecs = rule => [...(rule.files || ['**']).map(g => `:(glob)${g}`), ...(rule.exclude || []).map(g => `:(glob,exclude)${g}`)];
 
 /**
- * slopCheck({ repo, base, head = 'HEAD', rules, only: [rule ids], tool, resolve, brief, machine, state }) -> the ONE result:
+ * slopCheck({ repo, base, head = 'HEAD', rules, only: [rule ids], tool, resolve, brief, carried, chop, machine, state }) -> the ONE result:
  * { base, head, at, findings: [{ rule, level, file, line, msg, snippet, fp, new, places?, value?, base_value?, token?, shadow?, voice? }],
  *   blocks: [the new BLOCK findings of rules not in shadow], ran: [ids], unasked: [the model rules' ids not asked], files: [the paths the diff changes] }
  * base / head are any revisions (base = the merge base the caller chose). tool(rule, side, { dir, files }) -> raw output | null.
  * resolve(record id) -> its state | null: K22's cited ids (no resolver: an id only has to be named). brief: the run's brief text (the
- * model rules read its Scope and numbered items). The model rules run last: they read the other rules' new findings (their hits). A tool
- * with no voice by design (tool.voice false: a door, a hand check, a landing, a replay) is not asked them: no finding, their ids in
- * unasked - a thing never meant to run is no "could not run" (slop-unrun S1: 23 % of the stored checks were that sentence).
+ * model rules read its Scope and numbered items). carried, chop: what the records know of the branch (runend.mjs projectSlop): the findings
+ * [{ rule, file, quote, msg }] it has from its last read, kept while their quote is an added line, and whether it makes a chop (rule G4).
+ * The model rules run last: they read the other rules' new findings (their hits). A tool with no voice by design (tool.voice false: a door,
+ * a hand check, a landing, a replay) is not asked them: they keep what is carried, and their ids are in unasked - a thing never meant to
+ * run is no "could not run" (slop-unrun S1: 23 % of the stored checks were that sentence).
  * machine false: a rule flagged `machine` in its data (it reads this machine's state, K14) is not run - CI and a landing's after-check
  * have no such state to read. state: the project's state folder (K27 reads its code signals there; none = could not run). config: the lint config text both sides use (the replay's candidate; default the merge base's file).
  * A rule whose detector throws is a finding of its own (couldNotRun): no check passes by not checking.
  */
-export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only = null, tool = runTool, resolve = null, brief = null, machine = true, config = null, state = null, now = Date.now() }) {
+export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only = null, tool = runTool, resolve = null, brief = null, carried = [], chop = false, machine = true, config = null, state = null, now = Date.now() }) {
   // RM-26 S6: one git reader per check - both refs and the common dir in ONE rev-parse; a ref it cannot take (a bad one, a range):
   // each alone through --verify, so the error names it as before
   const sha = r => gitRun(repo, ['rev-parse', '--verify', r + '^{commit}']).trim();
@@ -549,7 +552,7 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   const fine = one.length === 5 && /^[0-9a-f]{40,64}$/.test(one[1]) && /^[0-9a-f]{40,64}$/.test(one[2]) && one[3] === '--';
   const B = fine ? one[1] : sha(base), H = fine ? one[2] : sha(head);
   const picked = rules.filter(r => (machine || !r.machine) && (!only || only.includes(r.id))), models = picked.filter(r => r.kind === 'model'), asks = tool.voice !== false;
-  const run = [...picked.filter(r => r.kind !== 'model'), ...(asks ? models : [])], unasked = asks ? [] : models.map(r => r.id);
+  const run = [...picked.filter(r => r.kind !== 'model'), ...(asks || carried.length ? models : [])], unasked = asks ? [] : models.map(r => r.id);
   const { entries, binary } = diffRead(repo, B, H, { numstat: run.some(r => r.kind === 'junk') });
   const rev = s => (s === 'head' ? H : B), cache = new Map(), trees = {};
   // the first read of texts takes every text blob of the diff, both sides, and the files the rules name (LJ's config, K21's list, the
@@ -567,7 +570,7 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   const grep = (s, args, spec) => gitRun(repo, ['grep', '-I', ...args, rev(s), '--', ...spec], { ok: [0, 1] }).split('\n').filter(Boolean);
   const findings = [], ran = [];
   // secrets: the project's secrets rule (LS) when it is on, even if `only` leaves it out - the voice withholds its hunks (voice.mjs secretLines)
-  const ctx = { repo, base: B, head: H, entries, binary, common: fine ? one[0] : null, tool, resolve, brief, state, found: findings, config, secrets: rules.find(r => r.id === SECRETS_RULE) || null, secretScan: r => lint(r, ctx), lintRules: run.filter(r => r.kind === 'lint'), astRules: run.filter(r => r.kind === 'ast'), modelRules: run.filter(r => r.kind === 'model'),
+  const ctx = { repo, base: B, head: H, entries, binary, common: fine ? one[0] : null, tool, resolve, brief, carried, chop, state, found: findings, config, secrets: rules.find(r => r.id === SECRETS_RULE) || null, secretScan: r => lint(r, ctx), lintRules: run.filter(r => r.kind === 'lint'), astRules: run.filter(r => r.kind === 'ast'), modelRules: run.filter(r => r.kind === 'model'),
     diff: (files, exclude) => gitRun(repo, ['-c', 'core.quotepath=off', 'diff', '-U3', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '-M', B, H, '--', ...pathspecs({ files, exclude })]),
     texts: (s, files) => {
       const want = files.filter(f => !cache.has(`${s}:${f}`));
@@ -608,7 +611,7 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   for (const rule of run) {
     let got;
     try { got = DETECT[rule.kind](rule, ctx); } catch (e) { findings.push(couldNotRun(rule, e.message.split('\n')[0])); continue; }
-    ran.push(rule.id);
+    if (got.unrun) findings.push(couldNotRun(rule, got.unrun)); else if (!unasked.includes(rule.id)) ran.push(rule.id);   // a read that could not be made: what the branch carries is still in got
     const inBase = token => grep('base', ['-l', '-F', '-w', '-e', token], pathspecs(rule)).length > 0;
     findings.push(...pairFindings(rule, got, { renamed, inBase }).filter(f => !(rule.key === 'match' && f.new && allowedToken(rule, f.token, ctx))));
   }

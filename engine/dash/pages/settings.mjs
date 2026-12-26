@@ -2,7 +2,7 @@
 // nav + search, one-line help per row, the modified-from-default marker + reset, the danger zone. Controls keep data-key = the key.
 // UI redesign 2026-11-20: the header's cog opens it over the page (index.html #setview), and Look and Theme (this browser's, once
 // header buttons) head it.
-import { esc, chip, fmtTime, guardOn, guardChip, homeName } from '../cells.mjs';
+import { esc, chip, fmtTime, findingsChip, homeName } from '../cells.mjs';
 import { capStrip } from '../widgets.mjs';
 import { doneLine, undoOf, confirmAct } from '../confirm.mjs';
 
@@ -425,7 +425,7 @@ export function settings(d, ctx) {
     const subs = c.info ? (c.id === 'notify' ? notifyPane(d) + remotePane(d.remote) : filesPane(d)) : c.subs.map(x => {
       if (x.pane) return syncPane(x, d, ctx);
       const items = d.settings.filter(s => at(s) === `${c.id}/${x.id}` || at(s).startsWith(`${c.id}/${x.id}/`));
-      const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project, x.id === 'routing' ? ranLine(d, y.id) : '') : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
+      const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? findingsChip((d.chips || []).filter(c => c.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project, x.id === 'routing' ? ranLine(d, y.id) : '') : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
       const head = x.id === 'routing' ? routingHead(x, d) : `<h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>`;
       return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : x.id === 'schedule' ? tickRow(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
     }).join('');

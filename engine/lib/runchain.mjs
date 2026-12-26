@@ -3,7 +3,7 @@
 // first it found, no replaces, no parent): MAIL-b-348's decision went to a queued resume whose filling run named it as from_queue beside
 // resume_of, the mailbox took resume_of, and three sessions never saw it. A leaf: it imports nothing of engine/lib (records.mjs imports it).
 // LIVE is the one list of the live states of a run (14 modules kept their own and some twenty places spelled it out). A reader that counts a
-// lost run too, as it may come back (`alive`) or be relaunched, says so at its own list: records.mjs OPEN, runs.mjs, guardview.mjs, orders.mjs.
+// lost run too, as it may come back (`alive`) or be relaunched, says so at its own list: records.mjs OPEN, runs.mjs, pagechips.mjs, orders.mjs.
 // The writer of each field is runs.mjs runTail; its launch options (runs.mjs CONTINUES, the duplicate check) are fromQueue, resumeOf, ...
 //   from_queue  the queue entry a started run fills (fill pass)        resume_of    the run a resume continues (handoff, lost, nudge)
 //   requeue_of  the run a limit / crash re-queue carries on            fallback_of  the run a model fallback carries on

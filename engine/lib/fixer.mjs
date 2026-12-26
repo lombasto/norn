@@ -1,10 +1,11 @@
-// META-UX-BUILD S7 (REPORT meta-ux-plan s.3 "End to end" 3-5, DIR-65 Q2 A): the fixer run of a Fix all directive. An ACTIVE directive a
-// Send wrote (data.fixall = its decision) with no fixer run gets ONE queued docs-class run, started by code (the tick spawns
-// `norn fix start DIR-n --queue`, the merge queue's pattern) through the normal queue: caps, slots, the weekly stop and the rate cap.
-// The run is the audit's kind of run (read-only, its final message = its notes file) with a GENERATED brief: the ids, each finding's
-// fix sentence / patch / picked way, its file + line. It answers in the audit format (audit.mjs parseAudit: hunks) plus one line per
-// finding: drafted, or skipped and why. A run takes at most policy.fixer.batch findings; a Send approves ceil(n / batch) runs, never
-// more (decision.data.runs; a decision without it approved ONE run). Node built-ins only.
+// The read-only runs that draft a change which the owner applies from ONE card; Norn edits nothing itself. The first half is "Curate this file" (the
+// Docs reader's head, doc-findings-view S5): the tap writes a decision and an active directive (data.fixall = that decision, data.curate = the
+// file), and the tick starts the directive's ONE docs-class run by code (`norn fix start DIR-n --queue`, the merge queue's pattern) through the
+// normal queue: caps, slots, the weekly stop and the rate cap. The run is the audit's kind of run (read-only, its final message = its notes
+// file) with a GENERATED brief: the owner's rulings, the file's section table, the findings with a place in it and their lines now. It answers in
+// the audit format (audit.mjs parseAudit: hunks) and one `Result:` line. The second half (H6) drafts guarantors and the rule register the same way.
+// The stored names say `fixall` (the lane, data.fixall, the verdicts' lane): Fix all, the batch send that the Slop page once had, wrote them first, and
+// its runs and orders are still read under them (audit.mjs, inforce.mjs, dupdirs.mjs). Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -24,124 +25,74 @@ export const FIX_LANE = 'fixall';
 export const fixerDir = state => path.join(state, 'fixer');
 const fwd = p => String(p ?? '').replace(/\\/g, '/');
 const readOrNull = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
-const byCreated = (a, b) => String(a.created).localeCompare(String(b.created));
 
-/** the batch size of one fixer run (policy.fixer.batch, defaults in policy.mjs) */
-export const fixBatch = pol => Math.max(1, Number(pol?.fixer?.batch) || 40);
-/** the runs a send of n findings needs */
-export const runsFor = (n, batch) => Math.max(1, Math.ceil(n / batch));
-
-/** a run's batch: the ids its brief names (the brief is the record of what ran) */
-export const briefIds = text => [...String(text ?? '').matchAll(/^- id: (\S+)/gm)].map(m => m[1]);
-
-/**
- * the plan of one fixall directive: { id, dec, ids, approved, runs, live, done (ids a run took), resolved (applied / skipped /
- * discarded), left (no run took them yet), next (the next run's batch, null = start nothing), more (runs the rest needs) }
- * readBrief(run) -> the brief text of a run (its batch)
- */
-export function fixPlan(dir, items, { batch = 40, readBrief = () => '' } = {}) {
-  const ids = dir.data.findings || [], { runs, live, ran, approved, verdicts: vs } = fixOrder(dir, items);
-  // a verdict's open ids (hunks that did not apply) go back to the rest: a later batch can take them
-  const reopen = r => new Set(vs.filter(v => v.data.run === r.id).flatMap(v => v.data.open || []));
-  const took = new Set(ran.flatMap(r => { const o = reopen(r); return briefIds(readBrief(r)).filter(x => !o.has(x)); }));
-  const resolved = new Set(vs.flatMap(v => v.data.ids || []));
-  const left = ids.filter(x => !took.has(x) && !resolved.has(x));
-  const next = !live && dir.state === 'active' && left.length && ran.length < approved ? left.slice(0, batch) : null;
-  return { id: dir.id, dec: items[dir.data.fixall]?.id ?? null, ids, approved, runs: runs.map(r => r.id), live: live?.id ?? null, done: [...took], resolved: [...resolved], left, next, more: left.length ? runsFor(left.length, batch) : 0 };
+/** is the run of directive d to be started now? An active curation with no run queued or running, and none that did its work; one that crashed is
+ *  started again, twice at most (each start is a paid run) */
+export function startsNow(d, items) {
+  const { runs, live, ran } = fixOrder(d, items);
+  return d.state === 'active' && !!d.data.curate && !live && !ran.length && runs.length < 3;
 }
 
 /** a path as the brief lists it: relative to the project root when it lies under it (the diff headers use it), else as it is */
 const relTo = (root, p) => { const a = fwd(p), r = fwd(root).replace(/\/$/, ''); return r && a.toLowerCase().startsWith(r.toLowerCase() + '/') ? a.slice(r.length + 1) : a; };
 /** a file's text with LF endings and no BOM, or null */
 const plain = t => (t == null ? null : String(t).replace(/^﻿/, '').replace(/\r\n/g, '\n'));
-/** the exact current lines around a finding (the fixer quotes its context from them): `<n>| <line>` */
-const linesNow = (text, line, pad = 4) => {
+/** the exact current lines around a finding (the run quotes its context from them): `<n>| <line>` */
+const linesNow = (text, line, pad = 2) => {
   const ls = plain(text)?.replace(/\n$/, '').split('\n');
   if (!ls || !line) return null;
   const a = Math.max(1, line - pad), b = Math.min(ls.length, line + pad);
-  return a > b ? null : ls.slice(a - 1, b).map((l, i) => `    ${a + i}| ${cut(l, a + i, a + i === line ? FIND_MAX : LINE_MAX)}`).join('\n');
+  return a > b ? null : ls.slice(a - 1, b).map((l, i) => `        ${a + i}| ${cut(l, a + i, a + i === line ? FIND_MAX : LINE_MAX)}`).join('\n');
 };
 // a long context line is cut (memory files hold 2000-char lines: 40 findings x 9 whole lines made a 329 kB brief) and says so;
-// the finding's own line stays whole up to FIND_MAX (cut, the fixer skipped it: "the line is cut, so I cannot quote it")
+// the finding's own line stays whole up to FIND_MAX (cut, the run skipped it: "the line is cut, so I cannot quote it")
 const LINE_MAX = 300, FIND_MAX = 6000;
 const cut = (l, n, max) => (l.length > max ? `${l.slice(0, max)}… [cut: ${l.length - max} more chars: Read line ${n} in the file to quote it whole]` : l);
-/** the fixer run's prompt: a pointer to its brief file (a Windows command line holds ~32k chars; the brief can be far longer) */
-export const fixerPrompt = brief => `Read ${fwd(brief)} (your brief: the findings, their lines now and the answer format) and do exactly that. You are READ-ONLY; your FINAL message is the answer.`;
 
 // a place as the brief names it: a record id, or the path (relative to the root) with its line / range
 const placeAt = (root, p) => (p.record ? p.record : `${relTo(root, p.file)}${p.line ? `:${p.line}${p.end ? `-${p.end}` : ''}` : ''}`);
-// doc-findings-view S5 (F2): every place past the first is quoted too (a rule said twice is edited at its OTHER places: the brief's rule
-// says context is copied from the lines now), at most QUOTE_PLACES of them (a check-19 finding has 30 places), the rest named
+// doc-findings-view S5 (F2): a rule said twice is edited at its OTHER places too, so a finding's places are quoted (the brief's rule says
+// context is copied from the lines now), at most QUOTE_PLACES of them (a check-19 finding has 30 places), the rest named
 const QUOTE_PLACES = 3;
-const placesNow = (root, places, readFile, ind = '  ') => {
-  const fp = places.filter(p => p.file && p.line), q = fp.slice(0, QUOTE_PLACES).map(p => [p, linesNow(readFile(p.file), Number(p.line), 2)]).filter(([, n]) => n);
-  return [...q.map(([p, n]) => `${ind}lines now at ${placeAt(root, p)}:\n${n.replace(/^ {4}/gm, `${ind}  `)}`), fp.length > QUOTE_PLACES ? `${ind}(${fp.length - QUOTE_PLACES} more place(s) not quoted: Read them in their files)` : null].filter(Boolean);
+const placesNow = (root, places, readFile) => {
+  const fp = places.filter(p => p.file && p.line), q = fp.slice(0, QUOTE_PLACES).map(p => [p, linesNow(readFile(p.file), Number(p.line))]).filter(([, n]) => n);
+  return [...q.map(([p, n]) => `      lines now at ${placeAt(root, p)}:\n${n}`), fp.length > QUOTE_PLACES ? `      (${fp.length - QUOTE_PLACES} more place(s) not quoted: Read them in their files)` : null].filter(Boolean);
 };
 
-// ---------- doc-findings-view S5 (PLAN 4 "Curation", DEC-b-226 Q1 A, Q-b-111 Q2 A+C, Q3 A): the curation run of ONE file ----------
-// "Curate this file" (the Docs reader's head) sends ONE item down this same path: a Fix all directive whose one finding is the file's
-// curation row (id CUR-<hash of the path>). Its brief entry carries the file's section table (tokens, share, age, cold, never-move), every
-// finding with a place in the file (all its places, their lines now, capped) and the owner's rulings; the run drafts the file's whole
-// change, ONE result card applies it. No second runner, no second card kind: norn fix start, the tick, fixCards and Apply are Fix all's.
+// the owner's rulings on a curation (PLAN 4 "Curation", DEC-b-226 Q1 A, Q-b-111 Q2 A+C, Q3 A)
 export const CURATE_RULINGS = [
   'Q1 = A: draft ONE diff of this file (and the new home a move needs); the owner applies it on one card. Nothing changes before Apply.',
   'Q2 = A + C: text that leaves goes to an on-demand file beside it (docs/) with ONE pointer line left in its place, or to a nested CLAUDE.md in the folder it is about. A dated state report moves out whole; a rule said twice keeps ONE home; history lines go to a dated note. Rules, hard stops and safety text never move: a section marked "never move" is trimmed in place.',
   'Q3 = A: change only this file and the one new home it needs; never another of the owner\'s home files or Norn\'s prompts.'];
-export const curateId = file => `CUR-${createHash('sha1').update(fwd(file).toLowerCase()).digest('hex').slice(0, 10)}`;
-export const isCurate = id => String(id).startsWith('CUR-');
-/** why a scan row is curated only on the owner's own tap (Q3 A), or null (a project file): his home files, Norn's prompts and role files */
+/** why a scan row is curated only on the owner's own tap (Q3 A), or null (a project file): their home files, Norn's prompts and role files */
 export const curateGuard = r => (r.machine_only ? "the owner's own home file" : r.norn_file ? "one of Norn's prompts" : r.generated ? 'a file Norn generates (a role file)' : null);
-/** the curation row of one file, from the Docs reader's answer f (text, sections, measures, findings, load figures); keep(section, text) ->
- *  why it never moves (a hard-stop / safety section, a file read whole) or null. Stored in the findings file like any fixer row. */
-export function curateRow(f, { keep = () => null } = {}) {
+/** what the brief says of one file, from the Docs reader's answer f (text, sections, measures, findings, load figures) -> { file, why, days, sections,
+ *  findings }; keep(section, text) -> why it never moves (a hard-stop / safety section, a file read whole) or null. The tap writes it (writeCuration) */
+export function curationOf(f, { keep = () => null } = {}) {
   const lines = String(f.text ?? '').replace(/\r\n/g, '\n').split('\n'), m = new Map((f.measures?.sections || []).map(x => [x[0], x]));
   const tot = (f.sections || []).reduce((n, s) => n + (m.get(s.line)?.[1] || 0), 0);
   const sections = (f.sections || []).map(s => { const x = m.get(s.line);
     return { line: s.line, end: s.end, title: s.depth ? String(lines[s.line - 1] ?? '').replace(/^\s*#+\s*/, '').replace(/\s*#+\s*$/, '').trim() : '(before the first heading)', tokens: x?.[1] ?? null,
       share: x && tot ? Math.round((100 * x[1]) / tot) : null, age: x?.[2] ?? null, cold: x ? x[3] : null, keep: keep(s, f.text) || null }; });
   const findings = (f.findings || []).filter(x => x.id && x.places?.length).map(x => ({ id: x.id, why: x.why ?? x.surface ?? x.title ?? null, action: x.fix?.action ?? x.action ?? null, places: x.places }));
-  return { id: curateId(f.path), key: 'curate', places: [{ file: f.path, line: null }], action: 'draft ONE diff of this whole file by the owner\'s rulings below',
-    why: `Curate ${path.basename(fwd(f.path))}: ${f.tokens ? `~${f.tokens} tokens, ` : ''}${f.lines ?? lines.length} lines, ${sections.length} section(s), ${findings.length} finding(s)${Number.isFinite(f.loads_day) ? `, ${f.loads_day} loads a day (~${f.tokens_day ?? 0} tokens a day)` : ''}`,
-    curate: { days: f.measures?.days ?? null, sections, findings } };
+  return { file: fwd(f.path), days: f.measures?.days ?? null, sections, findings,
+    why: `${f.tokens ? `~${f.tokens} tokens, ` : ''}${f.lines ?? lines.length} lines, ${sections.length} section(s), ${findings.length} finding(s)${Number.isFinite(f.loads_day) ? `, ${f.loads_day} loads a day (~${f.tokens_day ?? 0} tokens a day)` : ''}` };
 }
-// the curation entry's own lines in the brief: the rulings, the section table, every finding with all its places and their lines now
-function curateLines(c, root, readFile) {
-  const sec = s => `    - L${s.line}-${s.end} "${s.title}" · ${s.tokens ?? '?'} tokens${s.share === null ? '' : ` · ${s.share}%`}${s.age === null ? '' : ` · ${s.age} d`} · ${s.cold === 1 ? 'cold' : s.cold === 0 ? 'warm' : 'not measurable'} · ${s.keep ? `NEVER MOVE (${s.keep}): trim in place` : 'may move'}`;
-  const fnd = x => [`    - ${x.id}: ${String(x.why ?? '').replace(/\s+/g, ' ').slice(0, 300)}${x.action ? ` fix: ${String(x.action).replace(/\s+/g, ' ').slice(0, 200)}` : ''}`, `      at: ${x.places.map(p => placeAt(root, p)).join(', ')}`, ...placesNow(root, x.places, readFile, '      ')];
-  return ['  the owner\'s rulings:', ...CURATE_RULINGS.map(r => `    - ${r}`),
-    `  sections (line · title · tokens · share · age · cold in ${c.days ?? '?'} days · move):`, ...c.sections.map(sec),
-    `  findings with a place in this file (${c.findings.length}), each with all its places:`, ...c.findings.flatMap(fnd),
-    '  Read the WHOLE file first. Your diff is its whole change: a moved block is removed here (one pointer line left) and added in its new home in the same answer (a new file: `--- /dev/null`, `+++ b/<path>`, one `@@ -0,0 +1,m @@` hunk); line this entry as ONE `- <id>: drafted` / `skipped: <why>`.'];
-}
-
-// doc-findings-view H6: a home move (homes.mjs rule-home-folder / note-on-demand: "move it to <path>") names its new home too, so the run
-// may write it and the card lists it: an existing file is added to, a new one created (`--- /dev/null`), a <placeholder> named by the run
-export const moveTarget = r => String(r.action ?? '').match(/\bmove it to `?([\w.<>-]+(?:\/[\w.<>-]+)*\.md)`?/)?.[1] ?? null;
-function moveLine(r, root, read) {
-  const to = moveTarget(r);
-  if (!to) return null;
-  if (/[<>]/.test(to)) return `  move to: ${to} (a new file: name it in place of the <...> part, then create it with --- /dev/null)`;
-  return `  move to: ${to} (${read(root ? path.join(root, to) : to) == null ? 'a new file: create it with --- /dev/null' : 'it exists: add to it'}; remove the moved lines from \`file:\` in the same answer)`;
-}
-/** the generated brief of one fixer run: the findings (id, file:line, fix sentence, patch, picked way, the exact lines now) and the answer format */
-export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', readFile = readOrNull }) {
-  const way = r => picks.find(q => r.key && (q.key === r.key || q.key.split('|')[0] === r.key))?.way ?? null;
+/** the generated brief of one curation run: the answer format, the owner's rulings, the section table, every finding with all its places and their lines now */
+export function curateBrief({ project, dir, dec, cur, root = '', readFile = readOrNull }) {
   const texts = new Map(), read = f => { if (!texts.has(f)) texts.set(f, readFile(f)); return texts.get(f); };
-  // the first place keeps the brief's `file: path:line` line (in-flight briefs parse the same); every other place is "also at", and named
-  const items = rows.map(r => {
-    const [p0, ...more] = r.places.filter(p => p.file || p.record), now = p0?.file && p0.line ? linesNow(read(p0.file), Number(p0.line)) : null;
-    return [`- id: ${r.id}`, `  file: ${p0?.file ? relTo(root, p0.file) : p0?.record ?? ''}${p0?.line ? `:${p0.line}` : ''}`, more.length ? `  also at: ${more.map(p => placeAt(root, p)).join(', ')}` : null, `  finding: ${String(r.why ?? r.title ?? '').replace(/\s+/g, ' ').slice(0, 400)}`,
-      r.action ? `  fix: ${String(r.action).replace(/\s+/g, ' ').slice(0, 300)}` : null, way(r) ? `  the owner picked: ${way(r)}` : null,
-      r.patch ? `  patch (ready):\n${String(r.patch).split('\n').map(l => `    ${l}`).join('\n')}` : null,
-      now ? `  lines now (the file as it is; quote context exactly from here):\n${now}` : null, moveLine(r, root, read), ...(r.curate ? curateLines(r.curate, root, read) : placesNow(root, more, read))].filter(Boolean).join('\n');
-  });
-  return [`# Fixer run - ${project}, ${dir} (approved by ${dec}): ${rows.length} finding(s)`, '',
-    'You are READ-ONLY: draft every change, edit nothing. The owner applies your hunks on one result card (nothing lands before he taps Apply).',
-    'Read each named file around its line, then write, as your FINAL message:',
-    '1. For each file you change, one heading `### `path/to/file:line` - medium - rewrite` and a ```diff block (unified: --- a/<path>, +++ b/<path>, @@ -l,n +l,m @@ hunks) with the exact new text; <path> = the file as the list names it.',
-    '   EXACT CONTEXT: every hunk carries 2-3 unchanged context lines before and after the change (fewer only at the start or end of the file); each context line and each `-` line is copied byte for byte from the file (its "lines now" below: same spelling, spaces, punctuation, never shortened); l = the number of the first context line, n = context + `-` lines, m = context + `+` lines. Every hunk is checked against the file as it is: one that does not apply as written shows as "does not apply" and its finding stays open. A line shown cut: Read it in the file and quote it whole; never skip a finding because a line is cut.',
-    '2. A list `## Findings` with ONE line per finding below: `- <id>: drafted` or `- <id>: skipped: <why>` (a your-call finding without a picked way, a fix you cannot make safely).',
-    `Keep every unrelated line as it is. Never touch a file the list does not name (a \`file:\`, an \`also at:\` or a \`move to:\` line names it${rows.some(r => r.curate) ? '; a curation entry may also create the one new home its move needs' : ''}).`, '', '## The findings', '', ...items, ''].join('\n');
+  const sec = s => `- L${s.line}-${s.end} "${s.title}" · ${s.tokens ?? '?'} tokens${s.share === null ? '' : ` · ${s.share}%`}${s.age === null ? '' : ` · ${s.age} d`} · ${s.cold === 1 ? 'cold' : s.cold === 0 ? 'warm' : 'not measurable'} · ${s.keep ? `NEVER MOVE (${s.keep}): trim in place` : 'may move'}`;
+  const fnd = x => [`- ${x.id}: ${String(x.why ?? '').replace(/\s+/g, ' ').slice(0, 300)}${x.action ? ` fix: ${String(x.action).replace(/\s+/g, ' ').slice(0, 200)}` : ''}`, `      at: ${x.places.map(p => placeAt(root, p)).join(', ')}`, ...placesNow(root, x.places, read)];
+  return [`# Curate ${relTo(root, cur.file)} - ${project}, ${dir} (approved by ${dec})`, '', cur.why, '',
+    'You are READ-ONLY: draft every change, edit nothing. The owner applies your hunks on one result card (nothing lands before Apply).',
+    'Read the WHOLE file first. Then write its whole change by the rulings below, as your FINAL message:',
+    '1. For each file you change, one heading `### `path/to/file:line` - medium - rewrite` and a ```diff block (unified: --- a/<path>, +++ b/<path>, @@ -l,n +l,m @@ hunks) with the exact new text; <path> = the file as this brief names it. A moved block is removed here (one pointer line left) and added in its new home in the same answer; a new file is `--- /dev/null`, `+++ b/<path>`, one `@@ -0,0 +1,m @@` hunk.',
+    '   EXACT CONTEXT: every hunk carries 2-3 unchanged context lines before and after the change (fewer only at the start or end of the file); each context line and each `-` line is copied byte for byte from the file (same spelling, spaces, punctuation, never shortened); l = the number of the first context line, n = context + `-` lines, m = context + `+` lines. Every hunk is checked against the file as it is: one that does not apply as written shows as "does not apply" and is not applied.',
+    '2. One last line: `Result: drafted`, or `Result: skipped: <why>` when no change is right or none can be made safely.',
+    'Keep every unrelated line as it is. Touch only this file and the one new home that a move needs.', '',
+    '## The owner\'s rulings', '', ...CURATE_RULINGS.map(r => `- ${r}`), '',
+    `## The sections (line · title · tokens · share · age · cold in ${cur.days ?? '?'} days · move)`, '', ...cur.sections.map(sec), '',
+    `## The findings with a place in this file (${cur.findings.length}), each with all its places`, '', ...cur.findings.flatMap(fnd), ''].join('\n');
 }
 
 // a new file (a curation's moved block, S5): `--- /dev/null`, one @@ -0,0 +1,m @@ of `+` lines; it applies only where no file is
@@ -173,124 +124,38 @@ export function hunkMisfit(patch, text) {
   return `line ${l + miss} is not as the hunk quotes it (the file: "${String(fl[l - 1 + miss] ?? '(end of file)').slice(0, 80)}")`;
 }
 
-/** a brief's rows back: [{ id, file, line }] (its `- id:` + `  file: path:line` lines) */
-export const briefRows = text => [...String(text ?? '').replace(/\r\n/g, '\n').matchAll(/^- id: (\S+)\n {2}file: (.+?)(?::(\d+))?$/gm)].map(m => ({ id: m[1], file: m[2], line: m[3] ? Number(m[3]) : null }));
-
-/** a fixer run's final message -> { hunks (parseAudit's, id = a hash of the patch; applies + why = checked against the file as it is now),
- *  status [{ id, state drafted|skipped|missing, why }], open (drafted ids whose hunk does not apply: they stay open), failed, fail (why) }
- *  readFile(file) -> its text or null; rows (briefRows) tie a finding to the hunks of its file */
-export function fixResult(text, ids, { readFile = readOrNull, rows = [] } = {}) {
-  const { hunks } = parseAudit(text), status = findingStatus(text, ids);
+/** a curation run's final message -> { hunks (parseAudit's, id = a hash of the patch; applies + why = checked against the file as it is now), state ready |
+ *  declined | failed, why (the reason it gives for no change, or why it failed; null when ready) }; readFile(file) -> its text or null.
+ *  A run that drafted nothing and says why declined (solve-shack RUN-180: "the move is unsafe"): the right answer, not a failure */
+export function fixResult(text, { readFile = readOrNull } = {}) {
   const texts = new Map(), read = f => { if (!texts.has(f)) texts.set(f, readFile(f)); return texts.get(f); };
-  const hs = hunks.map(h => {
-    const why = hunkMisfit(h.patch, read(h.file));
-    return { id: createHash('sha1').update(h.patch).digest('hex').slice(0, 12), file: h.file, line: h.line, count: h.count, patch: h.patch, applies: !why, why };
-  });
-  // a drafted finding stays open when its file has a hunk that does not apply and no applying hunk covers its line
-  const same = (a, b) => { const x = fwd(a).toLowerCase(), y = fwd(b).toLowerCase(); return x === y || x.endsWith('/' + y) || y.endsWith('/' + x); };
-  const covers = (h, line) => line && h.line <= line && line < h.line + Math.max(1, h.count);
-  const open = status.filter(s => s.state === 'drafted').map(s => s.id).filter(id => {
-    const r = rows.find(x => x.id === id), mine = r ? hs.filter(h => same(h.file, r.file)) : [];
-    return mine.some(h => !h.applies) && !mine.some(h => h.applies && covers(h, r.line));
-  });
-  // a run that drafted nothing and skipped EVERY finding with a reason declined them (solve-shack RUN-180: "the move is unsafe", "the
-  // brief forbids the new file"): the right answer, not a failure. 'no parsable hunk' is a run that meant to change code and gave none.
-  const n = hs.filter(h => h.applies).length, declined = !hs.length && status.length > 0 && status.every(s => s.state === 'skipped' && s.why);
-  return { hunks: hs, status, open, declined, failed: n === 0 && !declined, fail: declined ? null : !hs.length ? 'no parsable hunk' : n ? null : 'no hunk applies' };
+  const hunks = parseAudit(text).hunks.map(h => { const why = hunkMisfit(h.patch, read(h.file));
+    return { id: createHash('sha1').update(h.patch).digest('hex').slice(0, 12), file: h.file, line: h.line, patch: h.patch, applies: !why, why }; });
+  if (hunks.some(h => h.applies)) return { hunks, state: 'ready', why: null };
+  const said = [...String(text ?? '').matchAll(/^\W*Result\W*:\W*skipped\W*:[ \t]*(\S.*)$/gim)].at(-1)?.[1].trim();
+  return !hunks.length && said ? { hunks, state: 'declined', why: said } : { hunks, state: 'failed', why: hunks.length ? 'no hunk applies' : 'no parsable hunk' };
 }
 
-/** the answer's one line per finding: [{ id, state drafted|skipped|missing, why }] */
-export function findingStatus(text, ids) {
-  const t = String(text ?? '').replace(/\r\n/g, '\n');
-  return ids.map(id => {
-    const m = t.match(new RegExp(`^\\s*[-*]\\s*\`?${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`?\\s*:\\s*(drafted|skipped)\\b:?[ \\t]*(.*)$`, 'mi'));
-    return { id, state: m ? m[1].toLowerCase() : 'missing', why: m?.[2]?.trim() || null };
-  });
-}
-
-// ---------- declines: a finding the fixer skipped with a reason is not offered again until the finding or its file changes ----------
-// The fingerprint of a finding as briefed: its id, its fix sentence, its ready patch and the whole text of its file (not the "why":
-// an instructions row's why carries "loaded 2.1x a day", which moves daily). `norn fix start` writes one per id beside the brief.
-export const findingSig = (row, text) => createHash('sha1').update(JSON.stringify([row.id, row.action ?? null, row.patch ?? null, plain(text)])).digest('hex').slice(0, 12);
-export const sigsFile = brief => String(brief).replace(/\.brief\.md$/, '.sigs.json');
-const homeFile = r => r.places?.find(p => p.file)?.file ?? null;
-export const fixerSigs = (rows, readFile = readOrNull) => Object.fromEntries(rows.map(r => [r.id, findingSig(r, homeFile(r) ? readFile(homeFile(r)) : null)]));
-export const DECLINE_LANE = 'fixall-decline';
-/** the standing declines: Map id -> { run, why, sig, at } from every ended fixer run (oldest first; a later run's line replaces an earlier
- *  one, a later "drafted" ends it). A run without its sigs file has no fingerprint to hold a decline to: it declines nothing. */
-export function fixDeclines(items, { readNotes = readText, readBrief = readRunBrief, readSigs = r => readJsonS(sigsFile(r.data.brief)) } = {}) {
-  const out = new Map();
-  for (const r of Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.end && i.end.outcome !== 'crash' && i.state !== 'cancelled' && i.data.notes).sort(byCreated)) {
-    const sigs = readSigs(r) || {};
-    for (const s of findingStatus(readNotes(r.data.notes), briefIds(readBrief(r)))) {
-      if (s.state === 'drafted') out.delete(s.id);
-      else if (s.state === 'skipped' && s.why && sigs[s.id]) out.set(s.id, { run: r.id, why: s.why, sig: sigs[s.id], at: endEv(r)?.ts ?? r.updated });
-    }
-  }
-  return out;
-}
-/** the owner's word on declines (decisions on lane fixall-decline): Map id -> the newest { verdict accept|rescope, scope, dec } */
-export function declineVerdicts(items) {
-  const out = new Map();
-  for (const d of Object.values(items).filter(i => i.kind === 'decision' && i.state === 'in-force' && i.data?.lane === DECLINE_LANE).sort(byCreated)) out.set(d.data.finding, { verdict: d.data.verdict, scope: d.data.scope ?? null, dec: d.id });
-  return out;
-}
-/** the guard rows with the declines on them: an accepted decline closes its finding (the row leaves); a re-scope replaces the fix
- *  sentence (a new fingerprint: offered again); a standing decline whose fingerprint still matches marks the row declined { run, why }
- *  (Fix all no longer offers it). readFile(path) -> the file's text now. */
-export function markDeclines(rows, items, { readFile = readOrNull, declines = fixDeclines(items), verdicts = declineVerdicts(items) } = {}) {
-  return rows.filter(r => verdicts.get(r.id)?.verdict !== 'accept').map(r => {
-    const v = verdicts.get(r.id), x = v?.verdict === 'rescope' ? { ...r, action: v.scope, rescoped: v.dec } : r, d = declines.get(r.id);
-    return d && findingSig(x, homeFile(x) ? readFile(homeFile(x)) : null) === d.sig ? { ...x, declined: { run: d.run, why: d.why } } : x;
-  });
-}
-
-/** the rows of a fixer brief, kept by the dash when it sees the directive (the guard rows live only there: never a second scan) */
-export const findingsFile = (state, id) => path.join(fixerDir(state), `${id}.findings.json`);
-export const fixerRows = (rows, ids) => {
-  const want = new Set(ids);
-  return rows.filter(r => want.has(r.id)).map(r => ({ id: r.id, key: r.batch ?? `${r.type}|${r.kind ?? 'drafts'}`, places: r.places,
-    why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
-};
-/** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row). On
- *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it) */
-export async function writeFindings(state, id, rows) {
-  const f = findingsFile(state, id);
-  await atomicWriteAsync(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }), { dir: true });
-  return f;
-}
-/** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); -> the ids written */
-export async function keepFindings(state, items, rows) {
-  const wrote = [];
-  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings))) {
-    if (await fs.promises.access(findingsFile(state, d.id)).then(() => true, () => false)) continue;
-    const x = fixerRows(rows, d.data.findings);
-    if (!x.length) continue;
-    await writeFindings(state, d.id, x);
-    wrote.push(d.id);
-  }
-  return wrote;
-}
-// snapshot-aware (lib/fsnap.mjs): the Guard's GET primes each fixer run's brief and notes, so its cards and declines read no file sync
-const readText = f => { try { return snapText(f) ?? ''; } catch { return ''; /* unreadable (a folder, no access): read as an empty brief / notes, as a missing one */ } };
-export const readRunBrief = r => readText(r?.data?.brief);
+/** what the brief is written from, kept at the tap: <state>/fixer/<DIR>.curation.json. On fs.promises: the dashboard writes it (dash-speed S6: a
+ *  sync write blocked every request behind it) */
+export const curationFile = (state, id) => path.join(fixerDir(state), `${id}.curation.json`);
+export const writeCuration = (state, id, cur) => atomicWriteAsync(curationFile(state, id), JSON.stringify(cur), { dir: true });
 
 // a spawn stamp (5 min): two ticks do not spawn the same command twice before its run is recorded / its check has run -> true = spawn now
 function stampFree(stamp, now) {
   try { if (now - fs.statSync(stamp).mtimeMs < 5 * 60000) return false; } catch { /* no stamp */ }
   fs.mkdirSync(path.dirname(stamp), { recursive: true }); fs.writeFileSync(stamp, new Date(now).toISOString()); return true;
 }
-/** the tick (beside the merge queue): a detached `norn fix start DIR-n --queue` for each active fixall directive whose plan has a next
- *  batch and whose findings file exists; a start stamp (5 min) keeps two ticks from spawning twice before the queued run is recorded.
+/** the tick (beside the merge queue): a detached `norn fix start DIR-n --queue` for each curation whose run is to start (startsNow) and whose
+ *  curation file exists; a start stamp (5 min) keeps two ticks from spawning twice before the queued run is recorded.
  *  H6b: a detached `norn fix keep RUN-n` for each ended proposal / register run whose answer is not checked yet (unkept): its end step */
-// One fixer run per lane + stage (runs.mjs duplicateCheck): while any directive's fixer is queued / running, a start for another one is
+// One fixer run per lane + stage (runs.mjs duplicateCheck): while any directive's run is queued / running, a start for another one is
 // refused - the tick spawned that doomed start every pass, each leaving an orphan <DIR>-<stamp>.brief.md (solve-shack DIR-11: 6 briefs
 // while DIR-8's RUN-32 waited in the queue). It waits for the lane instead and says so.
 export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } = {}) {
   const out = [];
   const holder = Object.values(items).find(i => i.kind === 'run' && i.data?.lane === FIX_LANE && i.data?.stage === 'fixer' && LIVE.includes(i.state));
-  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall)) {
-    if (!fs.existsSync(findingsFile(state, d.id)) || !fixPlan(d, items, { readBrief: readRunBrief }).next) continue;
+  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.data?.curate && startsNow(i, items) && fs.existsSync(curationFile(state, i.id)))) {
     if (holder) { out.push(`fix: ${d.id} waits: fixer ${holder.id} is ${holder.state} (one fixer run at a time)`); continue; }
     if (!stampFree(path.join(fixerDir(state), `${d.id}.starting`), now)) continue;
     const r = spawnFn(process.execPath, [metaCmd, 'fix', 'start', d.id, '--queue', ...(p.file ? ['--project', p.file] : []), '--state', state]);
@@ -304,61 +169,38 @@ export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } 
   return out;
 }
 
-/** the result cards of a project: ONE per ended fixer run with no verdict yet. { run, directive, dec, curate (the curated file, S5, or null), notes, state ready|failed|declined, files
- *  [{ file, hunks [{ id, line, patch }] }], n (hunks), status (drafted / skipped / missing per id), ids, left, more (the rest: runs) } */
-// dash-speed S11f (RM-b-82): what the result cards read of the records and the fixer's files, once per fold (a write folds a new items
-// object, so the WeakMap never answers from before it): files (each fixer run's brief, sigs and notes: the dash's GET primes them) and
-// key (the Fix all directives and every item on a fixall lane - the plan, the runs, the verdicts - by version), so the dash walks every
-// item once per fold and the Inbox keeps its cards while the key and the files' stats stay. fixCardsBuilds counts the builds
-// (inbox-speed.test: a repeat GET makes none).
+// dash-speed S11f (RM-b-82): what the result cards read, once per fold (a write folds a new items object, so the WeakMap never answers from before
+// it): the curation orders, notes (their runs' answers) and key (the orders and every item on a fixall lane, by version), so the Inbox walks every item once per
+// fold and keeps its cards while the key and the files' stats stay. fixCardsBuilds counts the builds (inbox-speed.test: a repeat GET makes none).
 export const fixCardsBuilds = { n: 0 };
 const inputs = new WeakMap();
 export function fixInputs(items) {
   let x = inputs.get(items); if (x) return x;
-  const its = Object.values(items).filter(i => (i.kind === 'directive' && i.data?.fixall) || String(i.data?.lane ?? '').startsWith(FIX_LANE));
-  inputs.set(items, x = { files: its.filter(i => i.kind === 'run' && i.data.lane === FIX_LANE && i.data.brief).flatMap(r => [r.data.brief, sigsFile(r.data.brief), ...(r.data.notes ? [r.data.notes] : [])]),
-    key: its.map(i => `${i.id} ${i.state} ${i.updated} ${i.history?.length}`).join('|') });
+  const all = Object.values(items), orders = all.filter(i => i.kind === 'directive' && i.data?.curate), its = [...orders, ...all.filter(i => String(i.data?.lane ?? '').startsWith(FIX_LANE))];
+  inputs.set(items, x = { orders, notes: its.filter(i => i.kind === 'run' && i.data.stage === 'fixer' && i.data.notes).map(r => r.data.notes), key: its.map(i => `${i.id} ${i.state} ${i.updated} ${i.history?.length}`).join('|') });
   return x;
 }
-export function fixCards(items, { batch = 40, readNotes = readText, readBrief = readRunBrief, root = '', readFile = readOrNull } = {}) {
+// snapshot-aware (lib/fsnap.mjs)
+const readText = f => { try { return snapText(f) ?? ''; } catch { return ''; /* unreadable (a folder, no access): read as an empty brief / notes, as a missing one */ } };
+/** the result cards of a project: ONE per curation whose run ended with no verdict yet -> [{ run, directive, dec, curate (the file), created, notes, state
+ *  ready | declined | failed, why, files [{ file, hunks [{ id, line, patch, applies, why }], n (those that apply) }], n, bad }], the newest first */
+export function fixCards(items, { readNotes = readText, root = '', readFile = readOrNull } = {}) {
   fixCardsBuilds.n++;
-  const out = [], all = Object.values(items);
-  for (const d of all.filter(i => i.kind === 'directive' && i.data?.fixall)) {
-    const plan = fixPlan(d, items, { batch, readBrief });
-    for (const r of fixOrder(d, items).waiting) {
-      const bt = readBrief(r), ids = briefIds(bt), rows = briefRows(bt), files = new Map();
-      const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief lists it relative to the root
-      const res = fixResult(r.data.notes ? readNotes(r.data.notes) : '', ids, { rows, readFile: f => readFile(at(f)) });
-      for (const h of res.hunks) { if (!files.has(h.file)) files.set(h.file, []); files.get(h.file).push({ id: h.id, line: h.line, patch: h.patch, applies: h.applies, why: h.why }); }
-      out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: rows.find(x => isCurate(x.id))?.file ?? null, created: endEv(r)?.ts ?? r.updated, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null,
-        state: res.failed ? 'failed' : res.declined ? 'declined' : 'ready', fail: res.fail, files: [...files].map(([file, hunks]) => ({ file, hunks, n: hunks.filter(h => h.applies).length })),
-        n: res.hunks.filter(h => h.applies).length, bad: res.hunks.filter(h => !h.applies).length, open: res.open, status: res.status, ids,
-        left: plan.left.filter(x => !ids.includes(x)).length, more: plan.next || plan.live ? 0 : plan.more });
-    }
-  }
+  const at = f => (path.isAbsolute(f) || /^[A-Za-z]:[\\/]/.test(f) ? f : root ? path.join(root, f) : f);   // a hunk's file: the brief names it relative to the root
+  const out = [];
+  for (const d of fixInputs(items).orders) { const r = fixOrder(d, items).waiting; if (!r) continue;
+    const { hunks, state, why } = fixResult(r.data.notes ? readNotes(r.data.notes) : '', { readFile: f => readFile(at(f)) }), files = new Map(), ok = hs => hs.filter(h => h.applies).length;
+    for (const { file, ...h } of hunks) files.set(file, [...(files.get(file) ?? []), h]);
+    out.push({ run: r.id, directive: d.id, dec: d.data.fixall, curate: d.data.curate, created: endEv(r)?.ts ?? r.updated, notes: r.data.notes ?? null, state, why,
+      files: [...files].map(([file, hs]) => ({ file, hunks: hs, n: ok(hs) })), n: ok(hunks), bad: hunks.length - ok(hunks) }); }
   return out.sort((a, b) => String(b.created).localeCompare(String(a.created)));
 }
 
-/** where a Fix all order's fixer is: { at, run, fail? } - its live run (queued / running); else the card to decide, a ready one first ('card'), then a
- *  failed one with the reason that its card shows, then a declined one; else 'starting' (a next batch is approved) or 'done' */
-export function fixerAt(plan, cards, items) {
-  if (plan.live) return { at: items[plan.live].state === 'queued' ? 'queued' : 'running', run: plan.live };
-  const c = ['ready', 'failed', 'declined'].map(s => cards.find(x => x.state === s)).find(Boolean);
-  return c ? { at: c.state === 'ready' ? 'card' : c.state, run: c.run, ...(c.fail ? { fail: c.fail } : {}) } : { at: plan.next ? 'starting' : 'done', run: null };
-}
-
-/** a verdict's ids: { ids (resolved by it), open (back to the rest: a later batch) }; a failed card resolves nothing; a declined card
- *  resolves all (each decline stands on its finding: fixDeclines) */
-export const verdictIds = card => {
-  const open = card.state === 'failed' ? [...card.ids] : card.open || [];
-  return { ids: card.ids.filter(x => !open.includes(x)), open };
-};
-
 /** the text of a verdict's directive (the audit accept path: the check-in applies the hunks; Norn edits nothing), or null = nothing to apply */
 export function verdictText(card, { choice, skip = [] }) {
-  const files = card.files.filter(f => !skip.includes(f.file)).map(f => ({ ...f, hunks: f.hunks.filter(h => h.applies !== false) })).filter(f => f.hunks.length);
-  const n = files.reduce((a, f) => a + f.hunks.length, 0), bad = card.files.flatMap(f => f.hunks.filter(h => h.applies === false).map(h => `${f.file}:${h.line}`));
-  return choice !== 'apply' || !n ? null : `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.`;
+  const files = card.files.filter(f => !skip.includes(f.file)).map(f => ({ ...f, hunks: f.hunks.filter(h => h.applies) })).filter(f => f.hunks.length);
+  const n = files.reduce((a, f) => a + f.hunks.length, 0), bad = card.files.flatMap(f => f.hunks.filter(h => !h.applies).map(h => `${f.file}:${h.line}`));
+  return choice !== 'apply' || !n ? null : `Apply the fixer hunks of ${card.run} (${card.directive}, ${card.dec}: curate ${card.curate}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else.`;
 }
 
 // ---------- doc-findings-view H6 (PLAN-HOMES s.2 "Who creates rows", s.4 "How a guarantor is proposed"): proposals ----------
@@ -587,7 +429,7 @@ export function registerDraft({ files = [], reg = null, rules = [], known = {}, 
   for (const src of [...new Set(items.map(x => x.source))]) { const xs = items.filter(x => x.source === src); for (let i = 0; i < xs.length; i += batch) batches.push(xs.slice(i, i + batch)); }
   return { filled, items, batches, runs: batches.length, taken: [...taken] };
 }
-/** the generated brief of one register-draft run (one batch of one file): each sentence by `- id:` (briefIds reads the batch back) */
+/** the generated brief of one register-draft run (one batch of one file): each sentence by `- id:` */
 export function registerBrief({ project, items, known = {}, taken = [], run = 1, runs = 1, floor = null }) {
   const ids = GUARANTOR_KINDS.map(k => `  - ${k}: ${(known[k] || []).length ? known[k].join(', ') : '(none)'}`);
   return [`# Register draft - ${project}, run ${run} of ${runs}: ${items.length} sentence(s) of ${items[0]?.source ?? '-'}`, '',
@@ -686,7 +528,7 @@ export function applyRegisterDraft(projectDir, d, { dry = false } = {}) {
 export const PROPOSE_STAGE = 'guarantor', REGISTER_STAGE = 'register';
 export const jobFile = brief => String(brief).replace(/\.brief\.md$/, '.job.json');
 export const keepStamp = (state, run) => path.join(fixerDir(state), `${run}.keeping`);
-export const answerPrompt = brief => `Read ${fwd(brief)} (your brief: what to propose or class, the lines now and the answer format) and do exactly that. You are READ-ONLY; your FINAL message is the answer.`;
+export const answerPrompt = brief => `Read ${fwd(brief)} (your brief: the task, the lines now and the answer format) and do exactly that. You are READ-ONLY; your FINAL message is the answer.`;
 /** the docs class's pick held to the worker floor (floor.mjs): a Claude pick raised to it; a pick the floor cannot rank (codex, a typed
  *  executor, fake) runs on claude at the floor, since the brief tells the run it is held to the floor whatever model launched it. No floor: as routed */
 export function floorPick(pick, floor) {

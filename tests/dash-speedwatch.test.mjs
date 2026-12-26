@@ -16,7 +16,7 @@ import dc from 'node:diagnostics_channel';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { speedwatch, countsOf, cmdOf, leadOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
-import { causeOf, breachWords } from '../engine/lib/speedfix.mjs';
+import { causeOf, breachWords, foldSpeed } from '../engine/lib/speedfix.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inboxPanel } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
@@ -229,6 +229,17 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl; it
     const s2 = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual([s2.state, s2.worst.budget, s2.worst.value, s2.worst.worst], ['slow', '/api/lanes p95_ms', 900, 2300], 'a judged window over: slow again');
   } finally { await f.done(); }
+});
+
+test('a restart ends the breach of a route that has no budget row any more; the bench\'s and the parity check\'s stay open', async () => {
+  const file = path.join(mkTmp('speed-gone-'), 'dash-speed.jsonl'), at = '2026-12-01T10:00:00.000Z', row = (budget, route) => JSON.stringify({ ev: 'open', at, budget, route, value: 300, limit: 100, unit: 'ms', since: at });
+  fs.writeFileSync(file, [row('/api/gone p95_ms', '/api/gone'), row('/api/lanes p95_ms', '/api/lanes'), row('decay /api/gone', '/api/gone'), row('parity', null)].join('\n') + '\n');
+  const sw = speedwatch({ file, evalMs: 0 });
+  try {
+    await sw.ready; await sw.flushed();
+    assert.deepEqual(sw.breaches().map(b => b.budget), ['/api/lanes p95_ms', 'decay /api/gone', 'parity']);
+    assert.deepEqual([...foldSpeed(fs.readFileSync(file, 'utf8')).open.keys()], ['/api/lanes p95_ms', 'decay /api/gone', 'parity'], 'the file says so too: the check-in\'s digest reads it');
+  } finally { await sw.stop(); cleanTmp(); }
 });
 
 // S5 round 3: a breach that is no budget row (the store's parity): event() opens it and appends it, a second event keeps it open,

@@ -196,12 +196,12 @@ test('Spend page: the per-kind-of-work card (cost per finished task by class, by
   assert.match(html, /id="spend-class-model"[\s\S]*Fable 5\.1 1M/);
   assert.match(html, /id="spend-class-grid"[\s\S]*kestrel-implementer[\s\S]*medium/);
   assert.match(html, /id="spend-fable"[\s\S]*3 Fable runs/);
-  // META-TEND P6: on the shared widgets (bars), and a Slop chip in place on the class row a model advice is about
+  // META-TEND P6: on the shared widgets (bars), and a finding's chip in place on the class row a model advice is about
   assert.match(html, /<ol class="wbars" id="spend-class-kind">/);
   const cls = classes.byClass[0].class;
   const withAdv = renderTab('spend', { sub: 'work', parts: [{ ...p, advice: { cards: [{ id: cls, key: 'k1', severity: 'medium', title: 'on a top model at xhigh' }] } }] }, { project: 'x', now: NOW });
   assert.match(withAdv, /id="spend-class-kind"[^]*?<\/li>/);
-  assert.match(withAdv.match(/id="spend-class-kind"[^]*?<\/li>/)[0], /gchip" data-go="spend" data-gosub="advice"[^>]*><span class="chip warn">1 Slop finding/);
+  assert.match(withAdv.match(/id="spend-class-kind"[^]*?<\/li>/)[0], /gchip" data-go="spend" data-gosub="advice"[^>]*><span class="chip warn">1 finding</);
   assert.match(html, /inferred/, 'the inferred rows are marked');
 });
 

@@ -34,20 +34,19 @@ test('the rule: an order is over once its expiry passed or every lane it was giv
   assert.deepEqual([ordersInForce(undefined, NOW), ordersOver(null, NOW).size], [[], 0]);
 });
 
-// A Fix all (data.fixall = its decision) asks for no more than the fixer runs the owner's taps approved. On 2026-12-23 6 of the 18 orders "in force"
-// of one project were Fix alls whose runs had ended and been decided up to five weeks before: some of their findings had gone to no run, so no tap
-// had given the last verdict that closes the record.
-test('a Fix all is over once the fixer runs its taps approved have ended and each result has its verdict; one more approved run and it binds again', () => {
+// An order whose change a read-only run drafts (data.fixall = the decision of the tap: "Curate this file", and Fix all before it) asks for no more than
+// that run and a verdict on it. On 2026-12-23 6 of the 18 orders "in force" of one project were Fix alls whose runs had ended and been decided up to five
+// weeks before, and nothing had closed their records.
+test('an order for a drafted change is over once its run has done its work and its result has a verdict; another run of it and it binds again', () => {
   const dec = (id, data) => ({ id, kind: 'decision', state: 'in-force', created: '2026-12-01T00:00:00Z', data });
-  const order = (n, runs, ...rest) => [dir(`DIR-${n}`, { fixall: `DEC-${n}`, findings: ['F-1', 'F-2'] }), dec(`DEC-${n}`, { lane: 'fixall', runs }), ...rest];
+  const order = (n, ...rest) => [dir(`DIR-${n}`, { fixall: `DEC-${n}`, curate: 'CLAUDE.md' }), dec(`DEC-${n}`, { lane: 'fixall' }), ...rest];
   const run = (n, end = { outcome: 'done' }) => ({ id: `RUN-${n}`, kind: 'run', state: end ? 'exited' : 'running', created: '2026-12-01T01:00:00Z', ...(end ? { end } : {}), data: { lane: 'fixall', brief: `C:\\s\\fixer\\DIR-${n}-20261201T010000.brief.md` } });
   const said = n => dec(`DEC-${n}0`, { lane: 'fixall-result', directive: `DIR-${n}`, run: `RUN-${n}`, choice: 'discard', ids: ['F-1'] });
-  const items = fold(...order(1, 1), ...order(2, 1, run(2, null)), ...order(3, 1, run(3)), ...order(4, 1, run(4), said(4)), ...order(5, 2, run(5), said(5)), ...order(6, 1, run(6, { outcome: 'crash' }), said(6)),
-    ...order(8, 1, { ...run(8, null), state: 'lost' }));
+  const items = fold(...order(1), ...order(2, run(2, null)), ...order(3, run(3)), ...order(4, run(4), said(4)), ...order(6, run(6, { outcome: 'crash' }), said(6)), ...order(8, { ...run(8, null), state: 'lost' }));
   assert.deepEqual(whys(items), [['DIR-4', 'its fixer runs are done, their results decided']],
-    'binds: no run yet, a run at work, a result that waits on its card, a second approved run to come, a crash (the tick starts it again), a lost run (it may come back)');
-  items['DEC-7'] = dec('DEC-7', { lane: 'fixall', rest_of: 'DIR-4', runs: 1 });
-  assert.equal(ordersOver(items, NOW).size, 0, 'the owner sends the fixer for the rest');
+    'binds: no run yet, a run at work, a result that waits on its card, a crash (the tick starts it again), a lost run (it may come back)');
+  items['RUN-9'] = { ...run(4, null), id: 'RUN-9', created: '2026-12-02T01:00:00Z' };
+  assert.equal(ordersOver(items, NOW).size, 0, 'one more run of it is at work');
 });
 
 // an order that ended at 2026-11-27T00:00Z was over on the evening of the 26th in Chicago, and read "ran out 2026-11-27"
@@ -79,9 +78,9 @@ test('an order given to a lane that had ended binds until somebody closes it: th
 });
 
 // DIR-44 ran out six days after it was given and read "stood 34 d", a day more every day (23 December)
-test('how long an order stood in force ends with its own end: the expiry, the last archive of its lanes, the last verdict of a Fix all; whoever closes it later changes nothing', () => {
+test('how long an order stood in force ends with its own end: the expiry, the last archive of its lanes, the last verdict on a drafted change; whoever closes it later changes nothing', () => {
   const at = d => `2026-12-${d}T12:00:00Z`, closed = (day, d) => ({ ...d, state: 'revoked', history: [{ ev: 'create', ts: d.created }, { ev: 'revoke', ts: at(day) }] });
-  const fixer = (n, ...ends) => [dir(`DIR-${n}`, { fixall: `DEC-${n}` }), { id: `DEC-${n}`, kind: 'decision', state: 'in-force', created: at('01'), data: { lane: 'fixall', runs: ends.length } },
+  const fixer = (n, ...ends) => [dir(`DIR-${n}`, { fixall: `DEC-${n}` }), { id: `DEC-${n}`, kind: 'decision', state: 'in-force', created: at('01'), data: { lane: 'fixall' } },
     ...ends.flatMap(([ran, said], k) => [{ id: `RUN-${n}${k}`, kind: 'run', state: said ? 'exited' : 'killed', created: at('02'), ...(said ? { end: { outcome: 'done' } } : {}), history: [{ ev: said ? 'end' : 'kill', ts: at(ran) }], data: { lane: 'fixall', brief: `DIR-${n}-${k}.brief.md` } },
       ...(said ? [{ id: `DEC-${n}${k}`, kind: 'decision', state: 'in-force', created: at(said), data: { lane: 'fixall-result', directive: `DIR-${n}`, run: `RUN-${n}${k}` } }] : [])])];
   const items = fold(dir('DIR-1'), dir('DIR-2', { expires_utc: at('07') }), lane('L:x', 'archived', at('01'), at('04')), lane('L:y', 'archived', at('01'), at('09')), dir('DIR-3', { scope: ['x', 'y'] }),

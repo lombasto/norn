@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { workOf, gatherIntents, briefIntent } from '../engine/lib/intents.mjs';
+import { workOf, gatherIntents, briefIntent, briefFacts } from '../engine/lib/intents.mjs';
 import { record, loadShared } from '../engine/lib/records.mjs';
 import { relayPass } from '../engine/lib/sync.mjs';
 import { overlapOf, wholeRepo, scopeOf, whyOf, collisions } from '../engine/lib/collide.mjs';
@@ -48,6 +48,15 @@ test('Scope: none claims no path', () => {
   assert.deepEqual(a.scope, []); assert.equal(a.none, true); assert.equal(a.scope_why, undefined); assert.equal(wholeRepo(a), false);
   assert.deepEqual(scopeOf(a), []);
   assert.equal(overlapOf(a, claim('b', 'src/x.mjs')), null);
+});
+
+test('a chop holds what it has changed, not the whole tree it may cut in: beside it any other run can start', () => {
+  const a = claim('a', '**\nChop: the old meter', { touched: ['lib/meter.mjs'] }), why = 'a chop\'s Scope is where it may cut, not what it holds';
+  assert.deepEqual([a.scope, a.none, a.scope_why, scopeOf(a)], [[], true, why, ['lib/meter.mjs']]);
+  assert.equal(overlapOf(claim('b', 'src/x.mjs'), a), null);
+  assert.deepEqual(overlapOf(claim('b', 'lib/**'), a), { kind: 'scope', what: ['lib/meter.mjs'] });
+  const f = path.join(t, 'chop.md'); fs.writeFileSync(f, '# chop\nScope: **\nChop: the old meter\nTests: t\nDone: d\n');
+  assert.deepEqual([briefFacts(f).scope, briefFacts(f).why], [null, why], 'the judge of one home reads it the same way: changed files only');
 });
 
 // collide-scope S1 (COL-b-804): a lane keeps one deliverable across its stages; a later stage's `done` names its own run. The unlanded

@@ -67,22 +67,25 @@ function itemEvents(state) {
 }
 // the work claim's reading: this home's own item file only (a claim listing another home's items would meet that home's claims by item: workOf)
 const ownItemEvents = state => readEvents(recordsFile(state, 'item'));
+/** a brief's Scope line as the judge and a claim read it. A chop's (slop/chop.mjs) says where the run may cut, the whole project: it holds
+ *  what the run has changed, never all that it may change, or one chop would keep every other run waiting */
+const scopeOfBrief = r => (r.chop ? { scope: null, none: false, paths: [], why: 'a chop\'s Scope is where it may cut, not what it holds' } : readScope(r.scope));
 /** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope = the path tokens of its brief's
- *  Scope: line (readScope paths; no line = the whole repo; `Scope: none`, or words with no path token = none: true, no path), items = the open roadmap items linking its lane in this home's own item file (ownItemEvents,
+ *  Scope: line (scopeOfBrief paths; no line = the whole repo; `Scope: none`, a chop, or words with no path token = none: true, no path), items = the open roadmap items linking its lane in this home's own item file (ownItemEvents,
  *  not the judge's shared fold: a claim that listed another home's items would meet that home's claims on them by item, claims.mjs hitsOf,
  *  a hold between homes).
  *  ttlMs: touched may be up to ttlMs old for an unchanged HEAD (the queue walk's pre-check; a start reads it fresh) */
 export function workOf(o, home, project, { ttlMs = 0 } = {}) {
   const f = worktreeFacts(o.worktree, { ttlMs, commits: false }), br = f?.branch, touched = f?.touched ?? [];
-  let words = [], s = { paths: [], none: false };
-  try { words = parseReady(fs.readFileSync(o.brief, 'utf8')).scope; s = readScope(words); } catch { /* no brief file: the whole repo */ }
+  let r = { scope: [] }, s = { paths: [], none: false };
+  try { r = parseReady(fs.readFileSync(o.brief, 'utf8')); s = scopeOfBrief(r); } catch { /* no brief file: the whole repo */ }
   // RM-a-109: a Scope line of prose alone ("(notes and evidence only)") read as the whole repo and held every run of another home; it
   // declares a line, so it claims its touched files only, like none, and says so for the hold's reader. No guess of paths from the prose.
   // Decided here, not in readScope: the territory judge keeps reading such a line as UNREADABLE (scope null), not as "writes nothing"
-  const prose = !s.none && words.length > 0 && !s.paths.length;
+  const prose = !s.none && r.scope.length > 0 && !s.paths.length;
   const items = laneItems(ownItemEvents(o.state), [`lane:${home}/${o.lane}`, `lane:${o.lane}`]);
   return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none || prose ? { none: true } : {}),
-    ...(prose ? { scope_why: 'Scope line names no path: touched files only' } : {}), touched, run: o.resumeOf ?? null };
+    ...(prose ? { scope_why: r.chop ? s.why : 'Scope line names no path: touched files only' } : {}), touched, run: o.resumeOf ?? null };
 }
 
 // ---------- the intent of a brief ----------
@@ -97,7 +100,7 @@ export function briefFacts(file) {
   let text = null;
   try { text = file ? fs.readFileSync(file, 'utf8') : null; } catch { /* a brief that is gone: nothing declared */ }
   if (text == null) return { scope: null, why: 'no brief file', exclusive: [], tests: null, done: null, items: [], names: {} };
-  const r = parseReady(text), s = readScope(r.scope);
+  const r = parseReady(text), s = scopeOfBrief(r);
   return { scope: s.scope, why: s.why ?? null, exclusive: r.exclusive, tests: r.tests, done: r.done, items: ids(heading(text), new RegExp(`\\b${NID('RM')}\\b`, 'g')), names: namesOf(text, r.builds_on) };
 }
 const RUN_RE = () => new RegExp(`^${NID('RUN')}$`), DLV_RE = () => new RegExp(`^${NID('DLV')}$`);

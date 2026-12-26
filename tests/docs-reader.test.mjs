@@ -117,11 +117,11 @@ test('the reader numbers every line once in both modes; bands alternate at headi
 const FILE = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 1234, loads_day: 12, lines: 7, text: '# Rules\n\nNever push to main.\n\nRun the tests.\n\nEnd.',
   ages: [[2, 2], [70, 1], [null, 4]], sections: [{ line: 1, end: 7, depth: 1 }],
   paras: [{ anchor: 'p1', line: 1, end: 1, age_days: 2, changed: '2026-11-12T00:00:00Z' }, { anchor: 'p3', line: 3, end: 3, age_days: 70, stale: true, changed: '2026-09-01T00:00:00Z' }, { anchor: 'p5', line: 5, end: 5 }, { anchor: 'p7', line: 7, end: 7 }],
-  findings: [{ id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook', kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } },
-    { id: 'A-3', check: 15, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'low', surface: 'dated-model phrases', why: 'names a dated model', fix: { action: 'drop the date', kind: 'drafts' } },
-    { id: 'A-9', check: 16, places: [{ file: 'C:/r/CLAUDE.md', line: null }], severity: 'low', surface: 'history in an always-loaded file', why: 'history in an always-loaded file', fix: { action: 'move it', kind: 'drafts', tier: 'flag' } }] };
+  findings: [{ id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook' } },
+    { id: 'A-3', check: 15, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'low', surface: 'dated-model phrases', why: 'names a dated model', fix: { action: 'drop the date' } },
+    { id: 'A-9', check: 16, places: [{ file: 'C:/r/CLAUDE.md', line: null }], severity: 'low', surface: 'history in an always-loaded file', why: 'history in an always-loaded file', fix: { action: 'move it', tier: 'flag' } }] };
 
-test('the Docs page: the grouped list beside the reader; line numbers in the gutter, a line\'s findings one gutter marker whose popover names each rule and sends it to the fixer', () => {
+test('the Docs page: the grouped list beside the reader; line numbers in the gutter, a line\'s findings one gutter marker whose popover names each rule and its fix', () => {
   const l = docsList({ v: view(), docs: DOCS });
   const base = { project: 'kestrel', ...l, pending: false, sig: 's', limit: 40, file: 's1', picked: false, doc: FILE, parts_loading: false };
   const html = renderTab('docs', base, { project: 'kestrel' });
@@ -133,9 +133,6 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /<div class="dgut band0"><span class="dl" data-f="A-1 A-3"><details class="dmark" data-pop="3"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b><\/button> <span class="small mute">check 14<\/span>\s*<div class="dplaces small"><button class="lnk dplace" data-act="doc-place" data-pin="A-1" data-line="3"[^>]*>L3<\/button><\/div>[^]*a never line nothing enforces[^]*Fix:<\/span> <span class="prose pinline">bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
   assert.match(html, /id="docl-3"[^>]*>3<\/span><\/span><\/div><div class="dtext"><p>Never push to main\.<\/p>\s*<\/div><\/div>/, 'the text itself carries no line number and no finding');
   assert.doesNotMatch(html, /<aside class="docfind">|class="small mute">L\d/, 'nothing inline any more');
-  assert.match(html, /data-act="doc-fix" data-id="A-1" data-way="Bind it with a hook or gate"[^]*data-act="doc-fix" data-id="A-1" data-way="Accept it as prose"/, 'your call: one button per way');
-  assert.match(html, /data-act="doc-fix" data-id="A-3"[^>]*>Send to the fixer</, 'a drafts finding: one button');
-  assert.doesNotMatch(html, /data-act="doc-fix" data-id="A-9"/, 'a finding outside the project (tier flag) has no button');
   assert.match(html, /id="ins-strip"[^]*loaded whole by every session: ~12 loads a day/, 'bug 4: an always-loaded file is read on every load');
   assert.doesNotMatch(html, /read 0x/);
   assert.match(html, /id="doc-file-findings"[^]*history in an always-loaded file/, 'a finding with no line: about the whole file');
@@ -262,7 +259,7 @@ test('S5: "Curate this file" in the head; Norn\'s prompts and home files say so 
   const head = doc => (renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: doc.key, picked: true, doc, parts_loading: false }, { project: 'kestrel' })
     .match(/<div class="dochd" id="doc-head">[^]*?<\/div>/)?.[0] ?? '');
   const own = head({ ...SECT, id: 's1' });
-  assert.match(own, /<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="s1" title="a read-only fixer run drafts this file[^"]*whole change by your rulings; you apply or discard its one card in Slop">Curate this file<\/button><\/div>$/);
+  assert.match(own, /<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="s1" title="a read-only run drafts this file[^"]*whole change by your rulings; you apply or discard its one card in the Inbox">Curate this file<\/button><\/div>$/);
   assert.match(head({ ...SECT, key: 'doc-0' }), /data-act="doc-curate" data-file="doc-0"/, 'a project doc');
   assert.deepEqual([1, 2, 1200].map(lines => head({ ...SECT, lines }).match(/[\d,]+ lines?\b/)?.[0]), ['1 line', '2 lines', '1,200 lines']);
   for (const [flag, says] of [['norn_file', "one of Norn's prompts"], ['machine_only', 'your own home file'], ['generated', 'a role file Norn generates']]) {

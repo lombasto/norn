@@ -127,7 +127,7 @@ const mergeCheck = (texts, corpus, lang) => Object.entries(texts).flatMap(([file
     // the file as a whole first (its id hashes the file alone), then each clone line, then each file it copies
     places: [placeOf(file), ...c.clones.slice(0, 10).map(x => placeOf(file, x.line, null, 'clone')), ...[...new Set(c.clones.map(x => x.with))].filter(w => w !== 'itself').map(w => placeOf(w, null, null, 'copied'))],
     why: `${c.pct}% of its tokens are in a 50-token run that is repeated (limit ${COPY_PCT}%)`, source: 'owner DIR-19 + DIR-47 (lean tests); jscpd min-tokens 50',
-    fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
+    fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } })] : [];
 });
 
 /** o: { env, out, err, where(flags) -> { project, state }, build (codegraph.mjs builtGraphAt) } */
@@ -335,7 +335,7 @@ export const testsFiles = (state, sub = null) => [...['git-history.json', 'advis
 /** which suite the project folder holds ('node:test' | 'pytest' | false = neither; null = no project folder), off the sync path */
 export const suiteOf = project => (project?.root ? fs.promises.access(path.join(projectHome(project), 'tests')).then(() => suiteKind(projectHome(project)) ?? false, () => false) : Promise.resolve(null));
 /** the Tests tab's summary: small files only; a missing file = null (not there yet). suite = suiteOf's answer; index = the index's counts
- *  { tests, test_files }, for all three views. guardview reads advisories from it (the merge check's findings are Slop rows) */
+ *  { tests, test_files }, for all three views. The header's Health colour reads advisories from it (pagechips.mjs) */
 export function testsView(state, suite = null) {
   const t = read(state, TIMES_FILE);
   return { suite, git: read(state, 'git-history.json'), index: t?.test_files ? { tests: t.tests, test_files: t.test_files } : null, advisories: read(state, 'advisories.json'), commands: { history: 'norn tests history', for: 'norn tests for' } };

@@ -136,7 +136,7 @@ const settle = async state => {   // the fake check-in a full pass started
 const CAN_WAIT_ORDER = 'derelicts prs fix slop models tests speed code bench branches clean overlap deploy prq paths plans lanes collide fold savings prune';
 
 // F45: a lap happens even when its job did not run. Trace the actual calls as well, including which side of the lock they ran on.
-const FULL_PASS = 'pause fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches clean routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller views rest savings prune notices';
+const FULL_PASS = 'pause growth fill remind lock lost orphans derelicts guard claims mergeq prs fix slop models tests speed code bench branches clean routine overlap latch deploy questions prq automerge asks paths plans lanes collide fold refill stuck status controller views rest savings prune notices';
 const UPKEEP = 'derelicts mergeq slop models tests speed branches clean controller prune:unlocked';
 for (const [mode, calls] of [['normal', UPKEEP], ['paused', ''], ['dry', 'mergeq speed controller'], ['skipped', 'mergeq controller'], ['failure', UPKEEP]]) {
   test(`maintenance trace: ${mode} pass`, t => {

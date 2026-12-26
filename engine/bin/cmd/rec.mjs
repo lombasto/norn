@@ -62,7 +62,7 @@ const FLAGS = {
 
 export const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|seen|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
 
-// META-UX-BUILD S7: `rec show` without --full - a long id list (a Fix all directive holds hundreds) = its first ids + a count, a long
+// META-UX-BUILD S7: `rec show` without --full - a long id list = its first ids + a count, a long
 // text = its head + a count; a check-in reads what the record is, never the whole list
 const SHOW_IDS = 5, SHOW_CHARS = 400;
 

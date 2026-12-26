@@ -24,12 +24,13 @@ const clean = (html, where) => {
 test('Health states: each Health page its own state, the worst one dots More (shell.mjs); unknown = neutral', () => {
   // Health: each page its own state, the destination the worst; unknown = neutral
   assert.deepEqual(healthStates({}), { spend: null, slop: null, tests: null, context: null });
-  const h = healthStates({ usage: { guard: 'ok' }, rows: [{ type: 'tests', severity: 'low' }, { type: 'memory', severity: 'medium' }] });
+  const h = healthStates({ usage: { guard: 'ok' }, head: { growth: { net: 3000, limit: 3000 }, warn: { tests: false, context: true } } });
   assert.deepEqual(h, { spend: 'ok', slop: 'ok', tests: 'ok', context: 'warn' });
   assert.equal(worstState(h), 'warn'); assert.equal(worstState({ a: 'ok', b: 'bad', c: 'warn' }), 'bad'); assert.equal(worstState({ a: null }), null);
   assert.equal(healthStates({ usage: { guard: 'ok', rateOK: false } }).spend, 'bad'); assert.equal(healthStates({ usage: { guard: 'STOP' } }).spend, 'bad');
   assert.equal(healthStates({ usage: { guard: 'ok', billing: { type: 'api' } } }).spend, null, 'API billing: no weekly guard to colour');
-  assert.equal(healthStates({ rows: [{ type: 'code', severity: 'high' }] }).slop, 'warn');
+  const slop = (net, limit) => healthStates({ head: { growth: { net, limit }, warn: { tests: null, context: null } } });
+  assert.deepEqual([slop(3001, 3000).slop, slop(9000, 0).slop, slop(null, 3000).slop, slop(1, 3000).tests], ['warn', null, null, null], 'over the weekly limit; no limit, no count, a view that could not be read: neutral');
 });
 
 test('every tab renders with fixture state: ids from records / runs / transcripts, no undefined / NaN', async () => {

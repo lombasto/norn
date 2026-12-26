@@ -90,7 +90,7 @@ test('testsLoad: the summary, the open view\'s part (Suite: cap, sort, filter) a
   assert.deepEqual(asked, ['/api/tests?project=kestrel', '/api/tests?project=kestrel&part=suite&limit=40&sort=longest&q=alpha', `/api/tests?project=kestrel&part=case&case=${encodeURIComponent(A)}`]);
   assert.deepEqual([d.sub, d.case_id, d.case.id, d.list.total], ['suite', A, A, 50]);
   asked.length = 0;
-  await testsLoad('kestrel', get, { sub: 'impact', batch: 'lane:x' });
+  await testsLoad('kestrel', get, { sub: 'impact', testsPick: 'lane:x' });
   assert.deepEqual(asked, ['/api/tests?project=kestrel', '/api/tests?project=kestrel&part=impact&lane=x']);
 });
 

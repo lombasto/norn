@@ -3,7 +3,7 @@
 // edited by hand: Slop > Rules says so on the rule's row, Accept records the difference as one decision. A row opens its history - each
 // decision in order, who, before, after, why - and Undo writes the earlier state as a new decision through the switch's writer (overridePlan).
 // The first run records the files as found (one decision). The shared dash fixture; the page row is a render, the 390 px row a page (CI).
-// reads: engine/dash/routes/slop.mjs, engine/dash/routes/guarantor.mjs, engine/dash/guardparts.mjs
+// reads: engine/dash/routes/slop.mjs, engine/dash/routes/guarantor.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +16,6 @@ import { registerFile } from '../engine/lib/slop/register.mjs';
 import { guarantorAnswer, proposalFile } from '../engine/lib/fixer.mjs';
 import { writtenFile } from '../engine/lib/slop/rulestore.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { SUB_CAP } from '../engine/dash/subviews.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -31,7 +30,7 @@ async function withStore(fn) {
   try { fs.cpSync(path.join(PROJ, 'rules'), path.join(f.pa.project_dir, 'rules'), { recursive: true }); return await fn(f, f.pa.project_dir); }
   finally { await f.done(); }
 }
-const rulesPart = async f => { const r = await f.get('/api/guard?project=kestrel&part=rules'); assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data.rules; };
+const rulesPart = async f => { const r = await f.get('/api/slop?project=kestrel&part=rules'); assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data.rules; };
 const hist = (part, id) => part.files.history[id];
 const act = (f, body) => f.post('/api/slop/rules', { project: 'kestrel', why: 'the owner says so', ...body });
 
@@ -147,12 +146,12 @@ test('S3 row 4: a P- file replaced by a second proposal keeps its earlier text i
 }));
 
 // the page: the notice with its Accept, a row's history with its Undo, the one Record as found before the first run (data-act slop-store)
-const tablePart = files => ({ ledger: null, rows: [], n: 0, linters: null, table: [
+const tablePart = files => ({ ledger: null, linters: null, table: [
   { id: 'K11', title: 'a new compatibility shim', kind: 'pattern', source: 'built-in', level: 'WARN', base: 'BLOCK', state: 'on', here: 'WARN', patch: ['level'], params: [], pr: 'BLOCK', holds: 'this machine', levels: 'BLOCK built-in, WARN here, BLOCK on the PR job', found: 0, waivers: 0 }],
   files: { ...files, edited: files.notices.length ? { K11: { file: 'overrides.json', at: '2026-12-06T02:10:00Z' } } : {}, made: { K11: 'DEC-b-351' },
     history: { K11: [{ dec: 'DEC-b-400', at: '2026-12-06T03:00:00Z', by: 'dashboard', what: 'found', from: 'no patch', to: '{"level":"WARN"}', why: 'first run', cite: 'DEC-b-351', undo: false },
       { dec: 'DEC-b-401', at: '2026-12-06T11:00:00Z', by: 'controller', what: 'change', from: '{"level":"WARN"}', to: 'no patch', why: 'back', undo: true }] } } });
-const page = files => renderTab('slop', { project: 'kestrel', counts: {}, labels: {}, sub: 'rules', limit: SUB_CAP, rules: tablePart(files), parts_loading: false }, { project: 'kestrel' });
+const page = files => renderTab('slop', { project: 'kestrel', slop: true, sub: 'rules', rules: tablePart(files) }, { project: 'kestrel' });
 
 test('S3 page: a row says it was edited by hand (Accept), opens its history (Undo on a change), and Record as found comes before the first run', async () => {
   const F = { recorded: true, notices: [{ file: 'overrides.json', at: '2026-12-06T02:10:00Z', rules: ['K11'] }, { file: 'P-old.json', at: '2026-12-06T02:10:00Z', rules: ['P-old'] }] }, html = page(F), k11 = html.slice(html.indexOf('id="slop-rule-K11"'));

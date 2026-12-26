@@ -1,6 +1,6 @@
 // The Tests page's routes (PLAN-W9 3.4, stage D7): GET /api/tests - the summary (the tests view and the open Inbox questions the test
 // machinery raised) or one sub-view's part (suite, impact of a lane's changed files, run time with the worker runs' wall / test
-// split). The tests view with its stored advisories (testedView) is written here; the Guard reads
+// split). The tests view with its stored advisories (testedView) is written here; the Slop header part reads
 // it through cx.use('tests'). server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import { execFile } from 'node:child_process';
 import { runSpeedA, isWorker } from '../../lib/speed.mjs';
@@ -61,6 +61,6 @@ export default cx => {
     routes: {
       'GET /api/tests': ({ url }) => testsAt(one(url), url),   // META-TEND TESTS; TESTS-RUNTIME: the summary or one sub-view's part
     },
-    share: { testedView },   // the Guard's tests part (slop.mjs)
+    share: { testedView },   // the Tests colour of the header (slop.mjs)
   };
 };

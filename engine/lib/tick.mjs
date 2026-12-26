@@ -46,7 +46,7 @@ import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, mergeNotices, deliverableConfig } from './deliverables.mjs';
 import { openDlvRuns } from './dlvmerge.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
-import { tickSlop } from './slop/daily.mjs';
+import { tickSlop, tickGrowth } from './slop/daily.mjs';
 import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickBench } from './dashbench.mjs';
@@ -703,6 +703,8 @@ function tickPass(o, g = {}) {
   ph.lap('pause');
   // rate-override S1: an ended rate hold lift (STATUS already ignores it) leaves the machine's folder; before the fill, as the pause exit
   try { const l = dropEnded(state, o.now ? o.now().getTime() : Date.now()); if (l) tickLog(state, `${tag}: rate hold lift${l.by ? ` by ${l.by} until ${l.until}` : ' (no until)'} ended - ${l.file} deleted`); } catch (e) { tickLog(state, `${tag}: rate lift: ${e.message}`); }
+  if (!o.dry) try { const w = tickGrowth(p, state, o.now ? { now: o.now().getTime() } : {}); if (w) tickLog(state, `${tag}: ${w}`); } catch (e) { tickLog(state, `${tag}: growth: ${e.message}`); }   // before the fill, which holds new code over the limit
+  ph.lap('growth');
   fillStep(state, tag);   // tick-speed S1: before the tick lock (a due not_before or a freed slot, META-GT12)
   ph.lap('fill');
   // controller-window H4: a due reminder of the chat gets its one fire event (chatevents.mjs fireDue) - the chat's wake reads it from the

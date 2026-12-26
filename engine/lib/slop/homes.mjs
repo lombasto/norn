@@ -117,7 +117,7 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
     if (!broke.every(x => (x.files || []).every(p => under(p, f)))) continue;
     const k = runs.filter(x => (x.files || []).some(p => under(p, f))).length, t = Math.round(tokensOf(r.text) * (runs.length - k) / Math.max(1, days));
     out.push(rec({ severity: 'low', surface: 'rule home', subject: r.id, places: [homePlace(r, 'rule')], why: `every path ${r.id} names lies under ${f}/ (${files} files, ${peers.length} such rules): ${k} of ${runs.length} runs worked in ${f}: saves ${t} tokens a day`,
-      fix: { tier: 'card', action: `move it to ${f}/CLAUDE.md`, kind: 'drafts' } }, 'rule-home-folder', r.id));
+      fix: { tier: 'card', action: `move it to ${f}/CLAUDE.md` } }, 'rule-home-folder', r.id));
   }
   // note-on-demand: a section of a session / on-read file with no rule line in it, large or cold
   const ruleAt = new Map();
@@ -129,7 +129,7 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
       if (hasRule || !(tokens >= LARGE || cold === 1)) return;
       out.push(rec({ severity: 'low', surface: 'note block', subject: `${lc(row.path)}:${line}`, places: [placeOf(row.path, line, Number.isFinite(end) ? end : null)],
         why: `a ${tokens >= LARGE ? `large (${tokens} tokens)` : 'cold'} block with no rule in a file ${row.load === 'session' ? 'every run loads' : `every run in ${fwd(row.folder ?? '')} loads`}`,
-        fix: { tier: 'card', action: 'move it to docs/agents/<topic>.md and leave one index line (the note path in backticks, then when to read it)', kind: 'drafts' } }, 'note-on-demand'));
+        fix: { tier: 'card', action: 'move it to docs/agents/<topic>.md and leave one index line (the note path in backticks, then when to read it)' } }, 'note-on-demand'));
     });
   }
   // nested-not-delivered: runs that changed files in F without loading F/CLAUDE.md (the per-run record)
@@ -140,7 +140,7 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
     const miss = runs.filter(x => (x.files || []).some(p => under(p, f)) && !(x.loaded || []).some(hit));
     if (miss.length) out.push(rec({ severity: 'medium', surface: 'nested file', subject: lc(row.path), places: [placeOf(row.path, 1)],
       why: `${miss.length} of ${runs.length} runs changed files in ${f}/ without loading ${f}/CLAUDE.md (${miss.slice(0, 3).map(x => x.run).join(', ')})`,
-      fix: { tier: 'card', action: `name ${f}/CLAUDE.md in the briefs whose Scope is ${f}/`, kind: 'drafts' } }, 'nested-not-delivered'));
+      fix: { tier: 'card', action: `name ${f}/CLAUDE.md in the briefs whose Scope is ${f}/` } }, 'nested-not-delivered'));
   }
   for (const r of rs) {
     const g = r.register?.guarantor, ids = g?.ids || [];
@@ -148,18 +148,18 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
     if (!r.register?.on) {
       const why = [r.breaks > 0 && `broke ${r.breaks} times in ${BREAK_DAYS} days`, r.would > 0 && `a watch would have stopped ${r.would}`, r.repeats >= 2 && `said ${r.repeats} times`, r.hard && 'a hard stop'].filter(Boolean);
       if (why.length) out.push(rec({ severity: 'medium', surface: 'rule', subject: r.id, places: [homePlace(r, 'rule')], why: `${r.id} has no guarantor on and ${why.join(', ')}: "${String(r.text).slice(0, 120)}"`,
-        fix: { tier: 'card', action: `propose ${proposedKind(r)} as its guarantor`, kind: 'drafts' } }, 'rule-guarantor', r.id));
+        fix: { tier: 'card', action: `propose ${proposedKind(r)} as its guarantor` } }, 'rule-guarantor', r.id));
     }
     const ms = ids.map(id => [id, guarantors[id]]);
     if (ids.length && ms.some(([, x]) => !x)) unmeasured.add(r.register?.on ? 'guarantor-noisy' : 'guarantor-ready');
     // guarantor-ready: off 14 days with a would-have, its fixture green, its replay inside the budget
     if (!r.register?.on) for (const [id, x] of ms) if (x && r.would > 0 && x.off_since && now - Date.parse(x.off_since) >= READY_DAYS * DAY && x.fixture === 'green' && x.replay === true)
       out.push(rec({ severity: 'low', surface: 'guarantor', subject: `${r.id} ${id}`, places: [homePlace(r, 'rule')], why: `${id} has watched ${r.id} for ${Math.floor((now - Date.parse(x.off_since)) / DAY)} days: it would have stopped ${r.would}, its fixture is green, its replay inside the budget`,
-        fix: { tier: 'card', action: `turn ${id} on`, kind: 'call', ways: ['Turn it on', 'Keep watching'] } }, 'guarantor-ready', r.id));
+        fix: { tier: 'card', action: `turn ${id} on` } }, 'guarantor-ready', r.id));
     // guarantor-noisy: on, and half or more of its findings waived or rated wrong
     if (r.register?.on) for (const [id, x] of ms) if (x?.findings > 0 && x.waived / x.findings >= NOISY)
       out.push(rec({ severity: 'medium', surface: 'guarantor', subject: `${r.id} ${id}`, places: [homePlace(r, 'rule')], why: `${id} is on for ${r.id}, and ${x.waived} of its ${x.findings} findings were waived or rated wrong`,
-        fix: { tier: 'card', action: `put ${id} back to watch, or fix its data`, kind: 'call', ways: ['Back to watch', 'Fix its data'] } }, 'guarantor-noisy', r.id));
+        fix: { tier: 'card', action: `put ${id} back to watch, or fix its data` } }, 'guarantor-noisy', r.id));
   }
   return { findings: out, costs, unmeasured: HOME_FINDINGS.filter(k => unmeasured.has(k)) };
 }
