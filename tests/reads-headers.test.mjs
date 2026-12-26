@@ -65,7 +65,6 @@ const UNDECIDED = new Map([
   ['tests/done-checklist.test.mjs', 'reached by stem / graph: done (progress.mjs imported, result.mjs reached; the slop part skips without a worktree)'],
   ['tests/dupdirs.test.mjs', 'reached by stem / graph: rec add directive (dupdirs.mjs stem)'],
   ['tests/e2e/loop.test.mjs', 'reached by stem / graph: run, done, merge-brief (deliverables.mjs imported, mergebrief.mjs and result.mjs reached; runs.mjs hub)'],
-  ['tests/eval-checkin.test.mjs', 'reached by stem / graph: eval checkin (eval/cli.mjs imported)'],
   ['tests/executors.test.mjs', 'reached by stem / graph: run, delegate (executors.mjs stem)'],
   ['tests/gen.test.mjs', 'reached by stem / graph: gen --check, setup (setup.mjs imported)'],
   ['tests/harness.test.mjs', 'reached by stem / graph: harness install, mcp (harness.mjs stem)'],

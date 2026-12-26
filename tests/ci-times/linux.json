@@ -1149,22 +1149,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/eval-checkin.test.mjs",
-   "wall_ms": 273,
-   "cases_ms": 32,
-   "outside_ms": 241,
-   "cases": 11,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/eval-report.test.mjs",
-   "wall_ms": 219,
-   "cases_ms": 14,
-   "outside_ms": 205,
-   "cases": 2,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/executors.test.mjs",
    "wall_ms": 3034,
    "cases_ms": 2822,

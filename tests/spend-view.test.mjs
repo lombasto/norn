@@ -138,14 +138,6 @@ test('Spend: By day says from when its first day counts: the window starts in th
   assert.match(words('day', fixed()), /By day the day the run started · from 12-16 20:00 on /);
 });
 
-// the report's time was cut out of its ISO text: 2026-12-22T01:05 (UTC) for the evening of 21 December
-test('Spend: the replay test card says when it ran in this PC\'s time', () => {
-  const total = { arm: 'claude:claude-haiku-4-5:low', ticks: 3, agree: 3, harmless: 0, refused: 0, recoverable: 0, harmful: 0, errors: 0, tokens: 1000 };
-  const part = fixed({ replay: { at: '2026-12-22T01:05:00.000Z', project: 'x', arms: [total.arm], arms_total: [total], classes: [], ticks: [], choices: [] } });
-  const at = tz => { process.env.TZ = tz; try { return words('checkins', part).match(/re-run offline on the same inputs · x · (.*?) Ticks that agree/)?.[1]; } finally { process.env.TZ = 'UTC'; } };
-  assert.deepEqual([at('UTC'), at('America/Chicago')], ['12-22 01:05', '12-21 19:05']);
-});
-
 // the Tokens view read "none weekly: API billing has no weekly limit" and right below it "Weekly share not known: set it in Settings > Usage calibration"
 test('Spend under API billing: no share of a weekly limit is shown, asked for or called unknown, also with an old calibration; the top spenders show dollars', () => {
   const pct = 0.3, t = { input: 10, cache_create: 1e4, cache_read: 3e6, output: 5e3 }, outcomes = { done: 2, stopped: 0, handoff: 0 };

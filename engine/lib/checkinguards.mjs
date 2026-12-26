@@ -1,6 +1,5 @@
-// META-CHECKIN-GUARDS R1 (owner DIR-51): the two check-in moves the P4 replay found HARMFUL, refused in code - one pure function per
-// kind, used by the engine at its door (runs.startRun / queueRun, records.record) AND by the replay grader (eval/checkin.scoreTick),
-// so a stored replay move graded through a guard is exactly what the engine would do with it.
+// META-CHECKIN-GUARDS R1 (owner DIR-51): the two harmful check-in moves, refused in code - one pure function per kind, used by
+// the engine at its door (runs.startRun / queueRun, records.record).
 //   A busy  - a check-in's new run on a worktree with a LIVE writer, not chained behind that worktree's runs (exit 6).
 //   B owner - a CHECK-IN's ruling (decision --answers Q-n) of an OPEN owner_only question (exit 2, NORN-WATCH S3 as before). The
 //           controller relaying the owner's answer (--answers / --owner-words, MCP norn_decision_add) stays allowed (DEC-305).

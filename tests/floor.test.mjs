@@ -139,7 +139,6 @@ test('S12 (j) checkinSeat: the model and effort a member\'s check-in runs on; ch
   assert.deepEqual(P.checkinSeat('codex-sol', B), { model: ID, effort: 'high' });
   assert.deepEqual(P.checkinSeat('claude', {}), { model: BUILTIN.claude.model, effort: 'medium' });
   const v = merged({ controller_executors: ['nope', 'codex-sol', 'mine', 'fake', 'claude'] }, {}), executors = { mine: { type: 'cli' } };
-  assert.deepEqual(P.checkinNotJudged(v, { executors }).map(r => [r.executor, r.model]), [['codex-sol', ID]], 'an unknown name, a project\'s own executor and fake cannot sit');
-  assert.deepEqual(P.checkinNotJudged(v, { executors, scores: new Set([`codex-sol:${ID}`]) }), []);
+  assert.deepEqual(P.checkinNotJudged(v, executors).map(r => [r.executor, r.model]), [['codex-sol', ID]], 'an unknown name, a project\'s own executor and fake cannot sit');
   assert.deepEqual(checkinBelowFloor(v), []);
 });

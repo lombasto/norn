@@ -8,7 +8,7 @@ import path from 'node:path';
 import { genWhyNot } from '../../lib/setup.mjs';
 import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../../lib/profiles.mjs';
 import { billingChoices, isApi } from '../../lib/billing.mjs';
-import { floorOf, replayReportFile, replayScoresOf } from '../../lib/floor.mjs';
+import { floorOf } from '../../lib/floor.mjs';
 import { atomicWriteAsync as atomicA } from '../../lib/atomic.mjs';
 import { settingsView, applySettings, generatedLines, policyMark, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, onlyChanged, floorChanges, checkinBelowFloor, checkinNotJudged, retiredExecutors, capOfExecutor, getPath, isSetting, WORK_CLASSES } from '../../lib/policy.mjs';
 import { classOfRun } from '../../lib/workclass.mjs';
@@ -76,10 +76,8 @@ export default cx => {
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
       notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p),
-      checkin_unjudged: checkinNotJudged(s.view, unjudgedOf(p)) };   // + capacity (capacityOf, async) at the route; RM-26: checkin_below = the Settings notice while a check-in setting is below the floor; S12: checkin_unjudged = the "not judged" one
+      checkin_unjudged: checkinNotJudged(s.view, p.executors) };   // + capacity (capacityOf, async) at the route; RM-26: checkin_below = the Settings notice while a check-in setting is below the floor; S12: checkin_unjudged = the "not judged" one
   }
-  // RM-b-106 S12: what checkinNotJudged reads - the replay scores (the route reads the report first through readA: a lookup here) and the project's own executors
-  const unjudgedOf = p => ({ scores: replayScoresOf(p.state), executors: p.executors });
   // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun), grouped
   // by the model they ran on (the end record's resolved id, else the model the launch asked for), and whether the most used one differs
   // from what the row names or resolves to. The records on fs.promises (stAsync).
@@ -185,7 +183,7 @@ export default cx => {
       if (capX && to > 0) flags.push(`re-enables retired ${capX} (${k} is 0)`);
       if (!Object.hasOwn(asked, k)) flags.push('raised to the worker minimum');
       for (const r of lowCheckin) if (r.key === k) flags.push(`${r.value} is ${r.text}`);
-      if (k === 'controller_executors') for (const r of checkinNotJudged(updated, unjudgedOf(p))) flags.push(r.text);
+      if (k === 'controller_executors') for (const r of checkinNotJudged(updated, p.executors)) flags.push(r.text);
       const av = MODEL_KEY.test(k) && typeof to === 'string' && to ? availability(cat, to) : null;
       if (av?.offered === false) flags.push(notOfferedText(av, updated.policy));   // S5: a warning, the save is not refused
       const label = row?.label ?? k;
@@ -314,9 +312,9 @@ export default cx => {
 
   return {
     routes: {
-      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); await readA(replayReportFile(p.state), null); const info = settingsInfo(p); return { ...info, tick_min: await cx.tickMin(), sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
+      'GET /api/settings': async ({ url }) => { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return { ...info, tick_min: await cx.tickMin(), sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }; },
       'POST /api/settings': ({ data }) => saveSettings(projectOf(data), data.changes, data.version, data.profile),
-      'POST /api/settings/review': async ({ data }) => { const p = projectOf(data); await readA(replayReportFile(p.state), null); return reviewSettings(p, data.changes, data.version); },
+      'POST /api/settings/review': ({ data }) => reviewSettings(projectOf(data), data.changes, data.version),
       'POST /api/models/refresh': ({ data }) => modelsRefresh(projectOf(data)),   // settings-models S5: Settings > Executors & models, Refresh now
       'POST /api/settings/capacity-undo': ({ data }) => capUndo(projectOf(data), String(data.id ?? '')),   // fair-slots item 8d
       'POST /api/sync/*': async ({ data, rest }) => {   // NORN-UI-SYNC: Settings > Sync

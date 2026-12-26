@@ -409,7 +409,7 @@ function checkinNotice(rows) {
 // a notice heads Settings, naming each member and its model; a warning, nothing is refused. Its decisions carry the mark (ledger.mjs decMark).
 function unjudgedNotice(rows) {
   if (!rows?.length) return '';
-  return `<div class="banner" id="checkin-unjudged-notice"><b>Check-in not judged.</b> ${rows.map((r, i) => `${esc(r.executor)}${i ? '' : ' runs a check-in'} on ${esc(r.model)}`).join(' · ')}: no replay score, and the check-in floor ranks Claude models only. Nothing is refused. The decisions of such a check-in are marked <span class="chip warn not-judged">not judged</span> until a replay score exists (norn eval checkin; the scores are on Spend › Check-ins).</div>`;
+  return `<div class="banner" id="checkin-unjudged-notice"><b>Check-in not judged.</b> ${rows.map((r, i) => `${esc(r.executor)}${i ? '' : ' runs a check-in'} on ${esc(r.model)}`).join(' · ')}: the check-in floor ranks Claude models only. Nothing is refused. The decisions of such a check-in are marked <span class="chip warn not-judged">not judged</span>.</div>`;
 }
 /** Look (norn / classic) and Theme (system / light / dark): this browser's, kept in localStorage, applied at once (index.html) */
 const lookBar = ctx => `<div class="slook" id="set-look" role="group" aria-label="This browser"><span class="small mute">This browser</span>

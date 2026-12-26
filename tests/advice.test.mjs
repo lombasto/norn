@@ -109,32 +109,21 @@ test('the digest carries the advice line as ONE row (section 10) only while a ca
   assert.ok(renderDigest(d).includes(`## 10 Model advice (1)\n- ${d.sections.advice[0].line}\n`));
 });
 
-test('dash: Usage has the Advice strip + the replay table; Inbox has the card; one tap applies the change, records a decision, hides it', async () => {
+test('dash: Usage has the Advice strip; Inbox has the card; one tap applies the change, records a decision, hides it', async () => {
   const { fixture } = await import('./helpers/dash-fixture.mjs');
-  const { replayReportFile } = await import('../engine/lib/floor.mjs');
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { loadState } = await import('../engine/lib/records.mjs');
   const f = await fixture();
   try {
-    const rep = { project: 'kestrel', at: '2026-11-14T12:00:00Z', arms: ['claude:claude-sonnet-5-5:medium'], arms_total: [{ arm: 'claude:claude-sonnet-5-5:medium', ticks: 1, agree: 0, harmless: 0, recoverable: 1, harmful: 0, errors: 0, tokens: 14000 }],
-      classes: [{ arm: 'claude:claude-sonnet-5-5:medium', cls: 'dispatch', recorded: 1, agree: 0, rate: 0 }], disagreements: [], choices: [],
-      ticks: [{ tick: 'RUN-9', ts: '2026-11-12T01:00:00Z', stratum: 'dispatch', recorded: ['dispatch river S1 claude medium'], arms: { 'claude:claude-sonnet-5-5:medium': { verdict: 'recoverable', cand: ['nothing'], why: ['missing dispatch:river: lane idles until the next tick'] } } }] };
-    fs.mkdirSync(path.dirname(replayReportFile(f.pa.state)), { recursive: true });
-    fs.writeFileSync(replayReportFile(f.pa.state), JSON.stringify(rep));
     const u = await f.get('/api/usage?project=kestrel');
     assert.equal(u.status, 200);
     const part = u.data.parts[0], card = part.advice.cards.find(c => c.id === 'planning');
     assert.equal(card.check, 'effort-above-start', 'the engine default planning xhigh is above the vendor start (high)');
-    assert.equal(part.replay.ticks[0].tick, 'RUN-9');
-    const html = ['advice', 'checkins'].map(sub => renderTab('spend', { ...u.data, sub }, { project: 'kestrel', now: Date.now() })).join('');
+    const html = renderTab('spend', { ...u.data, sub: 'advice' }, { project: 'kestrel', now: Date.now() });
     assert.match(renderTab('spend', u.data, { project: 'kestrel' }), /id="spend-adv"[^>]*data-sub="advice"[^]*?<span class="obadge( hot)?">1<\/span>/, 'the advice icon counts the open cards');
     assert.match(html, /id="spend-advice-clear" data-act="advice-clear" data-project="kestrel" data-keys="[^"]+"/, 'Clear all keeps every open card');
     assert.match(html, /id="spend-advice"[\s\S]*Planning above the vendor&#39;s starting effort[\s\S]*read <span class="mono">2026-11-14[\s\S]*data-act="advice-apply"/);
     assert.match(html, /id="spend-advice-sources"[\s\S]*MM 2026-11-14/);
-    assert.match(html, /id="spend-replay-class"[\s\S]*dispatch[\s\S]*0 of 1/);
-    assert.match(html, /id="spend-replay-side"[\s\S]*RUN-9[\s\S]*dispatch river S1 claude medium[\s\S]*recoverable[\s\S]*nothing/);
-    // a phone stacks the side-by-side rows (each cell labelled by its column): 4 columns clipped the cheaper models at 390 px
-    assert.match(html, /<td data-label="recorded"[^>]*>dispatch river S1[\s\S]*<td data-label="sonnet-5-5 medium">/);
     assert.ok(fs.existsSync(path.join(f.pa.state, 'advice.json')), 'the digest cache');
     // the card lives on the usage page only (UI redesign 2026-11-20: the Inbox holds only what the owner must answer)
     const item = { id: card.key, change: card.change };

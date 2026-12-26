@@ -1,5 +1,5 @@
 // The Spend page's routes (PLAN-W9 3.4, stage D5): the usage view (GET /api/usage: the cost roll-up per lane, the week, the class
-// table, the advice cards, the replay report, the hand-off savings the tick stored and, with API billing, the $ per lane), the advice card's one tap (POST /api/advice), the
+// table, the advice cards, the hand-off savings the tick stored and, with API billing, the $ per lane), the advice card's one tap (POST /api/advice), the
 // account refresh worker (account-refresh.mjs: the transcripts root scanned off the loop) and the kept API-billing spend the strip and
 // the Lanes rows read. Its refresher step (refreshSpend) is run once per turn by the core, before the per-project steps; its close
 // hook ends the account worker. server.mjs loads it with every module of the folder; the core and the other pages take its share through
@@ -16,7 +16,6 @@ import { mergeRoundsOf } from '../../lib/deliverables.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
 import { usagePool } from '../../lib/usageweek.mjs';
 import { modelInfo, BUILT_IN } from '../../lib/models.mjs';
-import { replayReportFile } from '../../lib/floor.mjs';
 import { savingsFile, rowOf } from '../../lib/savings.mjs';
 
 export default cx => {
@@ -181,10 +180,9 @@ export default cx => {
   async function usageView(ps, url) {
     const t0 = process.hrtime.bigint(), days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || DEF_DAYS)));
     accountKick(); const refresh = { running: !!acct.running, last: acct.last };   // as the ask found it: a refresh that lands while the figures are summed shows at the next
-    const got = await Promise.all(ps.map(p => usagePart(p, days))), replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
+    const got = await Promise.all(ps.map(p => usagePart(p, days)));
     const stored = await Promise.all(ps.map(savedOf));
-    const parts = got.map(({ v }, i) => { let replay = null; try { replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
-      return { ...v, replay, savings: stored[i] }; });
+    const parts = got.map(({ v }, i) => ({ ...v, savings: stored[i] }));
     if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live', 'est', 'no_cost'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
     return { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, cached: got.every(x => x.cached), account_refresh: refresh };
   }

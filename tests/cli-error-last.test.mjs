@@ -50,8 +50,8 @@ test('rec: a refusal by role, existence or state prints the error alone; a shape
   assert.match(shape.err.at(-1), /^error: title is required/);
 });
 
-test('code, code use, code graph, eval, slop and tests: a refused command line ends stderr with the error, after the usage', async () => {
-  const cases = [['code', 'frob'], ['code', 'use', '--bogus'], ['code', 'graph', 'frob'], ['code', 'signals'], ['eval', 'nope'], ['eval', 'report', '--bogus'],
+test('code, code use, code graph, slop and tests: a refused command line ends stderr with the error, after the usage', async () => {
+  const cases = [['code', 'frob'], ['code', 'use', '--bogus'], ['code', 'graph', 'frob'], ['code', 'signals'],
     ['slop', 'frob'], ['tests', 'frob']];
   for (const a of cases) {
     const r = await cli(a);
