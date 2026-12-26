@@ -24,10 +24,10 @@ const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventS
 const tap = (...sels) => `(() => { document.body.dataset.ready = ''; for (const s of ${JSON.stringify(sels.map(s => /^[a-z]+$/.test(s) ? `#tab-${s}` : s))}) { const e = document.querySelector(s);
   if (!e) return 'tap: no element on the page is ' + s; e.click(); } return true; })()`;
 const did = (v, what) => assert.equal(v, true, typeof v === 'string' ? v : what);
-// once every strip read the page sent has its body (t1; the wrap is on from the page's first script), `then` runs in the same task, so no
-// read starts between: a tap joins a strip read still out (index.html shared), and one begun before a fresh wrap is not in its list
+// once every read of `url` the page sent has its body (t1; the wrap is on from the page's first script), `then` runs in the same task, so no
+// read starts between: a tap joins a read still out (index.html shared), and one begun before a fresh wrap is not in its list
 // (CI-47609002839: the Lanes render's or a stream poke's strip read was out at the Inbox tap, which sent none of its own). false: 30 s out
-const settled = then => `new Promise(r => { const t = performance.now(), f = () => window.__req.filter(x => x.u.startsWith('/api/strip?')).every(x => x.t1) ? r(${then}) : performance.now() - t > 30000 ? r(false) : setTimeout(f, 50); f(); })`;
+const settled = (then, url = '/api/strip?') => `new Promise(r => { const t = performance.now(), f = () => window.__req.filter(x => x.u.startsWith('${url}')).every(x => x.t1) ? r(${then}) : performance.now() - t > 30000 ? r(false) : setTimeout(f, 50); f(); })`;
 
 // the server's own timing log: Server-Timing on every answer; a slow request and a loop stall (with the requests in its window) in
 // GET /api/timing and <norn>/local/dash-timing-<port>.jsonl (A-21: one file per port, so a second dashboard never mixes into the live one's)
@@ -211,12 +211,14 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
 test('the browser: a tap on a held tab paints its last rows at once under data-stale, buttons off, until its GET answers; 390 px', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: wrap('^$', 0) });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     const ms = []; for (let round = 0; round < 3; round++) {   // a round: Runs, then a held Lanes tap, timed and checked, then its fresh answer
     did(await pg.ev(tap('runs')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
-    await pg.ev(wrap('/api/lanes\\?', 3000));   // the Lanes GET is held back 3 s
+    // the Lanes GET is held back 3 s. The keys of the links come after the first paint and read Lanes again: on a slow runner that read was still out at the tap, which joined it (51866651993)
+    did(await pg.ev(settled(wrap('/api/lanes\\?', 3000), '/api/lanes?')), 'the older Lanes reads answered');
     // render runs up to its first await in the click's task: the held paint is in by the time click() returns
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
       const ctl = [...m.querySelectorAll('button, input, select, textarea')];
