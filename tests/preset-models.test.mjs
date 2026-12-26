@@ -18,7 +18,7 @@ import { delegateStart, startRanked } from '../engine/lib/delegate.mjs';
 import { buildCommand, queueSpecPath, startRun } from '../engine/lib/runs.mjs';
 import { readStart } from '../engine/lib/adopt.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { findingsFile } from '../engine/lib/fixer.mjs';
+import { curationFile } from '../engine/lib/fixer.mjs';
 import { registerFile } from '../engine/lib/slop/register.mjs';
 import { emptyRepo } from './helpers/git-fast.mjs';
 import { execFileSync } from 'node:child_process';
@@ -154,11 +154,11 @@ for (const site of ['critique', 'fix', 'propose', 'draft']) test(`preset access:
   let args;
   if (site === 'critique') args = ['critique', '--run', endedPlan(m), '--no-tick'];
   else if (site === 'fix') {
-    const findings = ['I-1'], create = (kind, data) => record(m.state, { kind, ev: 'create', by: 'dashboard', data: { ...data, findings } }).id;
-    const fixall = create('decision', { lane: 'fixall', question: 'Fix all', choice: 'send', why: 'tap' });
-    const dir = create('directive', { text: 'Fix all', via: 'dashboard', fixall });
+    const create = (kind, data) => record(m.state, { kind, ev: 'create', by: 'dashboard', data: { ...data, curate: source } }).id;
+    const fixall = create('decision', { lane: 'fixall', question: `Curate ${source}`, choice: 'send', why: 'tap' });
+    const dir = create('directive', { text: `Curate ${source}`, via: 'dashboard', fixall });
     fs.mkdirSync(path.join(m.state, 'fixer'), { recursive: true });
-    fs.writeFileSync(findingsFile(m.state, dir), JSON.stringify({ rows: [{ id: findings[0], key: 'k', places: [{ file: source, line: 1 }], why: 'w', action: 'a' }] }));
+    fs.writeFileSync(curationFile(m.state, dir), JSON.stringify({ file: source, why: 'w', days: null, sections: [], findings: [] }));
     args = ['fix', 'start', dir, '--queue'];
   } else {
     const reg = registerFile(m.root);

@@ -60,6 +60,7 @@ test('a cause-named breach queues ONE speed-fix lane within one evaluation; a se
     assert.match(brief, /`git status` x 2/, 'the census: the start command'); assert.match(brief, /`C:\/m\/state\/kestrel\/records\.jsonl` x 2/, 'the census: the log read');
     assert.match(brief, /node engine\/bin\/dash-prof\.mjs "\/api\/lanes\?project=kestrel"/, 'the profile command');
     assert.match(brief, /^Scope: engine\/dash\/routes\/lanes\.mjs tests\/dash-budgets\.test\.mjs/m, 'the route module the census names, and the budget test');
+    assert.match(brief, /^Fix: \/api\/lanes: /m, 'a repair: the weekly growth limit lets it start');
     // a second breach while the lane is queued, more refresher turns, two taps: still ONE lane and ONE run
     t += MIN; slowAnswers(sw, '/api/agents'); sw.evaluate(block(0));
     assert.ok(sw.breaches().some(b => b.budget === '/api/agents starts'));
@@ -173,7 +174,7 @@ test("the check-in's digest lists the open breaches of the machine's breach log"
   record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } });
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const at = '2026-12-06T10:00:00.000Z', row = (ev, budget, more = {}) => JSON.stringify({ ev, at, budget, route: budget.split(' ')[0], value: 2, limit: 0, unit: 'n', since: at, ...more });
-  fs.writeFileSync(file, [row('open', '/api/lanes starts'), row('open', '/api/guard log_reads'), row('clear', '/api/guard log_reads')].join('\n') + '\n');
+  fs.writeFileSync(file, [row('open', '/api/lanes starts'), row('open', '/api/slop log_reads'), row('clear', '/api/slop log_reads')].join('\n') + '\n');
   const g = () => null;
   const dg = digest(S, {}, { now: Date.parse('2026-12-06T11:00:00Z'), git: g, dlv: [], speedFile: file });
   assert.deepEqual(dg.sections.speed, [{ id: '/api/lanes starts', budget: '/api/lanes starts', route: '/api/lanes', value: 2, worst: 2, limit: 0, unit: 'n', since: at, words: '/api/lanes: 2 process starts when last measured (budget 0)' }]);
@@ -184,10 +185,10 @@ test('a fix lane goes to the breach the Inbox leads with: a route at 11x its tim
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString(), row = (budget, value, limit, unit) => JSON.stringify({ ev: 'open', at, budget, route: budget.split(' ')[0], value, limit, unit, since: at }) + '\n';
-    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/guard starts', 1, 0, 'n') + row('/api/lanes p95_ms', 2300, 200, 'ms'));
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/slop starts', 1, 0, 'n') + row('/api/lanes p95_ms', 2300, 200, 'ms'));
     await f.restart();
     const i = (await f.get('/api/inbox?project=kestrel')).data.items.find(x => x.type === 'speed');
-    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', [{ words: '/api/guard: 1 process start when last measured (budget 0)', measured_at: null }]]);
+    assert.deepEqual([i.budget, i.target, i.others], ['/api/lanes p95_ms', '/api/lanes p95_ms', [{ words: '/api/slop: 1 process start when last measured (budget 0)', measured_at: null }]]);
   } finally { await f.done(); }
 });
 

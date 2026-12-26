@@ -17,10 +17,6 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
-import { sigsFile, findingSig } from '../engine/lib/fixer.mjs';
-import { hostWrite } from '../engine/lib/slop/host.mjs';
-import { fingerprint } from '../engine/lib/slop/check.mjs';
-
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
 const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child process blocks the loop for its whole run
@@ -47,7 +43,7 @@ const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--s
 
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/mail?project=kestrel', '/api/prose?project=kestrel', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/record?project=kestrel&id=DIR-1', '/api/roadmap?project=kestrel',
-  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/guard?project=kestrel&part=header',
+  '/api/usage', '/api/plan', '/api/docs?project=kestrel', '/api/instructions?project=kestrel', '/api/slop?project=kestrel&part=header',
   '/api/tests?project=kestrel', '/api/docs?project=kestrel&part=rules', '/api/ledger?project=kestrel', '/api/settings?project=kestrel',
   '/api/home?project=kestrel', '/api/adopt?project=kestrel', '/api/adopt/repos', '/api/timing',
   '/api/dwarves?project=kestrel', '/api/dwarves?project=kestrel&dwarf=harvald-marblekeg', '/api/run?project=kestrel&run=RUN-1'];
@@ -78,16 +74,14 @@ test('no warmed GET route makes a sync fs call', async () => {
 });
 
 // dash-speed S6 (PLAN.md 2.6, the rows marked S6): the GET paths that wrote sync, read a whole file sync or ran git sync, each with
-// what makes it run on a warmed ask: a Fix all directive (keepFindings), a transcript grown since the warm-up (the cost tail), a
-// usage window not asked before (usageView's cache key: adviceFor), the whole guard build (part=summary: S2b needs a part), a code index with token counts over a git repo (git show).
+// what makes it run on a warmed ask: a transcript grown since the warm-up (the cost tail), a usage window not asked before (usageView's
+// cache key: adviceFor), a code index with token counts over a git repo (git show).
 // The CPU sample runs on its own timer (o.cpuMs, short here: its writes land inside the counted asks)
 test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
   const f = await fixture({ dash: { cpuMs: 20 } });
-  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel&part=summary'], ['/api/guard?project=kestrel&part=sheet'],
-    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/run?project=kestrel&run=RUN-1'], ['/api/home?project=kestrel'], ['/api/strip']];
+  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/run?project=kestrel&run=RUN-1'], ['/api/home?project=kestrel'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
-    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: ['S-census'] } });
     const repo = f.pa.root, git = a => cp.execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', windowsHide: true });
     fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib', 'x.mjs'), 'export const x = 1;\n');
     for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-qm', 'x']]) git(a);
@@ -112,7 +106,7 @@ test('no warmed S6 GET route makes a sync fs call or starts a sync child process
 // slop-rules-ui S3: Slop > Rules reads the project's rule files, their stats (the hand-edit notice's day) and the store of Norn's last
 // write (lib/slop/rulestore.mjs) - all from the GET snapshot: a project folder with rules, the first run recorded, then a hand edit
 test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync fs call', async () => {
-  const f = await fixture(), r = '/api/guard?project=kestrel&part=rules';
+  const f = await fixture(), r = '/api/slop?project=kestrel&part=rules';
   const out = [];
   try {
     fs.cpSync(fileURLToPath(new URL('./fixtures/slop-project/rules', import.meta.url)), path.join(f.pa.project_dir, 'rules'), { recursive: true });
@@ -130,33 +124,22 @@ test('no warmed Slop > Rules GET with rule history and a hand edit makes a sync 
   assert.equal(out.length, 0, out.join('\n'));
 });
 
-// guard-speed S1 (RM-b-82): warm GET /api/guard - the header, the summary and each part (S2b: a part is required) - with the logs it reads (slop checks and
-// ratings, scope refusals) grown since the answer before, a slop meter and a finding an ended fixer run declined: 0 event-log reads (the
-// speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per answer (checks.jsonl, refusals.jsonl,
-// each read whole on every change), meter.json and the fixer's briefs read sync
-test('no warmed Guard part reads an event log or makes a sync fs call while its logs grow', async () => {
+// guard-speed S1 (RM-b-82): warm GET /api/slop, each part, with the logs it reads (slop checks, answers, landings and chops, scope refusals) grown
+// since the answer before: 0 event-log reads (the speed watch's count, the live budget's) and 0 sync fs calls. Live on 6 Dec: 1-2 log reads per
+// answer (checks.jsonl, refusals.jsonl, each read whole on every change)
+test('no warmed Slop part reads an event log or makes a sync fs call while its logs grow', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, out = [], at = () => new Date().toISOString();
   const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(row) + '\n'); };
-  const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
-  const grow = i => { add(chk, { branch: `norn/b-${i}`, base: 'a', head: `h${i}`, hash: 'x', lane: 'seabed', run: 'RUN-1', at: at(), findings: [{ rule: 'M1', fp: `fp${i}`, file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
-    add(rat, { fp: `fp${i - 1}`, rule: 'M1', up: true, by: 'census', at: at() }); add(ref, { at: at(), run: 'RUN-2', lane: 'render', tool: 'Edit', target: `a${i}.mjs`, why: 'outside Scope (DIR-1)' }); };
-  const logs = async () => (await f.get('/api/speed')).data.census['/api/guard']?.log_reads ?? [];
+  const [chk, ans, land, chop, ref] = [['slop', 'checks.jsonl'], ['slop', 'answers.jsonl'], ['slop', 'landings.jsonl'], ['slop', 'chops.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
+  const grow = i => { add(chk, { branch: `norn/b-${i}`, base: 'a', head: `h${i}`, hash: 'x', lane: 'seabed', run: 'RUN-1', at: at(), voice_routed: true, asks: [`fp${i}`], findings: [{ rule: 'M1', fp: `fp${i}`, file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
+    add(ans, { fp: `fp${i - 1}`, rule: 'M1', branch: `norn/b-${i - 1}`, why: 'census', at: at() }); add(land, { day: at().slice(0, 10), code_net: i, branch: `norn/b-${i}`, sha: `h${i}` });
+    add(chop, { ev: 'next', at: at(), target: { kind: 'never', key: `k${i}`, words: `\`lib/m${i}.mjs\` never runs` }, why: [] }); add(ref, { at: at(), run: 'RUN-2', lane: 'render', tool: 'Edit', target: `a${i}.mjs`, why: 'outside Scope (DIR-1)' }); };
+  const logs = async () => (await f.get('/api/speed')).data.census['/api/slop']?.log_reads ?? [];
   try {
     grow(0);
-    fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: { [at().slice(0, 10)]: { loc: 1, meter: { score: 10, band: 'clean', groups: {}, top: [] } } } }));
-    // a Fix all directive on one finding and its ended fixer run that declined it (brief, sigs, notes: fixer-declines.test.mjs's shape)
-    for (let i = 0; i < 1200 && (await f.get('/api/guard?project=kestrel&part=summary')).data.pending; i++) await new Promise(ok => setTimeout(ok, 100));   // the instruction scan's rows
-    const row = (await f.get('/api/guard?project=kestrel&part=fix&limit=500')).data.fix.batches.flatMap(b => b.rows).find(r => r.places?.[0]?.file && (r.kind ?? 'drafts') !== 'count');
-    assert.ok(row, 'the fixture has a finding to decline');
-    const dir = record(S, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: [row.id] } });
-    const brief = path.join(S, 'fixer', `${dir.id}-20261206T000000.brief.md`), note = brief.replace(/\.brief\.md$/, '.md'); fs.mkdirSync(path.dirname(brief), { recursive: true });
-    let text = null; try { text = fs.readFileSync(row.places[0].file, 'utf8'); } catch { /* no file: the fingerprint holds null */ }
-    fs.writeFileSync(brief, `- id: ${row.id}\n  file: ${row.places[0].file}`); fs.writeFileSync(sigsFile(brief), JSON.stringify({ [row.id]: findingSig(row, text) }));
-    fs.writeFileSync(note, `## Findings\n- ${row.id}: skipped: the move is unsafe`);
-    const run = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'fixall', stage: 'fixer', brief, notes: note } });
-    record(S, { kind: 'run', ev: 'end', id: run.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-    for (const [i, q] of ['&part=header', '&part=summary', '&part=fix', '&part=types', '&part=rules', '&part=age', '&part=sheet'].entries()) {
-      const r = `/api/guard?project=kestrel${q}`;
+    fs.writeFileSync(path.join(S, 'slop', 'series.json'), JSON.stringify({ days: { [at().slice(0, 10)]: { loc: 1 } } }));
+    for (const [i, part] of ['header', 'growth', 'chops', 'rules'].entries()) {
+      const r = `/api/slop?project=kestrel&part=${part}`;
       await fetch(f.url + r).then(x => x.text());   // warm
       grow(i + 1);
       const was = new Map((await logs()).map(x => [x.path, x.n])), c = census();
@@ -390,21 +373,6 @@ test('no warmed roadmap add / link with a branch link or adopt apply with linked
       ['/api/adopt/apply', async warm => { for (const x of (await adopt()).parts.filter(y => y.status === 'to review' && (warm ? y.id === 'rules' : true))) await decide(x); return { project: 'kestrel' }; }],
     ]);
     assert.ok(Object.values((await f.get('/api/roadmap?project=kestrel')).data.themes).some(t => JSON.stringify(t).includes('census line a on census-x')), 'the apply wrote the linked lines');
-  } finally { await f.done(); }
-  assert.equal(out.length, 0, out.join('\n'));
-});
-// dash-speed S8b3: the thumb on a second-voice finding (Slop > a model finding's up / down) appends one ratings.jsonl line; two stored
-// model findings, so the warm tap and the counted tap each rate their own; a rating the host refuses (not a model finding) is still a 400
-test('no warmed slop rating makes a sync fs write', async () => {
-  const f = await fixture();
-  const vf = i => ({ rule: 'M1', level: 'WARN', file: 'src/a.mjs', line: i + 1, msg: `M1 finding ${i}`, snippet: `line ${i}`, fp: fingerprint('M1', 'src/a.mjs', `line ${i}`), new: true, shadow: true, voice: true });
-  let out;
-  try {
-    hostWrite(f.pa.state, { type: 'check', branch: 'feat/v', lane: 'v', run: 'RUN-1', base: 'b'.repeat(40), head: 'h'.repeat(40), hash: 'x', blocks: [], findings: [vf(0), vf(1)] });
-    out = await tapCount(f, [['/api/slop/rate', warm => ({ project: 'kestrel', fp: vf(warm ? 0 : 1).fp, up: !warm })]]);
-    const r = await f.post('/api/slop/rate', { project: 'kestrel', fp: 'f'.repeat(16), up: true });
-    assert.equal(r.status, 400, JSON.stringify(r.data)); assert.match(r.data.error, /no model finding/);
-    assert.deepEqual(fs.readFileSync(path.join(f.pa.state, 'slop', 'ratings.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).map(x => [x.fp, x.up]), [[vf(0).fp, false], [vf(1).fp, true]]);
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
 });

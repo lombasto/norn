@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck, explainOf, EXPLAIN, RULES_DIR, installHookRule } from '../engine/lib/slop/check.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
-import { hostWrite, openHolds, slopHolds, slopChecks, slopSeries, leftWithBranch } from '../engine/lib/slop/host.mjs';
+import { hostWrite, openHolds, slopHolds, slopChecks } from '../engine/lib/slop/host.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
@@ -57,7 +57,7 @@ for (const rule of [...loadRules(), ...projectRules]) {
     for (const [which, want] of [['hit', true], ['miss', false]]) {
       const fx = rule.fixture[which];
       const repo = fixtureRepo(fx);
-      const r = slopCheck({ repo, base: 'main', head: 'HEAD', rules: [rule], tool: recordedTool(fx.recorded), state: fx.signals ? signalsState(fx.signals) : null });
+      const r = slopCheck({ repo, base: 'main', head: 'HEAD', rules: [rule], tool: recordedTool(fx.recorded), state: fx.signals ? signalsState(fx.signals) : null, chop: fx.chop });
       // a lint rule's findings carry their sub-rule's level and id (LJ/no-console); the held ones (not shadow) are what the hit must show
       const level = rule.levels ? 'BLOCK' : rule.level, at = r.findings.filter(f => f.new && f.level === level && !(rule.levels && f.shadow));
       assert.deepEqual(r.ran, [rule.id], `${rule.id} ${which} ran`);
@@ -212,10 +212,6 @@ test('a hold ends with its branch: its lane archived, or its work on main since 
   const md = fs.readFileSync(dailyReport({ repo, state, now, tool: NO_TOOL }).file, 'utf8');
   assert.match(md, /^## Held by slop: 3; .*\n\n- feat\/open: 1 open BLOCK \(R2\)\n- feat\/again: 1 open BLOCK \(R2\)\n- feat\/next: 1 open BLOCK \(R2\)$/m);
   assert.deepEqual(Object.keys(slopHolds(state)), ['feat/open', 'feat/again', 'feat/next'], 'the ended holds left the file');
-  const check = (h, ...fps) => { const blocks = fps.map(fp => ({ rule: 'R2', level: 'BLOCK', file: 'engine/a.mjs', line: 3, msg: 'm', fp })); hostWrite(state, { type: 'check', branch: 'feat/open', lane: 'open', base: 'b', head: 'h', hash: 'r1', at: at(h).toISOString(), blocks, findings: blocks }); };
-  assert.deepEqual([...leftWithBranch(state)].sort(), ['by-branch', 'dropped', 'gone', 'landed', 'on-main'].map(n => `fp-feat/${n}`), 'what left with a branch is still told by the stored checks');
-  check(13, 'fp-feat/gone'); check(14);
-  assert.equal(leftWithBranch(state).has('fp-feat/gone'), false, 'the same finding on a later branch was fixed there');
 });
 
 test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ONCE with the list; its merge is refused until waived or fixed', async () => {
@@ -324,11 +320,7 @@ test('daily: the tick starts `norn slop daily` once a day of this PC (19:33 is n
   const md = fs.readFileSync(file, 'utf8');
   assert.match(md, /\| code \| 150 \| \+50 \(\+50\.0 %\) \|/);
   assert.match(md, /\| engine\/lib \| 150 \| \+50 \(\+50\.0 %\) \|/);
-  assert.match(line, /^slop 2026-11-09: meter \d+ (?:Tended|Weedy|Sloppy|Slopified|Full slop); code 150 \+50 \(\+50\.0 %\) in 7 d, tests 10; big landings 0; branches: 0 real/);
-  // slop-meter S1: the day's series point carries the meter, the report its section
-  const pt = slopSeries(state).days['2026-11-09'].meter;
-  assert.ok(Number.isFinite(pt.score) && typeof pt.band === 'string' && Array.isArray(pt.top), JSON.stringify(pt));
-  assert.match(md, /^## Meter: [\d.]+ \w/m);
+  assert.match(line, /^slop 2026-11-09: code 150 \+50 \(\+50\.0 %\) in 7 d, tests 10; big landings 0; branches: 0 real/);
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 3600e3 }), null, "today's report exists");
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 5 * 3600e3 }), 'slop daily: started pid 42', '00:33: the next day');
   const d = digest(state, p, { now, dlv: [] });

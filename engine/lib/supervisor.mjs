@@ -381,7 +381,7 @@ async function runEndChecks(data, outcome) {
   let slopOpen = [];
   if (!rustBlock && slopRuns()) {
     const r = graphRead() ? await rustReady(rustParts({ code: true })) : { ok: true };
-    if (r.ok) slopOpen = slopEnd();
+    if (r.ok) slopOpen = slopEnd(outcome);
     else { try { const p = couldNotCheck(spec.worktree, r.why); if (p) hostWrite(state, { ...p, lane: spec.lane, run }); } catch (e) { logLine(`slop: the could-not-check hold was not stored: ${e.message.split('\n')[0]}`); } }
     if (slopLast && takesDwarf(spec)) data.slop = runSlop(slopLast);
   }
@@ -678,18 +678,20 @@ function externalResume() {
 
 // META-SLOP-A (REVIEW-FABLE 3) + RM-44 D1: the run-end check. Every lane run end whose branch has commits past main is checked on its
 // diff, whatever the outcome (an unchecked end read as clean and let PR #11's cycle through); the check is stored (checks.jsonl) and
-// its open BLOCK findings (no waiver) hold the branch's merge. -> the open findings ([] = none, or not checked)
+// its open BLOCK findings (no waiver) hold the branch's merge. -> the open findings and, at a DONE, the second voice's its author has not
+// settled (they hold nothing) ([] = none, or not checked)
 function slopRuns() { return !(spec.kind === 'checkin' || spec.role === 'helper' || spec.readonly || !spec.worktree || !slopOn(spec.policy) || killedByMeta()); }
-function slopEnd() {
+function slopEnd(outcome) {
   if (!slopRuns()) return [];
-  // RM-43: the model rules read once here, on the voice route the launch picked (policy.slop.voice), with the brief's lines
+  // RM-43: the model rules read a DONE once (mostly at its `norn done`), on the voice route the launch picked (policy.slop.voice), with the
+  // brief's lines; any other end, and a landing's, hands their findings to nobody, so it spends no read
   let brief = null;
   try { brief = spec.brief ? fs.readFileSync(spec.brief, 'utf8') : null; } catch (e) { logLine(`slop: brief unreadable (${e.code}): the model rules read without it`); }
-  const projectDir = spec.policy?.slop?.project_dir, voice = spec.policy?.slop?.voice ?? null;
+  const projectDir = spec.policy?.slop?.project_dir, voice = outcome === 'done' && !isLandingStage(spec.stage) ? spec.policy?.slop?.voice ?? null : false;
   const check = () => {
     let c;
     // SloppaChoppa 2 S2: endCheck reads the check `norn done` stored at this head and rule set instead of running it twice
-    try { c = endCheck({ repo: spec.worktree, state, projectDir, voice, brief, lane: spec.lane, run }); } catch (e) {
+    try { c = endCheck({ repo: spec.worktree, state, projectDir, voice, brief, lane: spec.lane, run, after: spec.slopOf ?? spec.dodOf ?? null }); } catch (e) {
       // SPEC 1.3 F7: a check that threw is no "no findings" - the branch is held "could not check" (the dashboard and the digest show it);
       // no resume: the worker cannot fix the check, and the door runs its own
       const why = e.message.split('\n')[0];
@@ -699,7 +701,7 @@ function slopEnd() {
     }
     if (!c) return null;   // no lane branch (on main, detached, no main to diff against), or no commits past main
     const unrun = c.check.findings.filter(f => f.unrun).map(f => f.rule);
-    logLine(`slop: ${c.open.length} open BLOCK finding(s) on ${c.branch} (${c.result ? c.result.ran.join(' ') : `the check stored at ${c.check.head.slice(0, 7)} by ${c.check.run ?? '-'}`}${unrun.length ? '; could not run ' + unrun.join(' ') : ''})`);
+    logLine(`slop: ${c.open.length} open BLOCK finding(s)${c.asks.length ? `, ${c.asks.length} of the second voice not settled` : ''} on ${c.branch} (${c.result ? c.result.ran.join(' ') : `the check stored at ${c.check.head.slice(0, 7)} by ${c.check.run ?? '-'}`}${unrun.length ? '; could not run ' + unrun.join(' ') : ''})`);
     return c;
   };
   const c = check();
@@ -708,17 +710,18 @@ function slopEnd() {
   slopLast = c;
   // SloppaChoppa 2 S1c (SPEC 3.5, Q3 yes): what the rules' fix lists cover is fixed by code and committed on the lane branch (nothing
   // pushed), the new head checked; only the rest goes to the resume. Not again at a head whose fix was reverted (a resume's end).
-  if (!c.open.length || revertedAt(state, c.branch, c.check.head)) return c.open;
+  const all = x => [...x.open, ...x.asks];
+  if (!c.open.length || revertedAt(state, c.branch, c.check.head)) return all(c);
   let f = null;
-  try { f = autofixCommit({ repo: spec.worktree, base: c.check.base, open: c.open, rules: projectSlop({ projectDir }).rules, tool: makeTool({ voice }), off: fixOff(state) }); }
+  try { f = autofixCommit({ repo: spec.worktree, base: c.check.base, open: c.open, rules: projectSlop({ projectDir }).rules, tool: makeTool(), off: fixOff(state) }); }
   catch (e) { logLine(`slop: autofix failed, nothing committed: ${e.message.split('\n')[0]}`); }
-  if (!f) return c.open;
-  slopFix = { ...f, branch: c.branch, check: c.check, open: c.open };
+  if (!f) return all(c);
+  slopFix = { ...f, branch: c.branch, check: c.check, open: all(c) };
   hostWrite(state, { type: 'outcome', branch: c.branch, lane: spec.lane, run, head: f.from, fix: f.to, action: 'autofix', findings: f.fixed });
   logLine(`slop: ${f.subject}: ${f.to.slice(0, 7)} on ${f.from.slice(0, 7)}`);
   const c2 = check();
   if (c2) slopLast = c2;
-  return c2?.open ?? [];
+  return c2 ? all(c2) : [];
 }
 // SPEC 3.5 safety: the Done check is red on the fixed head -> it runs on the unfixed one; green there means the fix broke it: the branch
 // goes back to the unfixed head (reset --keep: the run's other uncommitted files stay), the unfixed head's check holds again and its
@@ -730,7 +733,7 @@ async function unfixEnd(dodHere) {
   if (!was.ok) { back(slopFix.to); logLine(`dod: red on the unfixed head ${slopFix.from.slice(0, 7)} too: the autofix stays`); return null; }
   try {
     const k = slopFix.check;
-    hostWrite(state, { ...k, type: 'check', blocks: k.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow) });
+    hostWrite(state, { ...k, type: 'check', voice_reads: 0, blocks: k.findings.filter(f => f.new && f.level === 'BLOCK' && !f.shadow) });   // stored again, not read again
     const { off } = hostWrite(state, { type: 'outcome', branch: slopFix.branch, lane: spec.lane, run, head: slopFix.from, fix: slopFix.to, action: 'reverted', findings: slopFix.fixed });
     logLine(`slop: autofix reverted: the Done check is red on ${slopFix.to.slice(0, 7)} and green on ${slopFix.from.slice(0, 7)}; the branch is back there${off.length ? `; autofix OFF for ${off.join(', ')}` : ''}`);
   } catch (e) { logLine(`slop: the revert was not recorded: ${e.message.split('\n')[0]}`); }
@@ -742,7 +745,7 @@ async function unfixEnd(dodHere) {
 // sent again: a second BLOCK / a second red is the check-in's to decide.
 function fixEnd(open, d) {
   const slop = open.length && !spec.slopOf ? open : [], dod = d?.ok === false && !spec.dodOf ? d : null;
-  if (open.length && spec.slopOf) logLine(`slop: BLOCK again after the slop resume of ${spec.slopOf}: no second resume, the check-in decides`);
+  if (open.length && spec.slopOf) logLine(`slop: findings left again after the slop resume of ${spec.slopOf}: no second resume, the check-in decides`);
   if (d?.ok === false && spec.dodOf) logLine(`dod: red again after the Done resume of ${spec.dodOf}: no second resume, the check-in decides`);
   if (!slop.length && !dod) return false;
   let next = null, refused = null;
@@ -759,7 +762,7 @@ function fixEnd(open, d) {
   const what = { ...(slop.length ? { slop: slop.length } : {}), ...(dod ? { dod: dod.why } : {}) };
   try { record(state, { kind: 'run', ev: 'resume', id: run, by: 'launcher', data: next ? { next, ...what } : { refused, ...what } }); }
   catch (e) { if (!(e instanceof RecordError)) throw e; logLine(`resume not recorded: ${e.message}`); }
-  logLine(next ? `resumed ${next} with ${slop.length ? `${slop.length} slop BLOCK finding(s)` : ''}${slop.length && dod ? ' and ' : ''}${dod ? "the Done check's evidence" : ''}` : `resume refused: ${refused}`);
+  logLine(next ? `resumed ${next} with ${slop.length ? `${slop.length} slop finding(s)` : ''}${slop.length && dod ? ' and ' : ''}${dod ? "the Done check's evidence" : ''}` : `resume refused: ${refused}`);
   return !!next;
 }
 

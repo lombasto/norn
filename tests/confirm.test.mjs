@@ -10,7 +10,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { confirmText, confirmAct, doneLine, undoOf } from '../engine/dash/confirm.mjs';
 import { recAct } from '../engine/dash/pages/ledger.mjs';
-import { voiceThumbs } from '../engine/dash/pages/slop.mjs';
 import { laneUndoBar } from '../engine/dash/pages/lanes.mjs';
 import { runs } from '../engine/dash/pages/runs.mjs';
 import { acts as runActs } from '../engine/dash/pages/runs-acts.mjs';
@@ -42,7 +41,7 @@ test('the page and its action modules use confirmAct for confirmations', () => {
   assert.ok((h.match(/confirmAct\(\{ does: /g) ?? []).length >= 14, 'the 14 one-off confirms use the helper');
 });
 
-test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask first', t => {
+test('the new confirmations (owner Q-b-82): Run tick now and the Discard of a drafted change ask first', t => {
   const h = src('index.html');
   assert.match(h, /\$\('#tick'\)\.onclick = \(\) => \{ if \(!confirmAct\(\{ does: [^\n]*check-in/, 'Run tick now asks first: it starts paid work');
   const table = pageActions({ count() {} }), questions = [], calls = [], c = { S: {}, act: fn => fn(), post: (...a) => calls.push(a) };
@@ -52,7 +51,7 @@ test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask fi
     if (prompt === undefined) delete globalThis.prompt; else globalThis.prompt = prompt; });
   globalThis.confirm = globalThis.prompt = q => { questions.push(q); return null; };
   table.fixresult(b, c); table.stop(b, c);
-  assert.match(questions[0], /^Discard the fix from RUN-5/); assert.match(questions[1], /^Stop RUN-5 now: it ends where it is\. What is meant by it\?/);
+  assert.match(questions[0], /^Discard the draft of RUN-5/); assert.match(questions[1], /^Stop RUN-5 now: it ends where it is\. What is meant by it\?/);
   assert.deepEqual(calls, []);
   b.dataset.declined = '1'; table.fixresult(b, c);
   assert.equal(questions.length, 2, 'nothing to discard on a declined card');
@@ -65,15 +64,12 @@ test('act() shows one result line and the clicked control names it', () => {
   assert.match(h, /const act = async \(fn, okMsg\) => \{[^\n]*doneShow\(by\)/, 'act ends in the done line, not only a redraw');
 });
 
-test('titles state the effect: Lanes Stop, Revoke, Overrule, Take over, the Slop rating', () => {
+test('titles state the effect: Lanes Stop, Revoke, Overrule, Take over', () => {
   assert.match(src('pages/lanes.mjs'), /btn\('stop', l, 'Stop', '', ` title="\$\{esc\(`Stop \$\{l\.run\} now/);
   const rv = recAct({ state: 'active', kind: 'directive', id: 'DIR-1' }, 'p'), ov = recAct({ state: 'in-force', kind: 'decision', id: 'DEC-2' }, 'p');
   assert.match(rv, /title="Revoke DIR-1: the check-in no longer reads it \(asks first; can&#39;t be undone\)"/);
   assert.match(ov, /title="Overrule DEC-2: a new decision you type replaces it/);
   assert.match(src('pages/ledger.mjs'), /data-act="claim-take"[^\n]*title="\$\{esc\(`Take over/);
-  const th = voiceThumbs({ rate: { fp: 'f1' } });
-  // "it teaches the second voice; nothing else changes" stood there: no code hands a rating to the voice, and the row leaves (slop-voice.test.mjs: a V- row with its thumb)
-  for (const [up, word] of [[1, 'right'], [0, 'wrong']]) assert.match(th, new RegExp(`data-up="${up}"[^>]*title="Rate this finding ${word}: it counts for how often this rule is right \\(Rules view\\), and the row leaves the list and its count; the second voice does not read it"`));
 });
 
 // round 2: the page imports /confirm.mjs, so the server must serve it (a module off server.mjs's list blanks the page with every unit

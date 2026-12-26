@@ -297,7 +297,7 @@ cast one.
   page in classic.
 
 ### Signature: SloppaChoppa
-- A pixel orc. A 32 px bust in the header (a 16 px axe in a 44 px target on a phone) carries a quiet count badge. A 96 px
+- A pixel orc. A 32 px bust in the header (a 16 px axe in a 44 px target on a phone) carries a quiet badge: how much of the growth limit is used, in percent. A 96 px
   animated stage with one speech bubble sits bottom-right. It animates only under `.motion`.
 
 ### Signature: the Map (to be folded into Lanes)

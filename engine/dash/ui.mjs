@@ -6,7 +6,6 @@ import { renderProse, idChip } from './prose.mjs';
 import { renderAdopt, adoptStep } from './adopt.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
-import { GUARD_SUBS } from './guardparts.mjs';
 import { firstDoc, DOCS_SUBS } from './docparts.mjs';
 import { esc, fin, plural, chip, pauseAct, fmtTime, nextTick } from './cells.mjs';
 import { lanesPage, LANES_SUBS, LANE_SHOW, LANE_SHOW_DEFAULT } from './pages/lanes.mjs';
@@ -15,7 +14,7 @@ import { context } from './pages/context.mjs';
 import { docs } from './pages/docs.mjs';
 import { roadmap } from './pages/roadmap.mjs';
 import { spend } from './pages/spend.mjs';
-import { slopPage } from './pages/slop.mjs';
+import { slopPage, SLOP_SUBS } from './pages/slop.mjs';
 import { settings, acts as settingsActs } from './pages/settings.mjs';
 import { tests, testsLoad } from './pages/tests.mjs';
 import { code, codeLoad } from './pages/code.mjs';
@@ -35,7 +34,7 @@ import { acts as recordActs, ledgerActs } from './pages/ledger-acts.mjs';
 import { acts as dwarfActs } from './pages/dwarves-acts.mjs';
 
 // Stream parts (routes/stream.mjs sig and urgent). A page not traced part by part reads them all.
-export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'lanes', 'roadmap', 'account', 'guard', 'ins'];
+export const PARTS = ['ledger', 'reading', 'live', 'branches', 'docs', 'dlv', 'plan', 'lanes', 'roadmap', 'account', 'slop', 'ins'];
 const param = (key, v) => v ? `&${key}=${encodeURIComponent(v)}` : '';
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
 const detail = (key, field) => ({ read: q => ({ [field]: q.get(key) || null }), write: s => param(key, s[field]) });
@@ -47,13 +46,11 @@ export const PAGES = {
   lanes: { render: lanesPage, load: loadLanes, acts: laneActs, keys: ['records', 'runs', 'deliverables', 'mail', 'collide', 'dlv', 'plan', 'lanes', 'branches', 'roadmap', 'state'], clear: ['place', 'placeGo'],   // state: a pause holds every queued lane
     read: q => ({ laneShow: laneShowQs(q.get('show')), laneType: q.get('type') || null }),
     write: s => '&show=' + [...s.laneShow].join(',') + param('type', s.laneType) },
-  runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'deliverables', 'mail', ...PARTS], clear: ['run'],   // deliverables: where a run's work is
+  runs: { render: runs, load: loadRuns, acts: runActs, keys: ['runs', 'records', 'deliverables', 'mail', 'guard', ...PARTS], clear: ['run'],   // deliverables: where a run's work is; guard: its usage alarms
     read: q => ({ run: q.get('run') || null, runsView: runsViewOf(q) }), write: s => param('run', s.run) + runsViewQs(s.runsView) },
   spend: { render: spend, load: loadSpend, acts: spendActs, keys: ['records', 'runs', ...PARTS] },
-  slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: ['records', 'runs', 'waivers', ...PARTS], one: true, clear: ['finding', 'findScroll', 'slopKind'],
-    read: q => ({ finding: q.get('finding'), findScroll: !!q.get('finding'), slopKind: q.get('kind') === 'ready' ? 'ready' : null }),
-    write: s => param('finding', s.finding) + param('kind', s.slopKind) },
-  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['records', 'runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case'] },
+  slop: { render: slopPage, load: loadSlop, acts: slopActs, keys: ['records', 'runs', 'deliverables', 'waivers', 'slop', 'plan', 'dlv', 'lanes', 'ins'], one: true },
+  tests: { acts: testsActs, render: tests, load: byProject(testsLoad), keys: ['records', 'runs', ...PARTS], one: true, ...detail('case', 'case'), clear: ['case', 'testsPick'] },
   code: { acts: codeActs, render: code, load: byProject(codeLoad), keys: PARTS, one: true, ...detail('file', 'codeFile'), clear: ['codeFile'] },
   context: { render: context, load: loadContext, acts: contextActs, keys: ['records', ...PARTS], one: true },
   records: { render: records, module: 'ledger', acts: recordActs, actsUrl: '/pages/ledger-acts.mjs', keys: ['records', 'mail', 'runs', 'ledger'], one: true,   // Mail and weights from run notes and ledger lines
@@ -75,14 +72,14 @@ export const pageFn = tab => { const p = PAGES[tab]; return [p.url ?? `/pages/${
 
 // Apply only the active page's parameters; e.g. &lane= on Lanes is a place, not a Runs filter.
 export function pageState(tab, q) {
-  const empty = new URLSearchParams(), state = { tab, sub: q.get('sub'), subLimit: null, batch: null, fixall: null };
+  const empty = new URLSearchParams(), state = { tab, sub: q.get('sub'), subLimit: null };
   for (const id of ids) if (PAGES[id].read) Object.assign(state, PAGES[id].read(id === tab ? q : empty));
   return state;
 }
 export const pageQuery = s => param('sub', s.sub) + (PAGES[s.tab].write?.(s) ?? '');
 export function changeSubview(s, sub) {
   if (s.sub !== sub) for (const key of PAGES[s.tab].clear ?? []) s[key] = null;
-  s.sub = sub; s.subLimit = null; s.batch = null; s.fixall = null;
+  s.sub = sub; s.subLimit = null;
 }
 // A fresh navigation clears details but preserves list filters. A dossier stays selected across its own views only.
 export function selectPage(s, tab, sub = null) {
@@ -99,33 +96,34 @@ const oneProject = tab => panel(tab, `<div class="card"><p class="mute">Choose o
 export const needsCount = ov => (ov && fin(ov.needs_you) ? ov.needs_you : 0);
 export const pageTitle = (n, project, look = 'classic') => `${n > 0 ? `(${n}) ` : ''}${look === 'norn' ? 'Norn' : 'norn'} - ${project === 'all' ? 'all projects' : project}`;
 /** the Health pages' states from what the header holds: spend = the overview's burn.usage (guard STOP or over the hourly cap = bad,
- *  guard ok = ok), slop / tests / context = the Guard rows of their types (a warn-level row = warn, else ok); null = not known */
-export function healthStates({ usage = null, rows = null } = {}) {
+ *  guard ok = ok); slop = the code main gained in 7 days against the weekly limit, tests / context = a warning open on that page (head = the Slop
+ *  header part, routes/slop.mjs); null = not known, or no limit set */
+export function healthStates({ usage = null, head = null } = {}) {
   const u = !usage || usage.billing?.type === 'api' ? null : usage.guard === 'STOP' || usage.rateOK === false ? 'bad' : usage.guard === 'ok' ? 'ok' : null;
-  const of = types => (rows ? (rows.some(r => types.includes(r.type) && (r.severity === 'high' || r.severity === 'medium')) ? 'warn' : 'ok') : null);
-  return { spend: u, slop: of(['code']), tests: of(['tests']), context: of(['instructions', 'memory', 'rules', 'docs']) };
+  const of = warn => (typeof warn === 'boolean' ? (warn ? 'warn' : 'ok') : null), g = head?.growth;
+  return { spend: u, slop: of(g?.limit && g.net !== null ? g.net > g.limit : null), tests: of(head?.warn.tests), context: of(head?.warn.context) };
 }
 
 // ---------- data: one loader per tab over the S6 endpoints; get(path) -> JSON (throws on non-200) ----------
-// META-TEND P6: the Guard rows for the chips in place (one project; a missing / failing /api/guard never breaks the tab). guard-speed S2:
-// the header part (guardparts.mjs guardHead), the same URL as the page header's (index.html guardHeader), so one answer serves both
-export const guardHeadUrl = q => `/api/guard?${q}&part=header`;
-const guardGet = (get, q, all) => (all ? Promise.resolve(null) : Promise.resolve().then(() => get(guardHeadUrl(q))).catch(() => null));
+// META-TEND P6: the header part of Slop (routes/slop.mjs): the page header reads it, and Runs and Settings take their findings' chips from it - the
+// same URL, so one answer serves all. One project; one that is missing or fails never breaks a page
+export const slopHeadUrl = q => `/api/slop?${q}&part=header`;
+const chipsGet = (get, q, all) => (all ? Promise.resolve([]) : Promise.resolve().then(() => get(slopHeadUrl(q))).then(h => h.chips ?? []).catch(() => []));
 // META-UX-BUILD S1 + S2: the ONE part loader. Instructions: its 5 parts of one view (project + its scan time), fetched in parallel after
-// the summary paints. A sub-view tab (subviews.mjs): the chosen sub-view's part of one view (project + sig + sub + limit).
+// the summary paints.
 // META-UX-BUILD S3: Docs - the open file is its one part (&file=<key>) of one list (project + sig).
 // META-UX-BUILD S4: Context (the Instructions view's cost half) - the parts its sub-view needs (contextParts), of one view (project + scan
 // time + sub); its route stays /api/instructions (the Norn vocabulary rule: routes stay, labels and the URL tab move).
 // Stage RUNS: Runs paints the live part (running + queue) first; its one part is the history (the ended runs in the window), keyed by
 // the live answer's time so a stream repaint fetches it afresh
-const PART_NAMES = { context: d => contextParts(d.sub), slop: d => [d.sub], docs: d => (d.file ? ['file'] : []), runs: () => ['history'] };
-const PART_API = { context: 'instructions', slop: 'guard', runs: 'agents' };   // META-UX-BUILD S5: Slop (was Guard) keeps its route /api/guard
+const PART_NAMES = { context: d => contextParts(d.sub), docs: d => (d.file ? ['file'] : []), runs: () => ['history'] };
+const PART_API = { context: 'instructions' };
 const runsWin = w => (w && w !== '2h' ? `&window=${w}` : '');
-export const partsKey = (tab, project, d) => (tab === 'runs' ? `${project}|${d.window}|${d.at}` : tab === 'context' ? `${project}|${d.at}|${d.sub}` : tab === 'docs' ? `${project}|${d.sig}|${d.file}` : `${project}|${d.sig}|${d.sub}|${d.limit}|${d.batch ?? ''}|${d.finding ?? ''}`);
+export const partsKey = (tab, project, d) => (tab === 'runs' ? `${project}|${d.window}|${d.at}` : tab === 'context' ? `${project}|${d.at}|${d.sub}` : `${project}|${d.sig}|${d.file}`);
 export async function loadParts(tab, project, d, get) {
-  const q = `project=${encodeURIComponent(project)}`, lim = tab === 'docs' ? `&file=${encodeURIComponent(d.file)}` : d.limit && tab !== 'context' ? `&limit=${d.limit}${d.batch ? `&batch=${encodeURIComponent(d.batch)}` : ''}${d.finding ? `&finding=${encodeURIComponent(d.finding)}` : ''}` : '';
+  const q = `project=${encodeURIComponent(project)}`, file = tab === 'docs' ? `&file=${encodeURIComponent(d.file)}` : '';
   if (tab === 'runs') { const h = await get(`/api/agents?${q}&part=history${runsWin(d.window)}`); return { ended: h.tree, ended_dwarves: h.dwarves, ended_lane_cards: h.lane_cards }; }   // the Ended band, the dwarves it names by id and its lanes' cards (their own keys: `tree`, `dwarves` and `lane_cards` are the live part's)
-  const xs = await Promise.all(PART_NAMES[tab](d).map(k => get(`/api/${PART_API[tab] ?? tab}?${q}&part=${k}${lim}`)));
+  const xs = await Promise.all(PART_NAMES[tab](d).map(k => get(`/api/${PART_API[tab] ?? tab}?${q}&part=${k}${file}`)));
   return Object.assign({}, ...xs);
 }
 /** the parts of this view already fetched (ctx.parts[tab] = { key, data }) or null */
@@ -153,9 +151,9 @@ async function loadLanes({ q, get, ctx }) {   // the lane table and plan, or the
     return { ...l, lanes: a ? [...(l.lanes || []), ...(a.lanes || [])] : l.lanes, dwarves: { ...l.dwarves, ...a?.dwarves }, rm_titles: { ...l.rm_titles, ...a?.rm_titles }, archived_loaded: !!a, plan, sub, limit };   // lanes-size S1: each answer names its rows' dwarves and roadmap items once
 }
 async function loadRuns({ project, q, all, get, ctx }) {   // the live part + the queue's plan; the last history part stands in until the new one lands
-    const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);
+    const [a, plan, chips] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), chipsGet(get, q, all)]);
     const old = ctx.parts?.runs, keep = old && old.key.startsWith(`${project}|${a.window}|`);
-    return { ...a, plan, guard, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true };
+    return { ...a, plan, chips, ended: keep ? old.data.ended : undefined, ended_dwarves: keep ? old.data.ended_dwarves : undefined, ended_lane_cards: keep ? old.data.ended_lane_cards : undefined, parts_loading: true };
 }
 async function loadRoadmap({ q, get }) {
     const d = await get(`/api/roadmap?${q}`);
@@ -180,20 +178,16 @@ async function loadContext({ project, q, get, ctx }) {   // the summary first, t
     return { ...v, ...(have || {}), parts_loading: need && !have };
 }
 async function loadSettings({ q, all, get }) {
-    const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote'), guardGet(get, q, all)]);
-    return { ...d, remote: remote.on ? remote : null, guard };
+    const [d, remote, chips] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote'), chipsGet(get, q, all)]);
+    return { ...d, remote: remote.on ? remote : null, chips };
 }
 async function loadSpend({ q, get, ctx }) {
   const [u, pl] = await Promise.all([get(`/api/usage?${q}`), get(`/api/plan?${q}`).catch(() => null)]);
   return { ...u, forecasts: Object.fromEntries((pl?.parts || []).map(p => [p.project, p.forecast])), sub: ctx.sub ?? null };
 }
-async function loadSlop({ project, q, get, ctx }) {
-    const sub = ctx.finding ? 'fix' : pickSub(GUARD_SUBS, ctx.sub), finding = ctx.finding || null;   // &finding=<id>: To fix, unfiltered, its batch open
-    const d = { ...(await get(`/api/guard?${q}&part=summary`)), sub, kind: finding ? null : ctx.kind ?? null, ...(finding ? { finding } : {}), limit: ctx.limit || SUB_CAP, ...(sub === 'fix' && ctx.batch ? { batch: ctx.batch } : {}) };
-    const have = partsHave(ctx, 'slop', project, d);
-    // META-UX-BUILD S6: the Fix all sheet, open (ctx.fixall) = its own part of the same view, fetched when it opens
-    const sheet = ctx.fixall ? (await get(`/api/guard?${q}&part=sheet`)).sheet : null;
-    return { ...d, ...(have || {}), parts_loading: !have, ...(sheet ? { sheet, sheet_sent: ctx.fixall.sent ?? null, sheet_sel: ctx.fixall } : {}) };
+async function loadSlop({ q, get, ctx }) {   // a view = one part of its route
+    const sub = pickSub(SLOP_SUBS, ctx.sub);
+    return { ...(await get(`/api/slop?${q}&part=${sub}`)), sub };
 }
 
 // ---------- tabs ----------

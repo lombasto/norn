@@ -1,7 +1,7 @@
 // GAP-1: a blocked Norn says so. The usage guard once held every queued run and merge for ~20 h ("usage: weekly unknown") and said
 // it only as one STATUS digest line. Now: when EVERY queued run of a project (or every queued run on the Claude account) waits on the
-// same machine-level term of the fill walk (runs.mjs walkQueue: a usage term of usageguard.mjs / billing.mjs, or a pause that holds
-// starts: `PAUSED <mode> (<file>)`, pausemode.mjs - Hold the queue / Pause everything; Pause check-ins holds nothing) for
+// same term that no run can clear (runs.mjs walkQueue: a usage term of usageguard.mjs / billing.mjs, a pause that holds starts -
+// `PAUSED <mode> (<file>)`, pausemode.mjs: Hold the queue / Pause everything; Pause check-ins holds nothing - or the weekly growth limit) for
 // policy.holds.notice_min (default 60) minutes, the project gets ONE needs-you item (dashboard Inbox), ONE digest row (the check-in
 // reports it) and ONE owner notice per episode (tick -> norn notify, class alert). Level-triggered like the digest: <state>/hold.json
 // keeps only the episode (term, since, notified); the tick deletes it once the walk no longer holds, and the item and the row leave.
@@ -15,8 +15,10 @@ import { waitWords, hhmm } from './waitwords.mjs';
 export const NOTICE_MIN = 60;
 /** the minutes a whole hold lasts before it is surfaced: project policy.holds.notice_min (a Settings row), else NOTICE_MIN */
 export const noticeMin = pol => { const n = Number(pol?.holds?.notice_min); return Number.isFinite(n) && n >= 0 ? n : NOTICE_MIN; };
-// machine-level = nothing a check-in or a run can clear: the usage guard (weekly / rate / API $ cap) and the PAUSED files
-const isMachine = t => /^(usage: |PAUSED)/.test(t);
+// nothing a check-in or a run can clear: the usage guard (weekly / rate / API $ cap), the PAUSED files, the growth limit (slop/growth.mjs)
+const isMachine = t => /^(usage: |growth: |PAUSED)/.test(t);
+// one episode = one term; the growth limit's number moves with every landing, and it is the same hold
+const episode = t => (t?.startsWith('growth: ') ? 'growth' : t);
 const file = state => path.join(state, 'hold.json');
 const rows0 = rows => (rows || []).filter(r => !r.withdraw);
 // a walk row on the Claude account: runs.mjs marks it (row.account); an older row without the mark counts as one
@@ -24,7 +26,7 @@ const onAccount = r => r.account !== false;
 
 /**
  * wholeHold(rows: the fill walk's rows, runs.readiness) -> null | { term, scope: 'all' | 'claude', runs: [ids], merges: n }.
- * PAUSED holds when every queued row carries it; a usage term when every queued run on the Claude account carries the same one
+ * PAUSED and the growth limit hold when every queued row carries them; a usage term when every queued run on the Claude account carries the same one
  * (a Codex run free to go does not clear a hold of all the Claude work, but a free Claude run - a MERGE at RATE_OK=0 - does).
  */
 export function wholeHold(rows) {
@@ -33,7 +35,7 @@ export function wholeHold(rows) {
   const by = new Map();
   for (const r of q) for (const t of new Set((r.terms || []).filter(isMachine))) by.set(t, [...(by.get(t) || []), r]);
   for (const [term, held] of by) {
-    const scope = term.startsWith('PAUSED') ? q : q.filter(onAccount);
+    const scope = term.startsWith('usage: ') ? q.filter(onAccount) : q;
     if (!scope.length || held.length !== scope.length) continue;
     return { term, scope: held.length === q.length ? 'all' : 'claude', runs: held.map(r => r.id), merges: held.filter(r => isMergeStage(r.stage)).length };
   }
@@ -49,7 +51,7 @@ const write = (state, rec) => atomicWrite(file(state), JSON.stringify(rec) + '\n
 export function trackHold(state, rows, { now = Date.now() } = {}) {
   const h = wholeHold(rows), prev = readHold(state);
   if (!h) { if (prev) { try { fs.unlinkSync(file(state)); } catch { /* gone */ } } return null; }
-  const same = prev?.term === h.term;
+  const same = episode(prev?.term) === episode(h.term);
   const billing = holdBudget(state, h.runs[0])?.billing ?? null;
   const rec = { ...h, since: same ? prev.since : new Date(now).toISOString(), billing, notified: same ? prev.notified ?? null : null };
   if (JSON.stringify(rec) !== JSON.stringify(prev)) write(state, rec);

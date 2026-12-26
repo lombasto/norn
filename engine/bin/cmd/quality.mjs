@@ -4,11 +4,11 @@ import path from 'node:path';
 import { mkScratch } from '../../lib/scratch.mjs';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
-import { storedFindings } from '../../lib/advisory.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } from '../../lib/config.mjs';
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
-import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
+import { fixOrder } from '../../lib/inforce.mjs';
+import { FIX_LANE, startsNow, curateBrief, curationFile, fixerDir, PROPOSE_STAGE, REGISTER_STAGE, KIND_WORDS, jobFile, keepStamp, answerPrompt,
   floorPick, proposalInput, guarantorBrief, keepProposalRun, proposalCard, slopBreaks, registerDraft, registerBrief, keepRegisterRun, openDrafts, draftAnswered, sideRoot } from '../../lib/fixer.mjs';
 import { breakChecks } from '../../lib/slop/host.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/slop/register.mjs';
@@ -183,8 +183,8 @@ export function auditCmd(argv, env, out, err) {
   }
 }
 
-// ---------- META-UX-BUILD S7: norn fix start DIR-n (the fixer run of a Fix all directive; the tick starts it by code) ----------
-const FIX_USAGE = 'norn fix start DIR-n [--queue] [--json] | keep RUN-n    [--project F | --state D] [--machine F] [--budget F] [--as role]   (the tick runs both: start for every active Fix all directive, a check-in never reads the ids; keep at the end of a guarantor proposal / register draft run)';
+// ---------- norn fix start DIR-n: the one read-only run of a "Curate this file" order (the tick starts it by code) ----------
+const FIX_USAGE = 'norn fix start DIR-n [--queue] [--json] | keep RUN-n    [--project F | --state D] [--machine F] [--budget F] [--as role]   (the tick runs both: start for an active "Curate this file" order, keep at the end of a guarantor proposal / register draft run)';
 function launchFlags(argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -206,29 +206,23 @@ export function fixCmd(argv, env, out, err) {
     if (!['start', 'keep'].includes(verb) || !id || extra) throw new RunError('start DIR-n | keep RUN-n');
     const w = where(flags, env), { project, state } = w;
     if (verb === 'keep') return keepRun({ w, flags, env, out }, id);
-    if (!project) throw new RunError('norn fix needs --project (the files the findings name are in its repo)');
+    if (!project) throw new RunError('norn fix needs --project (the file to curate is in its repo)');
     const items = loadState(state).items, d = items[id];
-    if (!d || d.kind !== 'directive' || !d.data?.fixall) throw new RunError(`${id} is not a Fix all directive`);
-    const batch = fixBatch(withDefaults({ policy: project.policy }).policy), pick = classExecutor(project, 'docs');   // the project policy (Settings): the docs route the dash names
-    const plan = fixPlan(d, items, { batch, readBrief: readRunBrief });
-    if (!plan.next) { out(`${id}: nothing to start (${plan.live ? `fixer run ${plan.live} is ${items[plan.live]?.state}` : d.state !== 'active' ? `the directive is ${d.state}` : plan.left.length ? `${plan.left.length} left: the tap approved ${plan.approved} run(s), all ran` : 'every finding taken'})`); return 0; }
-    const ff = findingsFile(state, id);
-    if (!fs.existsSync(ff)) throw new RunError(`${id}: no findings file yet (${ff.replace(/\\/g, '/')}): the dashboard writes it when it draws the guard view`);
-    const kept = new Map(storedFindings(readJsonFile(ff).rows, path.basename(ff)).map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
-    if (!rows.length) throw new RunError(`${id}: none of the next batch's ids is in ${path.basename(ff)}`);
-    const dec = items[d.data.fixall], stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
-    const notes = path.join(fixerDir(state), `${id}-${stamp}.md`), brief = notes.replace(/\.md$/, '.brief.md');
-    const text = fixerBrief({ project: project.name, dir: id, dec: dec?.id ?? d.data.fixall, rows, picks: dec?.data?.picks || [], root: project.root });
-    // another directive's fixer holds the lane: refuse before the brief is written (a refused start left an orphan brief per tick)
+    if (!d || d.kind !== 'directive' || !d.data?.curate) throw new RunError(`${id} is no "Curate this file" order`);
+    if (!startsNow(d, items)) {
+      const { live, ran } = fixOrder(d, items);
+      out(`${id}: nothing to start (${live ? `${live.id} is ${live.state}` : d.state !== 'active' ? `the directive is ${d.state}` : ran.length ? `${ran.at(-1).id} did it` : 'its run crashed three times'})`); return 0;
+    }
+    const f = curationFile(state, id);
+    if (!fs.existsSync(f)) throw new RunError(`${id}: no curation file (${fwd(f)}): the tap on "Curate this file" writes it`);
+    // another order's run holds the lane: refuse before the brief is written (a refused start left an orphan brief per tick)
     const hold = duplicateOf({ state, lane: FIX_LANE, stage: 'fixer', kind: 'audit' });
     if (hold) throw new RunRefused(`${id}: fixer ${hold.id} is ${hold.state} (one fixer run at a time): this one starts after it`, 3);
-    fs.mkdirSync(fixerDir(state), { recursive: true });
-    fs.writeFileSync(brief, text);
-    fs.writeFileSync(sigsFile(brief), JSON.stringify(fixerSigs(rows)));   // each finding's fingerprint as briefed: a decline holds while it matches (fixDeclines)
+    const pick = classExecutor(project, 'docs'), notes = path.join(fixerDir(state), `${id}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}.md`), brief = notes.replace(/\.md$/, '.brief.md');
+    atomicWrite(brief, curateBrief({ project: project.name, dir: id, dec: d.data.fixall, cur: readJsonFile(f), root: project.root }), { dir: true });
     const o = runSpec({ executor: pick.executor, agent: pick.agent, model: pick.model, effort: pick.effort, lane: FIX_LANE, stage: 'fixer', class: 'docs', brief, worktree: project.root, notes, machine: flags.machine, budget: flags.budget, as: flags.as }, env, w);
-    const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: fixerPrompt(brief), ...(flags.queue ? { queue: true } : {}) });
-    const msg = { run: r.run, queued: !!r.queued, directive: id, batch: rows.length, left: plan.left.length - rows.length, brief: brief.replace(/\\/g, '/') };
-    out(flags.json ? JSON.stringify(msg) : `${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} fixer of ${id}: ${rows.length} finding(s), read-only, docs class (${[o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ')}); ${msg.left} left after it; answer -> ${notes.replace(/\\/g, '/')}`);
+    const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: answerPrompt(brief), ...(flags.queue ? { queue: true } : {}) });
+    out(flags.json ? JSON.stringify({ run: r.run, queued: !!r.queued, directive: id, curate: d.data.curate, brief: fwd(brief) }) : started(r, `fixer of ${id}: curate ${d.data.curate}`, o, notes));
     return 0;
   } catch (e) { return launchFail(e, err, FIX_USAGE); }
 }
@@ -312,8 +306,8 @@ function draftStart(c) {
   const files = ['repo', 'project'].flatMap(side => src[side].map(source => ({ source, side, text: readText(path.join(sideRoot(project, side), source)) ?? '' })));
   if (!files.length) throw new RunError(`register draft of ${project.name}: no source file found (${reg ? `the register's sources ${[...reg.sources.repo, ...reg.sources.project].join(', ') || '(none)'} match no file` : `looked for CLAUDE.md / AGENTS.md at ${at || 'the repo root'}`})`);
   // another project's tests in the same monorepo are no guarantor of this one's rules (and would swell the brief's id list)
-  const floor = floorOf(budgetOf(flags, env)), known = knownIds(pdir, tracked.filter(inSub)), batch = fixBatch(withDefaults({ policy: project.policy }).policy);
-  const draft = registerDraft({ files, reg, rules: ledgerRules(state), known, batch });
+  const floor = floorOf(budgetOf(flags, env)), known = knownIds(pdir, tracked.filter(inSub));
+  const draft = registerDraft({ files, reg, rules: ledgerRules(state), known });
   if (!draft.filled.length && !draft.items.length) { out(`register draft of ${project.name}: nothing to draft (every sentence of ${files.map(f => f.source).join(', ')} has its row or is prose)`); return 0; }
   const f = path.join(fixerDir(state), `register-${stampNow()}.draft.json`), d = { project: project.name, floor, known, draft, answers: {} };
   if (!draft.runs) { const { kept } = keepRegisterRun(state, d, null, '', { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) }); out(draftChecked(kept)); return 0; }

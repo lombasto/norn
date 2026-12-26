@@ -37,8 +37,8 @@ body:
   - type: dropdown
     id: sloppachoppa
     attributes:
-      label: "SloppaChoppa (the orc in the dashboard header and the Guard page)"
-      description: "He can be switched off per project: Settings, Guard voice, SloppaChoppa: off."
+      label: "SloppaChoppa (the orc in the dashboard header)"
+      description: "He can be switched off per project: Settings, Slop voice, SloppaChoppa: off."
       options:
         - Keep him
         - Turn him off

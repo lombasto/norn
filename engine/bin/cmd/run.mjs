@@ -350,7 +350,7 @@ export async function doneCmd(argv, env, out, err) {
     if (doneAsks(state, run, flags.outcome ?? 'done', out)) return 7;
     if ((flags.outcome ?? 'done') === 'done' && landGate(spec, run, state, out)) return 6;   // work-order W7: a tip that conflicts with main merges it first (once)
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
-    // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
+    // open BLOCK findings and the second voice's unsettled ones refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
     if ((flags.outcome ?? 'done') === 'done' && await doneSlop(state, run, out, err)) return 4;
     // the supervisor's directory when it is this run's (META_RESULT_DIR), else the state's
     const dir = (env.META_RESULT_DIR && env.META_RUN_ID === run ? env.META_RESULT_DIR : null) || resultDir(state, run);
@@ -431,11 +431,13 @@ export async function doneSlop(state, run, out, err, { parts = null, rust = {} }
   }
   let c, brief = null;
   try { brief = spec.brief ? fs.readFileSync(spec.brief, 'utf8') : null; } catch { /* the model rules read without it, as at the run end */ }
-  try { c = endCheck({ repo: spec.worktree, state, projectDir: pd, voice: spec.policy?.slop?.voice ?? null, brief, lane: spec.lane, run }); }
+  try { c = endCheck({ repo: spec.worktree, state, projectDir: pd, voice: isLandingStage(spec.stage) ? false : spec.policy?.slop?.voice ?? null, brief, lane: spec.lane, run, after: spec.slopOf ?? spec.dodOf ?? null }); }
   catch (e) { err(`slop: could not check (${e.message.split('\n')[0]}): the run end checks the branch again`); return false; }
-  if (!c?.open.length) return false;
-  out(slopPrompt(c.open, null, { projectDir: pd }));
-  out(`${run} DONE refused: ${c.open.length} open slop BLOCK finding(s) on ${c.branch}, no result written. Fix them, commit, and run \`norn done\` again.`);
+  const list = c ? [...c.open, ...c.asks] : [];
+  if (!list.length) return false;
+  out(slopPrompt(list, null, { projectDir: pd }));
+  const n = [c.open.length && `${c.open.length} open slop BLOCK finding(s)`, c.asks.length && `${c.asks.length} finding(s) of the second voice neither fixed nor answered`].filter(Boolean).join(' and ');
+  out(`${run} DONE refused: ${n} on ${c.branch}, no result written. Settle them, commit, and run \`norn done\` again.`);
   return true;
 }
 

@@ -216,8 +216,8 @@ function repeatCard(c, rules, rc, p, items) {
     why: fold ? `the same directive ${said}: each older one restates ${fold.id}. Fold them into ${fold.id} (supersede the older by it)?`
       : `${said}; ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
     source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
-    fix: fold ? { tier: 'card', action: `approve = a directive asks the check-in to supersede the older by ${fold.id}; one directive stays`, patch: olds.map(m => `norn rec supersede ${m.id} --by ${fold.id} --why "restated"`).join('\n'), kind: 'call', ways: [`Fold into ${fold.id}`, 'Keep them apart'] }
-      : { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch, kind: 'call', ways: ['Make it enforced', 'Leave it as prose'] } });
+    fix: fold ? { tier: 'card', action: `approve = a directive asks the check-in to supersede the older by ${fold.id}; one directive stays`, patch: olds.map(m => `norn rec supersede ${m.id} --by ${fold.id} --why "restated"`).join('\n') }
+      : { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch } });
   if (fold) a.fold = fold.id;
   if (best) a.match = { rule: best.r.id, n: best.n, j: +best.j.toFixed(3) };   // the best rule line, named in the card only at >= RULE_MATCH_J
   if (r) { r.cluster = a.id; a.rule = r.id; }
@@ -359,29 +359,29 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     if (x && !x.w.guarantor?.ids.length && found.e.kind !== 'prose') adv.push(advisory({ phase: 'P3', check: 'H1', key: 'guarantor-found', severity: 'low', surface: 'register row', subject: x.w.id,
       places: [placeOf(home0.path, home0.line, null, 'rule'), placeOf(R.regFile, R.regLine(x.w.id), null, 'row')],
       why: `${x.w.id} names no guarantor, but the scan finds ${found.e.kind} ${found.e.target || ''}: "${home0.text.slice(0, 100)}"`.replace(/ +:/, ':'), source: REG_SOURCE,
-      fix: { tier: 'card', action: `name it as the row's guarantor in register.json, or say in the row's how why it is not one`, kind: 'call', ways: ['Name it the guarantor', 'Not a guarantor'] } }));
+      fix: { tier: 'card', action: `name it as the row's guarantor in register.json, or say in the row's how why it is not one` } }));
     const name = f => (f.startsWith('records:') ? f.slice(8) : path.posix.basename(f));
     // a line marked with a key the policy writes no line for (its settings are gone, or the key is mistyped): one to take out, so no home is picked for it
     const dead = ls.filter(l => { const k = policyMark(l.raw); return k && !Object.hasOwn(gens, k); });
     if (dead.length) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-marker', severity: 'medium', surface: 'policy line', subject: id, places: dead.map(l => placeOf(l.path, l.line)),
       why: `marked policy:${policyMark(dead[0].raw)}, but the policy writes no such line, so no Save updates it: "${dead[0].text.slice(0, 120)}"`.slice(0, 300), source: SOURCE + ', hole 3; policy.mjs generatedLines',
-      fix: { tier: 'card', action: 'delete the line, or keep it as a line by hand without the marker', kind: 'call', ways: ['Delete the line', 'Keep it without the marker'] } }));
+      fix: { tier: 'card', action: 'delete the line, or keep it as a line by hand without the marker' } }));
     // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
     if (homes.length > 1 && !e.policy && !dead.length) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
       places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
-      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `${loose(homes[0].path) ? `git does not hold ${name(homes[0].path)}: put the rule in a file that it holds` : `keep it in ${name(homes[0].path)}`}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
+      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `${loose(homes[0].path) ? `git does not hold ${name(homes[0].path)}: put the rule in a file that it holds` : `keep it in ${name(homes[0].path)}`}; replace each copy by a one-line pointer` } }));
     for (const l of ls) {
       if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
-        why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim', kind: 'call', ways: ['Name what enforces it', 'Drop the claim'] } }));
+        why: `says it is enforced, but no register row names by what, and the scan found no hook, deny rule, test or gate for it: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'name what enforces it (a register row, or the check in the line), or drop the claim' } }));
       const k = policyMark(l.raw);
       // the context lines alone: the checkin and executors lines also follow the machine's budget and accounts, so one that differs contradicts no policy
       if (k?.startsWith('context.') && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
-        why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
+        why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->` } }));
     }
   }
   // H1: the rows no must / never line holds (a row is a rule all the same), then the register's drift
   if (R?.error) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'register-unreadable', severity: 'medium', surface: 'register', places: [placeOf(fwd(registerFile(p.project_dir)))],
-    why: R.error, source: REG_SOURCE, fix: { tier: 'card', action: /norn migrate --register/.test(R.error) ? 'run norn migrate --register --project <name>' : 'fix register.json', kind: 'drafts' } }));
+    why: R.error, source: REG_SOURCE, fix: { tier: 'card', action: /norn migrate --register/.test(R.error) ? 'run norn migrate --register --project <name>' : 'fix register.json' } }));
   for (const x of (R?.rows || []).filter(r => !taken.has(r.w.id))) {
     const g = gOf(x.w), home = { path: x.abs, line: x.s?.line ?? null, row: insRow(x.abs), kind: 'register' }, t = x.s?.text || x.w.text;
     rules.push({ id: x.w.id, text: t.length > 300 ? t.slice(0, 297) + '...' : t, home, homes: [home], enforcement: gEnf(x, g), fired: null, repeats: 0, cluster: null, state: g.on ? 'enforced' : 'prose', ...regRule(x, g, null) });
@@ -390,19 +390,19 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
     for (const i of gOf(x.w).ids.filter(i => i.gone)) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'guarantor-gone', severity: 'medium', surface: 'register row', subject: `${x.w.id} ${i.id}`,
       places: [placeOf(R.regFile, R.regLine(x.w.id), null, 'row'), ...(x.s ? [placeOf(x.abs, x.s.line, null, 'rule')] : [])],
       why: `${x.w.id} names its ${x.w.guarantor.kind} guarantor ${i.id}, which resolves to nothing`, source: REG_SOURCE,
-      fix: { tier: 'card', action: `point the row at the ${x.w.guarantor.kind} check that stops it now, or drop the id`, kind: 'call', ways: ['Point it at the new check', 'Drop the id'] } }));
+      fix: { tier: 'card', action: `point the row at the ${x.w.guarantor.kind} check that stops it now, or drop the id` } }));
     if (x.s) continue;
     const d = draftQuote(x.w.text, R.texts[x.w.source]?.text);
     adv.push(advisory({ phase: 'P3', check: 'H1', key: 'row-rotten', severity: 'medium', surface: 'register row', subject: x.w.id,
       places: [placeOf(R.regFile, R.regLine(x.w.id), null, 'row'), ...(d ? [placeOf(x.abs, d.line, null, 'edited')] : [])],
       why: `${x.w.id}: its quote is no longer in ${x.w.source}${d ? ` (edited? line ${d.line})` : ''}: "${x.w.text.slice(0, 120)}"`, source: REG_SOURCE,
-      fix: d ? { tier: 'tap', action: `quote the edited sentence in ${x.w.id}`, patch: JSON.stringify({ id: x.w.id, text: d.text }), kind: 'ready' }
-        : { tier: 'card', action: 'quote the rule where it is now, or drop the row', kind: 'call', ways: ['Quote it again', 'Drop the row'] } }));
+      fix: d ? { tier: 'tap', action: `quote the edited sentence in ${x.w.id}`, patch: JSON.stringify({ id: x.w.id, text: d.text }) }
+        : { tier: 'card', action: 'quote the rule where it is now, or drop the row' } }));
   }
   for (const [src, { abs, text }] of Object.entries(R?.texts || {})) for (const s of text == null ? [] : uncovered(R.reg, src, text))
     if (!R.rows.some(x => x.moved && x.src === src && covers(x.w.text, s.text))) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'rule-unregistered', severity: 'low', surface: 'rule', subject: `${src} ${s.text.slice(0, 200)}`,
       places: [placeOf(abs, s.line)], why: `a sentence of ${src} no register row covers: "${s.text.slice(0, 160)}"`, source: REG_SOURCE,
-      fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule', kind: 'call', ways: ['Add a row', 'It is prose'] } }));
+      fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule' } }));
   // H5: the breaks join, a hard stop's mark (the heading above its home line), the folders the rules' paths share
   joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? breakChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
   const heads = new Map(), headOf = h => { const k = lc(h.path); if (!heads.has(k)) heads.set(k, (readText(h.path) ?? '').split(/\r?\n/)); return heads.get(k).slice(0, h.line).reverse().find(l => /^#{1,6}\s/.test(l)) ?? ''; };
@@ -415,16 +415,16 @@ export function ruleLedger(rows, { project: p = {}, budget = {}, items = {}, hin
   for (const h of hints.filter(x => ['missing-path', 'unknown-command'].includes(x.kind))) {
     const l = at.get(`${lc(h.places[0].file)}:${h.places[0].line}`);
     if (l && h.kind === 'missing-path' && !(h.cands || []).some(tracked)) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-path-unknown', severity: 'low', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
-      why: `a rule names a path git never had (a runtime file or a typo): ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'fix the typo; a file made only at run time is fine - say so in the line', kind: 'drafts' } }));
+      why: `a rule names a path git never had (a runtime file or a typo): ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'fix the typo; a file made only at run time is fine - say so in the line' } }));
     else if (l) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-drift-path', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
-      why: `a rule points at code that is gone: ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'point the rule at the code that replaced it, or retire the rule', kind: 'call', ways: ['Point it at the new code', 'Retire the rule'] } }));
+      why: `a rule points at code that is gone: ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'point the rule at the code that replaced it, or retire the rule' } }));
   }
   // hole 2: a hook / deny rule / git hook no rule line explains
   const all = lines.map(l => l.raw.toLowerCase()).join('\n');
   for (const x of [...E.deny, ...E.githooks, ...E.hooks]) {
     const used = rules.some(r => r.enforcement.target === x.name && r.enforcement.path === x.path) || (x.kind !== 'deny' && all.includes(x.match));
     if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, places: x.path ? [placeOf(x.path)] : [], subject: x.name,
-      why: `${x.kind === 'hook' ? x.name : x.name} has no rule line that says why`, source: SOURCE + ', hole 2', fix: { tier: 'card', action: 'add the rule it enforces (one line, its home file), or remove it', kind: 'call', ways: ['Write the rule line', 'Remove it'] } }));
+      why: `${x.kind === 'hook' ? x.name : x.name} has no rule line that says why`, source: SOURCE + ', hole 2', fix: { tier: 'card', action: 'add the rule it enforces (one line, its home file), or remove it' } }));
   }
   // hole 6: repeated corrections -> one card per cluster, ranked
   const rc = rules.map(r => content(r.text));

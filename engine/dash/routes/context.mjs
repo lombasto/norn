@@ -1,5 +1,5 @@
 // The Context page's routes (PLAN-W9 3.4, stage D6): the ONE instruction scan per project (GET /api/instructions: its summary or one
-// capped part), kept here with its rebuild workers (lib/guard-scan.mjs) - Docs, the Guard and the Inbox read the same cache through
+// capped part), kept here with its rebuild workers (lib/guard-scan.mjs) - Docs, Slop and the Inbox read the same cache through
 // cx.use('context') - and the setup review (POST /api/context/setup/review, /api/context/setup: one role's launch policy, its save and
 // undo). The setup gaps the strip, the Overview and Add a project show (setupOf) are written here too. server.mjs loads it with every
 // module of the folder. It imports neither server.mjs nor another route module.
@@ -25,13 +25,13 @@ export const setupBuilds = { n: 0 };
 export default cx => {
   // the profile helpers (capsRec, profileFor, profileNow, decNum) are cx.use('settings')'s, adopt's factsKnown cx.use('adopt')'s
   const { o, fail, st, one, rec, machine, home, settingsState, policyOf, reloadProjects, writeProject } = cx;
-  // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
+  // META-UX-BUILD S1: Context and Docs read ONE instruction scan per project, never run in a request: the last view
   // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and rebuilt by a worker thread
   // (lib/guard-scan.mjs, this server's own home + machine). A new view, or the end of a rebuild a page was shown as "refreshing",
   // reaches the page as the stream's derived event (in the sig).
   // dash-process P3 (RM-b-82): the scan runs for someone, and not back to back. Its worker (63-162 MB) was alive 68 % of the time: every
-  // project ever read was due again 60 s after its last scan ended. Now a scan is due only while a page that shows it (Context, Docs,
-  // the Slop page's lists: insAsk) asked in the last o.insWantMs (15 min); the Inbox, the header and the stream read the kept view
+  // project ever read was due again 60 s after its last scan ended. Now a scan is due only while a page that shows it (Context, Docs:
+  // insAsk) asked in the last o.insWantMs (15 min); the Inbox, the header and the stream read the kept view
   // (insCache) and ask nothing. The next scan starts no sooner than o.insTtlMs (60 s) and 10 times the last scan's duration after that
   // worker exited (5 min for a 30 s scan), one worker at a time across projects. A project with no view yet waits only for the running one.
   const ins = new Map(), insWorkers = new Set(), insLast = { end: 0, took: 0 };   // insWorkers: the running rebuild (at most one): the close hook ends it

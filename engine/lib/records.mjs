@@ -12,7 +12,7 @@ import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { recordViewSet, writeViewSet, writeViewSetAsync } from './views.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
-import { checkinBelow, checkinJudged, replayScoresOf, claudeRank } from './floor.mjs';
+import { checkinBelow, checkinJudged } from './floor.mjs';
 import { running } from './procs.mjs';
 import { NID, idNum, idHome } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { before, LIVE } from './runchain.mjs';   // the one list of what a run continues (the mailbox reads it) and of the live states (the mail guard)
@@ -67,12 +67,12 @@ export const KINDS = {
   } },
   directive: { prefix: 'DIR-', file: 'records', events: {
     create: { from: null, to: 'active', roles: OWNER },
-    done: { from: ['active'], to: 'done', roles: [...CK, ...OWNER] },   // the owner's tap too: the last verdict on a Fix all closes it (POST /api/fixresult)
+    done: { from: ['active'], to: 'done', roles: [...CK, ...OWNER] },   // the owner's tap too: the verdict on a curation closes its order (POST /api/fixresult)
     supersede: { from: ['active'], to: 'superseded', roles: [...CK, ...OWNER] },
     revoke: { from: ['active'], to: 'revoked', roles: OWNER },
   } },
   lane: { prefix: 'L:', file: 'records', events: {
-    create: { from: null, to: 'active', roles: [...CK, ...OWNER] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task)
+    create: { from: null, to: 'active', roles: [...CK, ...OWNER, 'tick'] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task); the tick a chop's (slop/chop.mjs)
     park: { from: ['active'], to: 'parked', roles: CK },
     unpark: { from: ['parked'], to: 'active', roles: [...CK, 'launcher'] },   // launcher: only for the stage that overtook the park (check below, reopens)
     done: { from: ['active', 'parked'], to: 'done', roles: CK },
@@ -1246,14 +1246,14 @@ function mailGuard(stateDir, e, run, st) {
   }
 }
 // RM-26: a decision a check-in run writes carries the executor / model / effort that run started with (its runs.jsonl start) and how
-// they were judged when it was made (RM-b-106 S12, floor.mjs checkinJudged): made_under { executor, model, effort, judged: 'floor' |
-// 'replay' | 'none' } and, judged by the floor only, below_floor (floor.mjs checkinBelow). The replay report is read only for a model the
-// floor does not rank. Only this stamps it (a caller's own made_under is dropped); no run, or a run start with no model, = no stamp.
+// they were judged (RM-b-106 S12, floor.mjs checkinJudged): made_under { executor, model, effort, judged: 'floor' | 'none' } and, judged
+// by the floor only, below_floor (floor.mjs checkinBelow). Only this stamps it (a caller's own made_under is dropped); no run, or a run
+// start with no model, = no stamp.
 function madeUnder(stateDir, d, by, run) {
   const { made_under: _, ...rest } = d;
   const r = by === 'checkin' && run ? fold(readEvents(recordsFile(stateDir, 'run'))).items[run] : null;
   if (!r?.data?.model) return rest;
-  const { executor, model } = r.data, effort = r.data.effort ?? null, judged = checkinJudged({ executor, model }, claudeRank(model) ? null : replayScoresOf(stateDir));
+  const { executor, model } = r.data, effort = r.data.effort ?? null, judged = checkinJudged(model);
   return { ...rest, made_under: { ...(executor ? { executor } : {}), model, effort, judged, ...(judged === 'floor' ? { below_floor: checkinBelow({ model, effort }).length > 0 } : {}) } };
 }
 // NORN-WATCH S4: a deliverable a queued run takes as an input (queue field `inputs`) cannot be parked (RM-b-69: or dropped) under it

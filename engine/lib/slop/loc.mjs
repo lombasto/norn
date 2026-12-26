@@ -54,7 +54,7 @@ export function mainRef(repo, { main = 'main', remote = 'origin' } = {}) {
  * that changes nothing there is another project's landing (left out). */
 export function landings(repo, ref, since) {
   const below = gitRun(repo, ['rev-parse', '--show-prefix']).trim() !== '';
-  // ONE git log (the slop meter reads 30 days of landings in its 3 s budget): each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
+  // ONE git log for every landing: each commit is \x01<header>\0\n<numstat>\0<numstat>\0...,
   // a merge diffed against its first parent, the root commit against the empty tree (log.showRoot)
   const log = gitRun(repo, ['-c', 'log.showRoot=true', 'log', '--first-parent', '--diff-merges=first-parent', '--numstat', '-z', '--no-renames', '--relative', '--format=%x01%H%x09%cI%x09%s', `--since=${new Date(localMidnight(`${since} 00:00`)).toISOString()}`, ref]).split('\x01').filter(Boolean);
   return log.map(chunk => {
@@ -71,6 +71,13 @@ export function landings(repo, ref, since) {
     const code_changed = (added.code || 0) + (deleted.code || 0);
     return { sha, day: localDay(at), subject, added, deleted, code_changed, big: code_changed > BIG_LANDING };
   }).filter(Boolean);
+}
+
+/** the code main gained in the last 7 calendar days, today and the six before (growth.mjs): { tip, day, since, net, landings: [{ sha, day, subject, net }] }, newest first */
+export function weekGrowth(repo, { main, remote, now = Date.now() } = {}) {
+  const ref = mainRef(repo, { main, remote }), since = localDay(localMidnight(now, -6)), tip = gitRun(repo, ['rev-parse', ref]).trim();
+  const ls = landings(repo, tip, since).map(l => ({ sha: l.sha, day: l.day, subject: l.subject, net: (l.added.code || 0) - (l.deleted.code || 0) }));
+  return { tip, day: localDay(now), since, net: ls.reduce((n, l) => n + l.net, 0), landings: ls };
 }
 
 /**

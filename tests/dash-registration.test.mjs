@@ -2,7 +2,7 @@
 // reads: engine/dash/index.html, engine/dash/pages/*.mjs, engine/dash/norn/*.mjs
 // reads: engine/dash/ui.mjs, engine/dash/docs.mjs, engine/dash/prose.mjs, engine/dash/ledger.mjs, engine/dash/adopt.mjs, engine/dash/home.mjs
 // reads: engine/dash/shell.mjs, engine/dash/cells.mjs, engine/dash/cards.mjs, engine/dash/widgets.mjs, engine/dash/insparts.mjs, engine/dash/subviews.mjs
-// reads: engine/dash/guardparts.mjs, engine/dash/docparts.mjs, engine/dash/activity.mjs, engine/dash/testparts.mjs, engine/dash/srchistory.mjs, engine/dash/diffview.mjs
+// reads: engine/dash/docparts.mjs, engine/dash/activity.mjs, engine/dash/testparts.mjs, engine/dash/srchistory.mjs, engine/dash/diffview.mjs
 // reads: engine/dash/goto.mjs, engine/dash/confirm.mjs, engine/dash/chatview.mjs, engine/dash/cwindow.mjs, engine/dash/icons.mjs, engine/dash/usecount.mjs, engine/dash/pics.mjs, engine/dash/picview.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ import { masked } from '../engine/lib/slop/lang/index.mjs';
 import lint from '../eslint.config.mjs';
 
 test('every tab and setup page keeps its primary request, project scope and stream inputs', async () => {
-  const routes = { lanes: 'lanes', runs: 'agents', spend: 'usage', slop: 'guard', tests: 'tests', code: 'code', context: 'instructions',
+  const routes = { lanes: 'lanes', runs: 'agents', spend: 'usage', slop: 'slop', tests: 'tests', code: 'code', context: 'instructions',
     records: 'records', ledger: 'ledger', docs: 'docs', dwarves: 'dwarves', roadmap: 'roadmap', settings: 'settings', adopt: 'adopt' };
   const single = ['records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
   assert.deepEqual([...TABS.map(([tab]) => tab), 'adopt'], Object.keys(routes));
@@ -33,27 +33,26 @@ test('every tab and setup page keeps its primary request, project scope and stre
 
 test('page queries round-trip and do not apply another page’s filters', () => {
   const queries = { lanes: 'show=planned,old&type=review', runs: 'run=RUN-b-1&lane=two%20words&state=running',
-    slop: 'sub=fix&finding=A-2', tests: 'case=unit%3A%3Aa%20b', code: 'file=src%2Fa%20b.mjs', docs: 'sub=files&doc=doc-1&line=42&find=A-2', dwarves: 'dwarf=dw-1' };
+    slop: 'sub=chops', tests: 'case=unit%3A%3Aa%20b', code: 'file=src%2Fa%20b.mjs', docs: 'sub=files&doc=doc-1&line=42&find=A-2', dwarves: 'dwarf=dw-1' };
   for (const tab of Object.keys(PAGES)) {
     const q = new URLSearchParams(queries[tab]), state = pageState(tab, q), out = new URLSearchParams(pageQuery(state).slice(1));
     assert.deepEqual(Object.fromEntries(out), Object.fromEntries(q), tab);
     assert.deepEqual(pageState(tab, out), state, tab);
   }
   assert.equal(pageState('lanes', new URLSearchParams('lane=abc')).runsView.lane, '');
-  assert.equal(pageState('runs', new URLSearchParams('kind=ready')).slopKind, null);
 });
 
 test('each stream source refreshes its consumers even when it also refreshes the strip', () => {
-  const parts = 'runs spend slop tests context code settings adopt';
+  const parts = 'runs spend tests context code settings adopt', slop = parts + ' slop';   // slop reads some parts, the others all of them
   for (const [event, key, pages] of [
     ['rec', 'runs', 'lanes runs spend slop tests records dwarves roadmap settings adopt'],
     ['rec', 'records', 'lanes runs spend slop tests context records dwarves roadmap settings adopt'],
-    ['rec', 'adopt', 'adopt'], ['rec', 'waivers', 'slop'],
-    ['rec', 'deliverables', 'lanes runs dwarves roadmap'], ['rec', 'mail', 'lanes runs records'], ['rec', 'collide', 'lanes'],
-    ['derived', 'ledger', parts + ' records ledger'], ['derived', 'docs', parts + ' docs'], ['derived', 'ins', parts + ' docs'],
-    ['derived', 'dlv', parts + ' lanes'], ['derived', 'branches', parts + ' lanes'],
+    ['rec', 'adopt', 'adopt'], ['rec', 'waivers', 'slop'], ['rec', 'guard', 'runs'],
+    ['rec', 'deliverables', 'lanes runs slop dwarves roadmap'], ['rec', 'mail', 'lanes runs records'], ['rec', 'collide', 'lanes'],
+    ['derived', 'ledger', parts + ' records ledger'], ['derived', 'docs', parts + ' docs'], ['derived', 'ins', slop + ' docs'],
+    ['derived', 'dlv', slop + ' lanes'], ['derived', 'branches', parts + ' lanes'],
     ['derived', 'reading', parts], ['derived', 'live', parts], ['derived', 'account', parts],
-    ['derived', 'roadmap', parts + ' lanes roadmap'], ['derived', 'plan', parts + ' lanes'], ['derived', 'lanes', parts + ' lanes'], ['derived', 'guard', parts], ['state', '', 'lanes settings'],
+    ['derived', 'roadmap', parts + ' lanes roadmap'], ['derived', 'plan', slop + ' lanes'], ['derived', 'lanes', slop + ' lanes'], ['derived', 'slop', slop], ['state', '', 'lanes settings'],
   ]) {
     const why = keysOf(event, { file: key + '.jsonl', parts: [key] });
     for (const tab of Object.keys(PAGES)) assert.equal(refetchFor(tab, why).page, pages.split(' ').includes(tab), `${event} ${key}: ${tab}`);
@@ -73,10 +72,10 @@ test('switching away from Lanes clears the row targeted by the URL', () => {
 });
 
 test('switching views drops incompatible selections, but a dossier keeps its dwarf until page navigation', () => {
-  for (const [tab, key, view] of [['slop', 'finding', 'rules'], ['docs', 'doc', 'rules'], ['tests', 'case', 'runtime'], ['code', 'codeFile', 'map']]) {
-    const s = { tab, [key]: 'selected', subLimit: 80, batch: 'one', fixall: {} };
+  for (const [tab, key, view] of [['docs', 'doc', 'rules'], ['tests', 'case', 'runtime'], ['code', 'codeFile', 'map']]) {
+    const s = { tab, [key]: 'selected', subLimit: 80 };
     changeSubview(s, view);
-    assert.deepEqual([s.sub, s[key], s.subLimit, s.batch, s.fixall], [view, null, null, null, null]);
+    assert.deepEqual([s.sub, s[key], s.subLimit], [view, null, null]);
     assert.equal(pageQuery(s), `&sub=${view}`);
   }
   const s = { tab: 'dwarves', dwarf: 'dw-1' };

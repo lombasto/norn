@@ -1149,22 +1149,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/eval-checkin.test.mjs",
-   "wall_ms": 273,
-   "cases_ms": 32,
-   "outside_ms": 241,
-   "cases": 11,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/eval-report.test.mjs",
-   "wall_ms": 219,
-   "cases_ms": 14,
-   "outside_ms": 205,
-   "cases": 2,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/executors.test.mjs",
    "wall_ms": 3034,
    "cases_ms": 2822,
@@ -1217,30 +1201,6 @@
    "wall_ms": 392,
    "cases_ms": 55,
    "outside_ms": 337,
-   "cases": 6,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/fixall.test.mjs",
-   "wall_ms": 3099,
-   "cases_ms": 2748,
-   "outside_ms": 351,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/fixcard.test.mjs",
-   "wall_ms": 3432,
-   "cases_ms": 2912,
-   "outside_ms": 520,
-   "cases": 4,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/fixer-declines.test.mjs",
-   "wall_ms": 1812,
-   "cases_ms": 1391,
-   "outside_ms": 421,
    "cases": 6,
    "phase": "parallel"
   },
@@ -1322,30 +1282,6 @@
    "cases_ms": 181,
    "outside_ms": 373,
    "cases": 8,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-dash.test.mjs",
-   "wall_ms": 4380,
-   "cases_ms": 3756,
-   "outside_ms": 624,
-   "cases": 4,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-subviews.test.mjs",
-   "wall_ms": 7952,
-   "cases_ms": 7509,
-   "outside_ms": 443,
-   "cases": 12,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/guard-view.test.mjs",
-   "wall_ms": 265,
-   "cases_ms": 18,
-   "outside_ms": 247,
-   "cases": 5,
    "phase": "parallel"
   },
   {
@@ -2557,14 +2493,6 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/slop-batches.test.mjs",
-   "wall_ms": 2659,
-   "cases_ms": 2296,
-   "outside_ms": 363,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/slop-companion.test.mjs",
    "wall_ms": 1434,
    "cases_ms": 1078,
@@ -2645,27 +2573,11 @@
    "phase": "parallel"
   },
   {
-   "file": "tests/slop-meter.test.mjs",
-   "wall_ms": 786,
-   "cases_ms": 312,
-   "outside_ms": 474,
-   "cases": 7,
-   "phase": "parallel"
-  },
-  {
    "file": "tests/slop-off.test.mjs",
    "wall_ms": 1832,
    "cases_ms": 1359,
    "outside_ms": 473,
    "cases": 6,
-   "phase": "parallel"
-  },
-  {
-   "file": "tests/slop-page.test.mjs",
-   "wall_ms": 146,
-   "cases_ms": 14,
-   "outside_ms": 132,
-   "cases": 2,
    "phase": "parallel"
   },
   {

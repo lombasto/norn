@@ -109,7 +109,7 @@ export function renderMore(tab, o = {}) {
 }
 
 // ---- the status strip: the page project's n running (its cap, reserve and merge slot are the header's Workers box's: header-agents S6,
-// SPEC F7 - the strip never repeats them), usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
+// SPEC F7 - the strip never repeats them), usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count. Each
 // field shows "…" until /api/strip answers (index.html keeps the last answer while a newer one loads). Norn look: the three Norns -
 // Urd what was (landed by the lanes today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
 // OVERVIEW-TRUTH (4): the strip names its scope - the counts are the page's project(s), the usage is the account's (every project)
@@ -125,10 +125,7 @@ function fields(s, ctx) {
   // due: the latest time (a change brings one at the next tick); past = no tick has come since, for the tick that finds the wait over is in it (tick.mjs)
   const due = ck.due ? `<b>${esc(fmtTime(ck.due, ctx.now))}</b>` : null;
   const checkin = ck.paused ? 'check-ins paused' : ck.running ? 'check-in <b>running</b>' : !due ? 'next check-in: not known yet' : Date.parse(ck.due) > ctx.now ? `next check-in by ${due}` : `check-in due since ${due}`;
-  // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
-  const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
-  return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
-    slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
+  return { running: `${who}<b>${int(s.running)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`, slow: slowWord(s.speed) };
 }
 // dash-speed S2: the time over now furthest over its budget (speedwatch.mjs strip: never a size or a count), "slow: lanes 2.3 s (budget 0.2 s)"; both in
 // seconds from a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
@@ -136,17 +133,17 @@ const slowWord = sp => { const w = sp?.worst; if (!w) return ''; const ms = v =>
   return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${ms(w.value)} (budget ${ms(w.limit)})`; };
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
-  const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,
+  const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,
     // X2d: what needs him opens the controller window's inbox panel on Needs you (index.html's act cw-panel), the slow word with its card marked
     needs = `<button type="button" class="lnk" data-act="cw-panel" title="what needs you, in the controller window's inbox">${f.needs}</button>`,
     slow = f.slow ? `<button type="button" class="lnk" data-act="cw-panel" data-id="inbox-speed" id="strip-slow" title="a dashboard speed budget is over: its row in the inbox says since when">${f.slow}</button>` : '';
   if (ctx.look === 'norn') {
     const part = (tone, name, html) => `<span class="np tone-${tone}"><b>${name}</b><span>${html}</span></span>`;
     return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed by lanes today · ` : ''}${f.usage}`)}`
-      + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}${slow ? ` · ${slow}` : ''}`)}`
+      + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slow ? ` · ${slow}` : ''}`)}`
       + `${part('skuld', 'Skuld', `${needs}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
   }
-  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${needs}${slop}${slow}</div>`;
+  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${needs}${slow}</div>`;
 }
 
 /** the strip on the page: paint(answer, { look, project }) draws an answer, tick() the held one again. Its words change with the clock too - "next check-in
@@ -163,13 +160,13 @@ export function stripPainter(put) {
 // PARTS), 'state' (the pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only
 // for its own keys. Lanes and Runs: 'mail' too - a mail to a lane is an item of its running run's checklist (progress.mjs runProgress)
 // (CI-47466891083). dash-speed S11a (RM-b-82, DEC-b-387): `derived` names its parts - a quiet Lanes page refetched 12 of 16 tabs at the
-// 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed),
-// guard both (the Guard's logs, guard.jsonl's alarms: the pages listing every part show either); the strip tells them apart.
+// 15 s cap of one coarse event. A page key is a file or a part: roadmap is both (the tree's hash, roadmap.jsonl: the roadmap changed);
+// the strip tells them apart.
 export const PAGE_KEYS = Object.fromEntries(Object.entries(PAGES).map(([id, page]) => [id, page.keys]));
 // what /api/strip reads (routes/shell.mjs statusStrip): the fold (records, runs), the lane counts (worldOf: deliverables, the deliverables
-// from git, the plan, the clock's part, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live usage,
-// the slop meter (the guard part) - never mail, collide, guard / waiver / instruction records, the ledger, the docs, the account usage
-export const STRIP_FILES = ['records', 'runs', 'deliverables', 'adopt', 'roadmap'], STRIP_PARTS = ['reading', 'live', 'branches', 'dlv', 'plan', 'lanes', 'roadmap', 'guard'];
+// from git, the plan, the clock's part, the branch scan, the tree), the setup gaps (roadmap), the needs-you rows (adopt), the usage reading and live
+// usage - never mail, collide, guard / waiver / instruction records, the ledger, the docs, the account usage
+export const STRIP_FILES = ['records', 'runs', 'deliverables', 'adopt', 'roadmap'], STRIP_PARTS = ['reading', 'live', 'branches', 'dlv', 'plan', 'lanes', 'roadmap'];
 const withStrip = (keys, read) => (keys.some(k => read.includes(k)) ? ['strip', ...keys] : keys);
 /** a stream event -> its keys */
 export function keysOf(ev, data = {}) {

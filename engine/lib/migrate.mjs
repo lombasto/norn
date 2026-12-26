@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './atomic.mjs';
-import { loadState } from './records.mjs';
 import { placeOf } from './advisory.mjs';
 import { readingWindow } from './status.mjs';
 import { modelSplit } from './harness/claude.mjs';
@@ -75,8 +74,8 @@ export const splitOff = x => x.total !== null && Math.abs(x.usd - x.total) > SPL
 
 // ---------- doc-findings-view S2: every stored finding to `places` (norn migrate --places) ----------
 // The old form named one path + line, a conflict's other side (`other`) and a copy's file in `items[].path`. The stores that keep findings
-// are rewritten once per project: the repeat cards of instructions/rules.json, the list of tests/advisories.json, the rows of
-// fixer/<DIR>.findings.json of the active Fix all directives; the scan cache instructions-view.json is deleted (the next scan writes it).
+// are rewritten once per project: the repeat cards of instructions/rules.json, the list of tests/advisories.json; the scan cache
+// instructions-view.json is deleted (the next scan writes it).
 // A finding that has places already is left as it is: a second run changes nothing.
 const isOld = a => a && !Array.isArray(a.places);
 /** one finding of the old form -> its places form (home first, then the other side, then each copy; an item keeps only its quoted text) */
@@ -87,8 +86,8 @@ export function placesOf(a) {
   const places = [...(file ? [placeOf(file, line)] : []), ...(other ? [placeOf(other)] : []), ...copies.map(x => placeOf(x.path || file, x.line ?? null, null, x.path ? 'copy' : undefined))];
   return { ...rest, places, ...(texts.length ? { items: texts } : {}) };
 }
-/** state -> [{ file, changed, deleted? }] (dryRun: nothing written); items = the records (the active Fix all directives) */
-export function migratePlaces(state, { dryRun = false, items = loadState(state).items } = {}) {
+/** state -> [{ file, changed, deleted? }] (dryRun: nothing written) */
+export function migratePlaces(state, { dryRun = false } = {}) {
   const out = [];
   const rewrite = (f, list, put) => {
     let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
@@ -98,8 +97,6 @@ export function migratePlaces(state, { dryRun = false, items = loadState(state).
   };
   rewrite(path.join(state, 'instructions', 'rules.json'), j => j.cards, (j, v) => { j.cards = v; });
   rewrite(path.join(state, 'tests', 'advisories.json'), j => j.list, (j, v) => { j.list = v; });
-  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall))
-    rewrite(path.join(state, 'fixer', `${d.id}.findings.json`), j => j.rows, (j, v) => { j.rows = v; });
   const cache = path.join(state, 'instructions-view.json');
   if (fs.existsSync(cache)) { if (!dryRun) fs.rmSync(cache); out.push({ file: cache, changed: 0, deleted: true }); }
   return out;

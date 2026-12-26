@@ -128,9 +128,12 @@ export function speedwatch(o = {}) {
     .then(() => fs.promises.appendFile(o.file, JSON.stringify(row) + '\n')).catch(() => { lost++; }); };
   // on restart the open breaches and the waivers come back from the file (nothing in it is deleted); the digest folds it the same way (speedfix.mjs).
   // slow-now S1: a breach a budget row measures comes back not over now (its window is empty) until a judged window is over; an event
-  // breach (event(), no window) is over while open, as before the restart; but what the daily bench found is of its night on its own sample, never now
-  const measured = k => Object.hasOwn(B.process, k) || k.startsWith('paint ') || Object.hasOwn(B.routes, k.slice(0, k.lastIndexOf(' '))), eventOver = k => !measured(k) && !k.startsWith('decay ');
-  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { const f = foldSpeed(t); for (const [k, v] of f.open) open.set(k, { ...v, over_now: eventOver(k) }); for (const [k, v] of f.waived) waived.set(k, v); })
+  // breach (event(), no window) is over while open, as before the restart; but what the daily bench found is of its night on its own sample, never now.
+  // A breach of a route with no budget row any more (renamed, removed) ends here: nothing measures it, and as an event it was "slow" for a day
+  const row = k => Object.hasOwn(B.routes, k.slice(0, k.lastIndexOf(' '))), measured = k => Object.hasOwn(B.process, k) || k.startsWith('paint ') || row(k), eventOver = k => !measured(k) && !k.startsWith('decay ');
+  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { const f = foldSpeed(t);
+    for (const [k, v] of f.open) { if (k.startsWith('/') && !row(k)) endEvent(k, v, new Date(now()).toISOString()); else open.set(k, { ...v, over_now: eventOver(k) }); }
+    for (const [k, v] of f.waived) waived.set(k, v); })
     .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
   // a stall: the loop ran late past stallMs since the last check; it names the requests in flight then (one of them blocked the loop, or

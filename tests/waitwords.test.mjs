@@ -78,6 +78,7 @@ const LITERAL = {
   'MERGE: no merge leader confirmed yet (the tick claims it) - this home only opens PRs': ['leader', /^waits: this home is not the merge leader \(no merge leader confirmed yet/],
   'MERGE: merge leader claim not confirmed for 95 s (fenced) - this home only opens PRs': ['leader', /\(merge leader claim not confirmed for 95 s \(fenced\)\)$/],
   'PAUSED queue (C:/s/demo/PAUSED)': ['paused', /^held: paused$/],
+  'growth: +3,412 lines of code on main in 7 d, limit 3,000 (a repair or a removal starts: its brief says Fix: or Chop:)': ['growth', /^held: the code grew 3,412 lines in 7 days \(limit 3,000\)$/],
   'usage: weekly unknown': ['usage', /^held: weekly usage not measured yet/],
   'usage: RATE_OK unknown': ['usage', /^held: hourly usage not measured yet$/],
   'usage: RATE_OK=0': ['usage', /^held: usage over the hourly cap$/],

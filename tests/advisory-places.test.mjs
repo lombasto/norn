@@ -7,17 +7,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { advisory, placeOf, storedFindings } from '../engine/lib/advisory.mjs';
+import { advisory, crossings, placeOf, storedFindings } from '../engine/lib/advisory.mjs';
 import { staticChecks } from '../engine/lib/instrchecks.mjs';
 import { ruleLedger } from '../engine/lib/rules.mjs';
 import { migratePlaces } from '../engine/lib/migrate.mjs';
-import { fixerBrief, briefRows } from '../engine/lib/fixer.mjs';
 
 after(cleanTmp);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
 const fwd = p => p.replace(/\\/g, '/');
-const FIX = { tier: 'card', action: 'x', kind: 'drafts' };
+const FIX = { tier: 'card', action: 'x' };
 // the scans' paths under a neutral home C:/u (the repo is public: no user name, layout.test.mjs; no home path, lint.test.mjs); each
 // pinned id is what the old hash, sha1 of phase|key|path|line|subject, gave these paths
 const MEM = 'C:/u/.claude/projects/c--u-Documents-Github-norn-public/memory', NP = 'C:/u/Documents/Github/norn-public';
@@ -39,6 +38,14 @@ test('the record: places only (no path / line / other); an item with a file is r
   assert.throws(() => advisory({ key: 'k', severity: 'low', surface: 's', places: [], why: 'w', source: 's', items: [{ path: 'C:/x', text: 'a copy' }], fix: FIX }), /quoted texts only/);
   assert.throws(() => storedFindings([{ id: 'A-1', path: 'C:/x', line: 2 }], 'rules.json'), /norn migrate --places/);
   assert.deepEqual(placeOf('records:DIR-43'), { record: 'DIR-43' });
+});
+
+test('L-19: a corrupt seen.json throws and is not written back; a missing one starts empty', () => {
+  const state = mkTmp('meta-l19-'), seen = path.join(state, 'advisory', 'seen.json');
+  assert.equal(crossings(state, [{ id: 'A-1' }])[0].new, true, 'no store: the first sighting is new');
+  w(seen, '{ torn');
+  assert.throws(() => crossings(state, [{ id: 'A-1' }]), SyntaxError);
+  assert.equal(fs.readFileSync(seen, 'utf8'), '{ torn', 'the history is not overwritten');
 });
 
 test('check 19 on 30 "never" lines gives 30 places, the why keeps the count and lists no line', () => {
@@ -63,41 +70,30 @@ test('two copies of a rule in one file are two places of the several-homes findi
   assert.ok(!sev.items, 'no copy is an item any more');
 });
 
-test('the fixer brief keeps file: path:line for the first place and adds also at: with every other place', () => {
-  const t = fixerBrief({ project: 'p', dir: 'DIR-1', dec: 'DEC-1', root: 'C:/r', readFile: () => null,
-    rows: [{ id: 'A-1', key: 'k', places: [placeOf('C:/r/CLAUDE.md', 19), placeOf('C:/r/docs/RULES.md', 7, 9), { record: 'DIR-4' }], why: 'same rule', action: 'fold' }] });
-  assert.match(t, /^- id: A-1\n {2}file: CLAUDE\.md:19\n {2}also at: docs\/RULES\.md:7-9, DIR-4$/m);
-  assert.deepEqual(briefRows(t), [{ id: 'A-1', file: 'CLAUDE.md', line: 19 }]);
-});
 
 test('norn migrate --places rewrites the old-form stores, deletes the scan cache; a second run changes nothing', () => {
   const state = mkTmp('meta-places-st-');
   w(path.join(state, 'instructions', 'rules.json'), JSON.stringify({ at: 'x', rules: {}, retired: {}, cards: [{ id: 'A-c', key: 'rule-repeated', path: 'records:DIR-9', line: null, items: [{ text: 'DIR-3: said' }] }] }));
   w(path.join(state, 'tests', 'advisories.json'), JSON.stringify({ at: 'x', list: [{ id: 'A-t', key: 'tests-copy-paste', path: 'tests/a.test.mjs', line: null, items: [{ line: 4, text: 'same as tests/b.test.mjs' }] }] }));
-  w(path.join(state, 'fixer', 'DIR-7.findings.json'), JSON.stringify({ directive: 'DIR-7', rows: [{ id: 'A-f', key: 'k', path: 'C:/r/M.md', line: 11, other: 'C:/r/AGENTS.md' }] }));
   w(path.join(state, 'instructions-view.json'), '{}');
-  const items = { 'DIR-7': { id: 'DIR-7', kind: 'directive', state: 'active', data: { fixall: 'DEC-1' } } };
-  const one = migratePlaces(state, { items });
-  assert.equal(one.reduce((n, x) => n + x.changed, 0), 3);
+  const one = migratePlaces(state);
+  assert.equal(one.reduce((n, x) => n + x.changed, 0), 2);
   assert.ok(!fs.existsSync(path.join(state, 'instructions-view.json')));
   const rd = f => JSON.parse(fs.readFileSync(path.join(state, f), 'utf8'));
   assert.deepEqual(rd('instructions/rules.json').cards[0].places, [{ record: 'DIR-9' }]);
   assert.deepEqual(rd('instructions/rules.json').cards[0].items, [{ text: 'DIR-3: said' }]);
   assert.deepEqual(rd('tests/advisories.json').list[0].places, [{ file: 'tests/a.test.mjs', line: null }, { file: 'tests/a.test.mjs', line: 4 }]);
-  const row = rd('fixer/DIR-7.findings.json').rows[0];
-  assert.deepEqual(row.places, [{ file: 'C:/r/M.md', line: 11 }, { file: 'C:/r/AGENTS.md', line: null }]);
-  for (const k of ['path', 'line', 'other']) assert.ok(!(k in row), k);
-  const before = ['instructions/rules.json', 'tests/advisories.json', 'fixer/DIR-7.findings.json'].map(f => fs.readFileSync(path.join(state, f), 'utf8'));
-  const two = migratePlaces(state, { items });
-  assert.equal(two.reduce((n, x) => n + x.changed, 0), 0);
-  assert.deepEqual(['instructions/rules.json', 'tests/advisories.json', 'fixer/DIR-7.findings.json'].map(f => fs.readFileSync(path.join(state, f), 'utf8')), before);
-  storedFindings(rd('fixer/DIR-7.findings.json').rows, 'DIR-7.findings.json');
+  for (const x of [rd('instructions/rules.json').cards[0], rd('tests/advisories.json').list[0]]) for (const k of ['path', 'line', 'other']) assert.ok(!(k in x), k);
+  const raw = () => ['instructions/rules.json', 'tests/advisories.json'].map(f => fs.readFileSync(path.join(state, f), 'utf8')), before = raw();
+  assert.equal(migratePlaces(state).reduce((n, x) => n + x.changed, 0), 0);
+  assert.deepEqual(raw(), before);
+  storedFindings(rd('tests/advisories.json').list, 'advisories.json');
 });
 
 test('no producer passes path / line / other to advisory(), and no reader reads .other or items[].path', () => {
   // the producers and readers of findings (migrate.mjs reads the old form on purpose: it rewrites it)
-  const files = ['lib/advisory.mjs', 'lib/instrchecks.mjs', 'lib/rules.mjs', 'lib/readev.mjs', 'lib/audit.mjs', 'lib/testscli.mjs', 'lib/instructions.mjs', 'lib/guardview.mjs', 'lib/fixer.mjs', 'lib/mcp.mjs',
-    'dash/server.mjs', 'dash/docparts.mjs', 'dash/insparts.mjs', 'dash/guardparts.mjs', 'dash/cards.mjs', 'dash/cells.mjs', 'dash/pages/docs.mjs', 'dash/pages/slop.mjs', 'dash/pages/context.mjs', 'dash/pages/tests.mjs']
+  const files = ['lib/advisory.mjs', 'lib/instrchecks.mjs', 'lib/rules.mjs', 'lib/readev.mjs', 'lib/audit.mjs', 'lib/testscli.mjs', 'lib/instructions.mjs', 'lib/pagechips.mjs', 'lib/fixer.mjs', 'lib/mcp.mjs',
+    'dash/server.mjs', 'dash/docparts.mjs', 'dash/insparts.mjs', 'dash/cards.mjs', 'dash/cells.mjs', 'dash/pages/docs.mjs', 'dash/pages/slop.mjs', 'dash/pages/context.mjs', 'dash/pages/tests.mjs']
     .map(f => [f, fs.readFileSync(path.join(ROOT, 'engine', f), 'utf8')]);
   for (const [f, t] of files) {
     for (const m of t.matchAll(/advisory\(\{[^;]*?\}\)/gs)) assert.doesNotMatch(m[0].slice(0, 400), /\b(?:path|line|other):/, `${f}: advisory() with path / line / other`);

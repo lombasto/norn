@@ -10,12 +10,12 @@ import { SUB_CAP } from '../subviews.mjs';
 
 // RM-26: the mark "below floor" - a decision a check-in recorded while its run's model / effort was below the check-in floor
 // (records.mjs made_under.below_floor); RM-b-106 S12: the mark "not judged" - one on a model nobody judged (made_under.judged 'none': not
-// Claude's, no replay score then). The model is in the title and the drawer's "made under" line (a phone shows no title). Else unmarked.
+// Claude's). The model is in the title and the drawer's "made under" line (a phone shows no title). Else unmarked.
 const underWords = m => `${m.model}${m.executor ? ` on ${m.executor}` : ''}, effort ${m.effort ?? 'default'}`;
-const JUDGED_WORDS = { none: ' · not judged: no replay score when it was recorded', replay: ' · judged by a replay score', floor: ' · at or above the check-in floor' };
+const JUDGED_WORDS = { none: ' · not judged: the check-in floor ranks Claude models only', floor: ' · at or above the check-in floor' };
 export const decMark = r => { const m = r.data?.made_under;
   return m?.below_floor ? ` <span class="chip warn below-floor" title="${esc(`made under ${m.model}, effort ${m.effort ?? 'default'}`)}">below floor</span>`
-    : m?.judged === 'none' ? ` <span class="chip warn not-judged" title="${esc(`made under ${underWords(m)}: no replay score when it was recorded`)}">not judged</span>` : ''; };
+    : m?.judged === 'none' ? ` <span class="chip warn not-judged" title="${esc(`made under ${underWords(m)}: the check-in floor ranks Claude models only`)}">not judged</span>` : ''; };
 const underLine = m => esc(underWords(m) + (m.below_floor ? ' · below the check-in floor' : JUDGED_WORDS[m.judged] ?? ''));
 
 // the views live in this module (one per page: the acts flip them, a stream repaint keeps them)
@@ -90,7 +90,7 @@ function mailTable(m, d, ctx) {
     ${more ? `<div style="padding:10px 14px"><button class="ghost" data-act="sub-more">Show older (${int(Math.min(SUB_CAP, left))} more of ${int(left)})</button></div>` : ''}</div>`;
 }
 const HELP = `<details class="lhelp"><summary aria-label="About the records">?</summary><div class="small">Only <b>active</b> directives and <b>in-force</b> decisions bind the check-in.
-  A directive is <b>over</b> once its expiry has passed, the lanes it was given to have been archived since or, for a Fix all, its fixer runs are done and their results decided: it binds nobody, though nobody closed it.
+  A directive is <b>over</b> once its expiry has passed, the lanes it was given to have been archived since or, for "Curate this file", its run is done and its result decided: it binds nobody, though nobody closed it.
   <b>Weight</b>: <b>cited</b> counts the other records, runs, recent runs' notes files and ledger lines that name the record; <b>conflicts</b> are possible duplicate directives and owner overrules;
   <b>stood</b> is how long it was in force; a <b>violation</b> shows only where a guard or Norn's scope hook recorded one citing it. Tap an id for who cites it.
   <b>Mail</b> is what the agents wrote to each other, newest first: to read, nothing to answer.</div></details>`;

@@ -35,7 +35,7 @@ export function openBreaches(file) {
 }
 // what a count (unit n) counts
 const COUNTED = { starts: 'process start', log_reads: 'log read', loop_over: 'stall', lock_sleeps: 'lock wait', parity: 'store drift' };
-/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/guard: 2 process starts now (budget 0)".
+/** a breach in words: "/api/lanes kb 398 KB now, worst 410 KB (budget 200 KB)", a count by what it counts: "/api/slop: 2 process starts now (budget 0)".
  *  now: over in the watcher's present window, or judged there; a row read back from the log, and one whose window has no or too few answers, holds an older value.
  *  A route the daily bench found slower says what the bench measured against what: a time of its night on its own sample, over the route's own week and not over its budget */
 export function breachWords(b) {
@@ -87,6 +87,7 @@ export function briefText(b, cause, { stage, scope, others = [], project, notes,
   const c = cause.census, route = cause.route ?? cause.requests[0]?.split('?')[0] ?? null;
   return [`# speed-fix ${stage}: ${breachWords(b)}`, '',
     `Scope: ${scope.join(' ')}${notes ? ' ' + notes : ''}`,
+    `Fix: ${breachWords(b)}`,
     'Tests: light (policy.tests): norn tests run on the test files that cover what you change (tests/dash-budgets.test.mjs holds the route budgets); no browser tests, never the full suite.', '',
     `The dashboard's speed watcher (engine/dash/speedwatch.mjs) opened this breach and queued this lane (perf-decay D2). Make the budget hold again by fixing the code that breaks it. Never raise the budget in engine/dash/budgets.json, never start a real lane or model run outside a test.`, '',
     '## The breach', `- budget: ${b.budget}`, `- value: ${b.value} ${b.unit} (worst ${b.worst ?? b.value} ${b.unit})`, `- limit: ${b.limit} ${b.unit}`, `- since: ${b.since}`,

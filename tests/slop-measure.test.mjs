@@ -230,7 +230,7 @@ test('"7 d" in the daily report is seven days, in a day\'s first minute and late
   const land = d => commitAt(dir, clock(d, 12, 0).toISOString(), { [`engine/m${d}.mjs`]: fn(`f${d}`, { c: 21 }) }, `day ${d}`), sha = [1, 2, 3, 9].map(land);
   for (const n of [1, 2]) hostWrite(state, { type: 'daily', day: `2026-11-0${n + 1}`, report: '', line: '', point: { loc: {}, sweep: {}, structure: structurePoint(treeNumbers(dir, sha[n - 1], { tool }), { code: 3 * n, tests: 0 }) } });
   const report = (...at) => { const r = dailyReport({ repo: dir, state, now: clock(...at).getTime(), tool }), md = fs.readFileSync(r.file, 'utf8'), is = re => re.exec(md)?.[1];
-    return { line: /; (code [^,]*), tests/.exec(r.line)[1], against: is(/^Lines of code [^;]*; the change is against (.*)\.$/m), code: is(/^\| code \| \d+ \| (.*) \|$/m), area: is(/^\| engine \| \d+ \| ([^|]*) \| 0/m), landings: is(/^## Landings in 7 d: (\d+)/m),
+    return { line: /^slop \S+: (code [^,]*), tests/.exec(r.line)[1], against: is(/^Lines of code [^;]*; the change is against (.*)\.$/m), code: is(/^\| code \| \d+ \| (.*) \|$/m), area: is(/^\| engine \| \d+ \| ([^|]*) \| 0/m), landings: is(/^## Landings in 7 d: (\d+)/m),
       growth: [is(/^## Growth: .* in 7 d \(since (.*)\)$/m), is(/^\| engine \| \d+ \| ([^|]*) \| 100 %/m)], structure: [is(/^## Structure: .*; the change is against (.*)\)$/m), is(/^\| over a cap \(any\) \| \d+ \| (.*) \|$/m)] }; };
   const says = (day, d, pct, n) => ({ line: `code 12 +${d} (+${pct} %) in 7 d`, against: `the end of ${day}`, code: `+${d} (+${pct} %)`, area: `+${d} (+${pct} %)`, landings: `${n}`, growth: [`the end of ${day}`, `+${d} (+${pct} %)`], structure: [`the end of ${day}`, `+${n}`] });
   assert.deepEqual(report(10, 0, 1), says('2026-11-02', 6, '100.0', 2));
@@ -313,7 +313,7 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     body =fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
-  const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [] });
+  const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [], asks: [] });
   const stateDir = mkTmp('meta-slop-measure-dlv-');
   record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: dir, branch: 'feat/ok', tip: head, delivers: 'work' } }, { views: false });
   const [r] = openPrs({ repo: dir, wt, stateDir, branches: ['feat/ok'], git: ghGit, gh, door });

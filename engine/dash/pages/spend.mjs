@@ -4,8 +4,8 @@
 // (/api/plan) and the advice cards. "Where the tokens went", "what each kind of work costs" and "API spend" are views of it, not pages
 // of their own. The advice icon at the top counts the open cards and opens them; Clear all keeps every setting (one decision each).
 // Data: /api/usage (engine/lib/cost.mjs per project) + the status strip (ctx.strip.usage: billing and the guard, machine-wide).
-import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, guardChip, filterChips, fmtTime, noCost } from '../cells.mjs';
-import { bars, stack, meter } from '../widgets.mjs';
+import { esc, fin, dash, int, mTok, pct, plural, chip, exClass, projTag, findingsChip, filterChips, fmtTime, noCost } from '../cells.mjs';
+import { bars, meter } from '../widgets.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 
 /** the drawer's views [id, label]: one breakdown at a time (&sub=<id>); no sub = the drawer is closed */
@@ -174,7 +174,7 @@ function stageCard(w, plan) {
 const rate = x => (fin(x) ? Math.round(100 * x) + ' %' : '-');
 const srcChip = r => (r.src === 'inferred' ? ' ' + chip('idle', 'inferred') : '');
 function classCard(c, adv = null) {
-  const advOn = cls => guardChip((adv?.cards || []).filter(x => x.id === cls && !x.decided).map(x => ({ severity: x.severity, why: x.title })), { tab: 'spend', sub: 'advice' });   // META-TEND P6: the chip in place
+  const advOn = cls => findingsChip((adv?.cards || []).filter(x => x.id === cls && !x.decided).map(x => ({ severity: x.severity, why: x.title })), { tab: 'spend', sub: 'advice' });   // META-TEND P6: the chip in place
   if (!c) return '';
   if (c.error) return `<div class="tablecard" id="spend-class"><h3>What each kind of work costs</h3><div class="small mute">${esc(c.error)}</div></div>`;
   const maxCost = Math.max(1, ...c.byClass.map(r => r.cost_per_done ?? 0), ...c.byClassModel.map(r => r.cost_per_done ?? 0));
@@ -213,37 +213,6 @@ function adviceStrip(a, ctx) {
   return `<section class="card" id="spend-advice"><h2>Advice <span class="mute small">${plural(keys.length, 'open card')}${a.decided ? ` · ${a.decided} decided` : ''}</span> ${clear}</h2>
    ${cards || `<div class="small">${chip('ok', 'all clear')} <span class="mute">no open advice</span></div>`}
    <div class="small mute" id="spend-advice-sources" style="margin-top:6px">Vendor guidance (engine/presets/advice/models.json), read: ${dated || '-'}${a.stale?.length ? ` - ${plural(a.stale.length, 'source')} past the re-read date` : ''}</div></section>`;
-}
-// META-TEND P4 (owner Q2): the replay test - recorded check-in rulings vs cheaper models on the same frozen inputs (norn eval report)
-const VERDICT = { agree: 'ok', harmless: 'idle', refused: 'refused', recoverable: 'warn', harmful: 'bad', error: 'bad' };
-// META-CHECKIN-GUARDS R1: a tick's verdicts as one split bar (the shared stack widget; refused = a guard refused the move in code)
-const VERDICT_PARTS = [['agree', 'agree'], ['harmless', 'harmless'], ['refused', 'refused by a guard'], ['recoverable', 'recoverable'], ['harmful', 'harmful'], ['errors', 'error']];
-const verdictStack = (t, id) => stack(VERDICT_PARTS.map(([k, label]) => ({ key: 'v-' + k, label, value: t[k] ?? 0 })), { id });
-function guardsBlock(r, short) {
-  if (!r.before) return '';
-  const g = r.guard_history, rows = r.arms.map((a, i) => { const b = r.before.arms_total.find(t => t.arm === a), t = r.arms_total.find(x => x.arm === a);
-    return `<tr><td><b>${esc(short(a))}</b></td><td data-label="before">${b ? verdictStack(b, `spend-replay-before-${i}`) : dash}</td><td data-label="after">${t ? verdictStack(t, `spend-replay-after-${i}`) : dash}</td></tr>`; }).join('');
-  return `<h3 style="margin-top:8px">Before / after the check-in guards <span class="mute small">the same stored moves graded again: a move a guard refuses in code never happens (exit 6 lane busy, exit 2 owner-only ask)</span></h3>
-   <table id="spend-replay-guards"><thead><tr><th>model</th><th>before</th><th>after</th></tr></thead><tbody>${rows}</tbody></table>
-   ${g ? `<div class="small mute" id="spend-replay-history">Guard check on the recorded history: ${g.dispatches} check-in dispatches, ${g.busy.length} refused by "lane busy"${g.dup.length ? ` (${g.dup.length} more meet the older duplicate check first)` : ''}; ${g.rulings} check-in rulings of a question, ${g.owner_only.length} refused by "owner-only ask".</div>` : ''}`;
-}
-function replayCard(r, now) {
-  if (!r || !r.arms?.length) return '';
-  const short = a => a.replace(/^claude:claude-/, '').replace(/:/g, ' ');
-  const tot = bars(r.arms_total.map(t => ({ label: `${short(t.arm)} (${t.ticks} ticks)`, value: t.agree, note: `${t.harmless} harmless · ${t.refused ?? 0} refused · ${t.recoverable} recoverable · ${t.harmful} harmful · ${t.errors} errors · ${mTok(t.tokens)} tokens` })),
-    { id: 'spend-replay-arms', max: Math.max(1, ...r.arms_total.map(t => t.ticks)), fmt: v => `${v} agree` });
-  const clsNames = [...new Set(r.classes.map(c => c.cls))];
-  const per = clsNames.map(k => `<tr><td><b>${esc(k)}</b></td>${r.arms.map(a => { const c = r.classes.find(x => x.arm === a && x.cls === k);
-    const off = c ? ['refused', 'harmful'].filter(x => c[x]).map(x => `${c[x]} ${x}`).join(' · ') : '';
-    return `<td style="width:30%">${c ? `<span class="mono">${c.agree} of ${c.recorded}</span>${meter(c.agree, Math.max(1, c.recorded))}${off ? `<div class="small mute">${esc(off)}</div>` : ''}` : dash}</td>`; }).join('')}</tr>`).join('');
-  const cell = x => (x ? `${chip(VERDICT[x.verdict] || 'idle', x.verdict)}<div class="small">${x.cand.map(esc).join('<br>')}</div>${x.verdict !== 'agree' && x.why?.length ? `<div class="small mute">${x.why.slice(0, 4).map(esc).join('<br>')}${x.why.length > 4 ? `<br>+${x.why.length - 4} more` : ''}</div>` : ''}` : dash);
-  const side = r.ticks.map(t => `<tr><td class="id">${esc(t.tick)}</td><td class="small">${esc(t.stratum)}</td><td data-label="recorded" class="small">${t.recorded.length ? t.recorded.map(esc).join('<br>') : '<span class="mute">nothing</span>'}</td>${r.arms.map(a => `<td data-label="${esc(short(a))}">${cell(t.arms[a])}</td>`).join('')}</tr>`).join('');
-  return `<div class="tablecard" id="spend-replay"><h3>Cheaper check-ins: the replay test <span class="mute small">recorded check-ins re-run offline on the same inputs · ${esc(r.project ?? '')} · ${esc(fmtTime(r.at, now))}</span></h3>
-   <h3 style="margin-top:4px">Ticks that agree, per model</h3>${tot}
-   ${guardsBlock(r, short)}
-   <h3 style="margin-top:8px">Agreement per class of ruling</h3><table id="spend-replay-class"><thead><tr><th>ruling</th>${r.arms.map(a => `<th>${esc(short(a))}</th>`).join('')}</tr></thead><tbody>${per}</tbody></table>
-   <h3 style="margin-top:8px">Side by side <span class="mute small">the recorded ruling vs each cheaper model; ${plural(r.choices?.length ?? 0, 'same-lane ruling')} with a different choice</span></h3>
-   <table id="spend-replay-side"><thead><tr><th>tick</th><th>class</th><th>recorded</th>${r.arms.map(a => `<th>${esc(short(a))}</th>`).join('')}</tr></thead><tbody>${side}</tbody></table></div>`;
 }
 // the usage forecast (/api/plan forecast = engine/lib/plan.mjs forecastOf; folded in from the retired pages/plan.mjs): the rate now
 // against the hourly cap, the week and each model reading (model-limits S2e: the strip's, from STATUS) against the stop, the reset and when the stop is reached at this rate; '' when the project has none.
@@ -316,7 +285,7 @@ const VIEW = {
   cli: (p, ctx) => spendTable('spend-executor', 'By agent CLI', 'fake = the free rehearsal', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p, ctx)) + keysTable(p.week, weekly(ctx)),
   day: (p, ctx) => spendTable('spend-day', 'By day', `the day the run started · from ${fmtTime(p.since, ctx.now)} on`, spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p, ctx)),
   work: p => classCard(p.classes, p.advice),
-  checkins: (p, ctx) => checkinsView(p, weekly(ctx)) + replayCard(p.replay, ctx.now),
+  checkins: (p, ctx) => checkinsView(p, weekly(ctx)),
   saved: (p, ctx) => savedView(p.savings, ctx),
   tokens: (p, ctx) => tokensView(p, ctx, ctx.strip?.usage),
   forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now, ctx.strip?.usage?.models) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',

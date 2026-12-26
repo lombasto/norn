@@ -153,16 +153,11 @@ function insStrip(f) {
 
 // the Docs reader (META-UX-BUILD S3; UI redesign 2026-11-20): head (name, load, size, path) + Rendered / Source; the paragraph strip;
 // findings about the whole file on top. Line numbers sit in a left gutter as in an editor, and a line's findings are ONE gutter marker -
-// a tap opens its popover (each finding by its rule's plain name, what it found, the fix, and where Norn can act the button that sends
-// it to the fixer: data-act doc-fix, POST /api/fixall { id, way? }). ctx.sanitize = DOMPurify.
+// a tap opens its popover (each finding by its rule's plain name, what it found, the fix). ctx.sanitize = DOMPurify.
 // doc-findings-view S1 (PLAN.md sec. 2): EVERY line has its number, once, in both modes. Rendered = the file's line units (docparts.mjs
 // lineUnits), each rendered by itself in one parse (docs.mjs renderUnits), its gutter cell listing every number it holds; Source = one
 // row per line. A number's colour edge is its own line's age (f.ages, the scan's runs); the gutter cells of a section share a band that
 // alternates at each heading (f.sections), the heading's number bold.
-const FIXABLE = ['ready', 'drafts', 'call'];
-const fixBtns = x => (!x.id || !FIXABLE.includes(x.fix?.kind) || x.fix?.tier === 'flag' ? ''
-  : `<div class="dfix">${x.fix.kind === 'call' ? (x.fix.ways || []).map(w => `<button data-act="doc-fix" data-id="${esc(x.id)}" data-way="${esc(w)}" title="send it to the fixer this way">${esc(w)}</button>`).join(' ')
-    : `<button class="primary" data-act="doc-fix" data-id="${esc(x.id)}" title="a fixer run drafts the change; you apply it from its card">Send to the fixer</button>`}</div>`);
 // doc-findings-view S2 + S3: a finding names every place as a chip (me: the file's path, lower-cased): L19 (a line here: pins it and scrolls
 // there), RULES.md:7 (another file: opens it in Docs with the same finding pinned, index.html goTo), DIR-43 (a record: opens the record,
 // ridGo). The same places, in order, are the pinned bar's jump list. readable-text S6: a record place is prose.mjs's idChip, and a finding's
@@ -179,7 +174,7 @@ const placeLink = (p, x, by, label = placeLabel(p, by.me), cls = 'dplace') => { 
 // index.html calls docparts lightFind)
 const docFind = by => x => { const on = !!x.id && by.pf?.id === x.id, name = `${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b>`;
   return `<div class="insfind dfind${on ? ' pinned' : ''}"${x.id ? ` data-find="${esc(x.id)}" data-lit="${litOf(x)}"` : ''}>${x.id ? `<button class="lnk dpin" data-act="doc-pin" data-pin="${esc(x.id)}" aria-pressed="${on}" title="${on ? 'pinned: tap to unpin' : 'pin it: its lines stay lit and the bar walks its places'}">${name}</button>` : name}${x.check ? ` <span class="small mute">check ${esc(x.check)}</span>` : ''}
-  <div class="dplaces small">${stops(x).map(p => placeLink(p, x, by)).join(' ')}</div><div>${proseLine(x.why, by.px)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${proseLine(x.fix.action, by.px)}</div>` : ''}${fixBtns(x)}</div>`; };
+  <div class="dplaces small">${stops(x).map(p => placeLink(p, x, by)).join(' ')}</div><div>${proseLine(x.why, by.px)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${proseLine(x.fix.action, by.px)}</div>` : ''}</div>`; };
 const SEV_RANK = ['high', 'medium', 'low', 'count'];
 const sevRank = x => { const i = SEV_RANK.indexOf(x.severity); return i < 0 ? SEV_RANK.length : i; };
 // a gutter marker: the worst severity's colour + the count; its popover lists the findings (a <details>: no script, Esc / a second tap
@@ -258,13 +253,13 @@ function loadFacts(f) {
   const n = f.record, how = n ? `measured: loaded by ${n.loaded} of ${n.runs} runs in ${n.days} days (the load record)` : `estimated: ${f.via ? 'the loads of the files it generates, over' : 'its load class x the sessions of'} the last 7 days`;
   return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day${dayScope(f)} · ${tk(f.tokens_day ?? 0)} tokens a day${n ? '' : ' (est.)'}</span>`;
 }
-// doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it sends ONE read-only
-// fixer run (POST /api/fixall { curate }) whose one result card is the file's whole diff. The owner's home files, Norn's prompts and its role
+// doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it asks for ONE read-only
+// run (POST /api/curate { file }) whose one result card, in the Inbox, is the file's whole diff. The owner's home files, Norn's prompts and its role
 // files (lib/fixer.mjs curateGuard) are offered too, and say so: the tap on this button is his own tap (tap: true), never a tick for him.
 function curateBtn(f, lang) {
   if (lang || f.image || !f.sections || (!f.id && !/^doc-\d+$/.test(f.key ?? ''))) return '';
   const own = f.machine_only ? 'your own home file' : f.norn_file ? "one of Norn's prompts" : f.generated ? 'a role file Norn generates' : null;
-  const title = `a read-only fixer run drafts this file's whole change by your rulings; you apply or discard its one card in Slop${own ? ` (${own}: sent only on this tap)` : ''}`;
+  const title = `a read-only run drafts this file's whole change by your rulings; you apply or discard its one card in the Inbox${own ? ` (${own}: sent only on this tap)` : ''}`;
   return `<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="${esc(f.key ?? '')}"${own ? ' data-tap="1"' : ''} title="${esc(title)}">Curate this file${own ? ` <span class="small mute">(${esc(own)})</span>` : ''}</button>`;
 }
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it

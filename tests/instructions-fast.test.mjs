@@ -25,7 +25,7 @@ function bigView() {
   return { project: 'kestrel', day: '2026-11-14', method: 'm', sessions: 2, total: 10, standing: [], measured: null, checkins: [], managed: { files: 3, open: 300 },
     rows: n(3).map(i => ({ id: `r${i}`, path: `C:/r/F${i}.md`, name: `F${i}.md`, exists: true, tokens: 10, load: 'session' })),
     hints: n(200).map(i => ({ id: 'r0', places: [placeOf('C:/r/F0.md', i + 1)], kind: 'missing-path', text: `h${i}` })),
-    suggest: n(700).map(i => ({ id: `S-${i}`, class: 'large', file: 'F0.md', head: 'x', saved_per_day: 700 - i, why: 'w', action: 'a' })),
+    suggest: n(700).map(i => ({ id: `S-${i}`, class: 'large', places: [placeOf('C:/r/F0.md', i + 1)], file: 'F0.md', head: 'x', saved_per_day: 700 - i, why: 'w', action: 'a' })),
     findings: n(300).map(i => ({ id: `A-${i}`, check: 3, severity: 'low', surface: 's', places: [placeOf(i % 2 ? 'C:/r/F0.md' : 'C:/r/F1.md', i + 1)], why: 'y', fix: { action: 'f' } })),
     rules: { rules, counts: { prose: 55, repeated: 55, enforced: 55, retired: 55 }, advisories: n(90).map(i => ({ id: `R-${i}`, key: i < 80 ? 'rule-several-homes' : 'rule-drift-path', severity: 'low', places: [placeOf('C:/r/F0.md')], why: 'w', source: 's', fix: { action: 'a' } })), cards: [] },
     evidence: { files: {} }, memory_map: null, audits: null };
@@ -64,15 +64,14 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
   const v = bigView(), s = { ...insSummary(v), at: '2026-11-14T10:00:00.000Z', refreshing: true };
   const first = renderTab('context', { ...s, sub: 'checks', parts_loading: true });   // META-UX-BUILD S4: the lists live on Context's checks page
   assert.match(first, /id="ins-refreshing"/); assert.match(renderTab('context', { ...s, sub: 'file', parts_loading: true }), /id="context-sub-loading"/);
-  assert.equal((first.match(/class="small mute inspart">loading/g) || []).length, 2, 'each list part shows its own loading line (the files are in Per file; S5: hints + Tighten are Slop rows)');
+  assert.equal((first.match(/class="small mute inspart">loading/g) || []).length, 4, 'each list part shows its own loading line (the files are in Per file)');
   const calls = [];
   const parts = await loadParts('context', 'kestrel', { ...s, sub: 'checks' }, async u => { calls.push(u); return insPart(v, new URL(u, 'http://x').searchParams.get('part')); });
   assert.deepEqual(calls, contextParts('checks').map(k => `/api/instructions?project=kestrel&part=${k}`));
-  assert.deepEqual(contextParts('checks'), ['files', 'repeats', 'findings']);
+  assert.deepEqual(contextParts('checks'), ['files', 'repeats', 'findings', 'hints', 'suggest']);
   const html = renderTab('context', { ...s, sub: 'checks', refreshing: false, ...parts });
   assert.doesNotMatch(html, /id="ins-refreshing"/); assert.doesNotMatch(html, /inspart">loading/);
-  assert.match(html, /data-go="slop" data-gosub="fix"/, 'S5: Hints + Tighten moved to Slop, one link away');
-  assert.match(html, /showing 120 of 300 · Slop lists every one/, 'no page is called the Guard');
+  assert.match(html, /showing 120 of 300 · a file in Docs shows all of its own/);
   assert.match(html, /id="ins-repeats"/); assert.doesNotMatch(html, /id="ins-ladder"/, 'H3: the ladder (its rules and their findings) left for Docs > Rules');
   // loadTab: the summary; parts already fetched for this view (same project + at) paint at once (S3: a file opens in the Docs reader)
   const got = [];
@@ -104,7 +103,7 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');
-    const head = (await f.get('/api/guard?project=kestrel&part=header')).data; assert.deepEqual([head.pending, head.scanned], [false, s.at], 'the header reads the same scan and says when it was made');
+    assert.equal(typeof (await f.get('/api/slop?project=kestrel&part=header')).data.warn.context, 'boolean', 'the header reads the same scan: known, not null');
     const disk = JSON.parse(fs.readFileSync(path.join(f.pa.state, VIEW_FILE), 'utf8'));
     assert.equal(disk.at, s.at); assert.ok(disk.v.rows.some(r => r.id === row.id));
     // a restart on the same state: content at once from disk, no pending

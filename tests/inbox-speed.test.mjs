@@ -1,8 +1,8 @@
 // dash-speed S11f (RM-b-82, DEC-b-386): the Inbox's pieces are kept, not its answer (the reply and hold lines read the clock). inbox(p)
 // feeds /api/strip, /api/lanes, /api/home, /api/projects and /api/inbox; on live state it was about 40 ms of each warm answer: every
-// generated file read and sha256'd (handEdits), the audit runs walked and their reports parsed, the fixer cards built, possibleAnswers
+// generated file read and sha256'd (handEdits), the audit runs walked and their reports parsed, the curated files' cards built, possibleAnswers
 // over every decision. A repeat GET makes none of those (counters, as dupdirs wordsCalls); each input still shows in the next answer.
-// reads: engine/dash/routes/inbox.mjs, engine/dash/routes/slop.mjs
+// reads: engine/dash/routes/inbox.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -23,12 +23,11 @@ function generated(S, name, text) {
   fs.writeFileSync(f, text); fs.mkdirSync(path.dirname(hf), { recursive: true }); fs.writeFileSync(hf, JSON.stringify({ ...h, [hashKey(f)]: sha(text) }));
   return f;
 }
-/** an ended fixer run of a fixall directive: its brief names one finding, its notes draft one hunk that applies to the root's CLAUDE.md */
-function fixerRun(f, dir, n) {
-  const S = f.pa.state, fx = path.join(S, 'fixer'), brief = path.join(fx, `${dir}-${n}.brief.md`), notes = path.join(fx, `${dir}-${n}.md`);
-  fs.mkdirSync(fx, { recursive: true }); fs.writeFileSync(brief, `- id: F-${n}\n  file: CLAUDE.md:2\n`);
-  fs.writeFileSync(notes, [REPORT('CLAUDE.md', 2), '## Findings', `- F-${n}: drafted`].join('\n'));
-  const r = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { lane: 'fixall', kind: 'audit', executor: 'fake', brief, notes } });
+/** a run of the curation order dir; its answer drafts one hunk that applies to the root's CLAUDE.md -> end(): the run ends */
+function curationRun(f, dir) {
+  const S = f.pa.state, at = ext => path.join(S, 'fixer', `${dir}-1${ext}`), brief = at('.brief.md'), notes = at('.md');
+  fs.mkdirSync(path.dirname(brief), { recursive: true }); fs.writeFileSync(brief, 'curate CLAUDE.md\n'); fs.writeFileSync(notes, REPORT('CLAUDE.md', 2));
+  const r = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { lane: 'fixall', stage: 'fixer', kind: 'audit', executor: 'fake', brief, notes } });
   return () => record(S, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { outcome: 'done', exit: 0 } });
 }
 
@@ -41,9 +40,9 @@ test('a repeat GET /api/strip makes 0 sha256 of generated files, 0 audit walks a
     const notes = path.join(S, 'audits', 'audit-1.md');
     const a = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'audit', stage: 'audit', worktree: root, notes } });
     record(S, { kind: 'run', ev: 'end', id: a.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });   // its report is not written yet
-    const dec = record(S, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'fixall', question: 'Fix all', choice: 'send the fixer', why: 'w', runs: 2 } });
-    const dir = record(S, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'Fix all', via: 'dashboard', fixall: dec.id, findings: ['F-1', 'F-2'] } }).id;
-    fixerRun(f, dir, 1)();
+    const dec = record(S, { kind: 'decision', ev: 'create', by: 'controller', data: { lane: 'fixall', question: 'Curate CLAUDE.md', choice: 'draft it', why: 'w' } });
+    const order = () => record(S, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'Curate CLAUDE.md', via: 'dashboard', curate: 'CLAUDE.md', fixall: dec.id } }).id;
+    curationRun(f, order())();
     const U = '/api/strip?project=kestrel', counts = () => [shaCalls.n, auditWalks.n, fixCardsBuilds.n];
     await f.get(U); await f.get(U);   // warm
     const c0 = counts(), s = await f.get(U);
@@ -53,18 +52,18 @@ test('a repeat GET /api/strip makes 0 sha256 of generated files, 0 audit walks a
     const i0 = await inbox();
     assert.deepEqual(of(i0, 'handedit'), [], 'no hand edit yet');
     assert.deepEqual(of(i0, 'audit'), [], 'the audit run has no report yet');
-    assert.equal(of(i0, 'fixresult').length, 1, 'the ended fixer run has its card');
+    assert.equal(of(i0, 'fixresult').length, 1, 'the ended curation run has its card');
     // a hand edit (the fold is unchanged: only the file's stat says so)
     fs.writeFileSync(view, '# Queue, by hand\n');
     assert.deepEqual(of(await inbox(), 'handedit').map(x => path.basename(x.file)), ['QUEUE.md'], 'the hand edit shows in the next answer');
     // the audit's report lands after its run ended (no record: its file's stat says so)
     fs.mkdirSync(path.dirname(notes), { recursive: true }); fs.writeFileSync(notes, REPORT('CLAUDE.md', 2));
     assert.equal(of(await inbox(), 'audit').length, 1, 'the new audit file shows in the next answer');
-    // a second fixer run ends
-    const end = fixerRun(f, dir, 2);
-    assert.equal(of(await inbox(), 'fixresult').length, 1, 'a running fixer run has no card');
+    // the run of a second order ends
+    const end = curationRun(f, order());
+    assert.equal(of(await inbox(), 'fixresult').length, 1, 'a running one has no card');
     end();
-    assert.equal(of(await inbox(), 'fixresult').length, 2, 'the ended fixer run shows in the next answer');
+    assert.equal(of(await inbox(), 'fixresult').length, 2, 'the ended one shows in the next answer');
     // a decision that may answer an open question (its evidence file)
     const q = record(S, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'which relief?', lane: 'seabed', body: 'see relief.csv' } }).id;
     assert.equal(of(await inbox(), 'question').find(x => x.id === q).answered_by, undefined);

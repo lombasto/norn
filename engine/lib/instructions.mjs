@@ -54,8 +54,6 @@ export function harnessRows() {
   return [[ADAPTERS.claude.instructions, 'claude'], [ADAPTERS.codex.instructions, 'codex'], [ADAPTERS.agy.instructions, 'agy'], ...Object.values(ADAPTERS.cli.instructions || {}).map(h => [h, 'cli'])]
     .filter(([h]) => h).map(([h, n]) => ({ ...h, src: src(n) }));
 }
-/** a lint hint's Slop row id (guardview.mjs guardRows uses it; Context links a file's first hint to it) */
-export const hintSlopId = h => 'H-' + createHash('sha1').update(`${h.kind}|${fwd(h.places[0]?.file ?? '').toLowerCase()}|${h.places[0]?.line}|${h.text}`).digest('hex').slice(0, 10);
 
 // load classes, strongest first; a row's `load` is its strongest spec. The three homes of a rule or note (doc-findings-view PLAN-HOMES
 // s.2): session = every run; on-read = the harness delivers it when a run first reads a file in its folder (a nested CLAUDE.md, a
@@ -358,11 +356,6 @@ export function dailyCost(rows, sessions, { policy = null } = {}) {
 }
 
 // ---------- lint (read-only hints) ----------
-// META-UX-BUILD S5: each hint kind's kind of fix (advisory.mjs FIX_KINDS) and its batch title on the Slop page
-export const HINT_FIX = {
-  'missing-path': { kind: 'drafts', title: 'Names a path that does not exist' }, 'unknown-command': { kind: 'drafts', title: 'Names a norn command that does not exist' },
-  'stale-citation': { kind: 'drafts', title: 'Cites a revoked or superseded record' }, duplicate: { kind: 'drafts', title: 'The same paragraph twice' },
-};
 /** the top-level norn commands: the keys of every command module's COMMANDS (engine/bin/cmd/*.mjs, the table norn.mjs merges; W9B)
  *  and `help`, the one name the help frame answers itself. Loaded with require so lint stays synchronous: an import would await norn.mjs's
  *  folder load from inside it (quality.mjs imports this module). */
@@ -559,14 +552,6 @@ export function instructionsView(p, { home, machine = null, budget = {}, now = D
     v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, claude: measured?.claude_version });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
   }
-  // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): the worst finding of the checks with a place in it, else
-  // the rule ledger's first; its first hint; its first stale paragraph (a tightening row)
-  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), slop = new Map(v.rows.map(r => [r.id, {}]));
-  const put = (id, k, sid) => { const s = id && slop.get(id); if (s && !s[k]) s[k] = sid; };
-  for (const f of [...v.findings, ...v.rules.advisories]) for (const x of placeFiles(f)) put(rowAt.get(x), 'finding', f.id);
-  for (const h of hints) put(h.id, 'hint', hintSlopId(h));
-  for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
-  for (const r of v.rows) r.slop = slop.get(r.id);
   // the chat works in the state folder: where that lies in another repository (Norn's own checkout), Claude Code gives it that one's memory, not this project's
   const cfg = machine?.claude?.config_dir || path.join(homeDir, '.claude'), at = dir => fwd(memoryDir(dir, cfg)).toLowerCase(), idx = v.rows.find(r => r.kind === 'memory');
   const elsewhere = !!p.root && !!p.state && memoryOf(p.policy, 'chat') === 'on' && at(p.state) !== at(p.root);
@@ -855,14 +840,6 @@ function deletePatch(r, text, p) {
   return `--- a/${r.path}\n+++ b/${r.path}\n@@ -${p.line},${n} +${p.line - 1},0 @@\n${gone.map(l => '-' + l).join('\n')}\n`;
 }
 export const LARGE_TOKENS = 400;
-// META-UX-BUILD S5: each tightening class's kind of fix (advisory.mjs FIX_KINDS) and its batch title on the Slop page. Stale paragraphs carry
-// a patch too, but it deletes old text of the owner's: your call, never ticked for him (REPORT s.3).
-export const TIGHTEN_FIX = {
-  superseded: { kind: 'ready', title: 'Tighten: cites a record no longer in force' }, duplicate: { kind: 'ready', title: 'Tighten: a duplicate paragraph' },
-  stale: { kind: 'call', ways: ['Delete it', 'Confirm it'], title: 'Tighten: a stale paragraph' },
-  'one-role': { kind: 'drafts', title: 'Tighten: a one-role paragraph every session loads' }, large: { kind: 'drafts', title: 'Tighten: a large block loaded every time' },
-  'dropped-but-used': { kind: 'call', ways: ['Keep it in the profile', 'Accept losing it'], title: 'Check: a launch profile drops what a role called' },
-};
 // A block never moves out of a file that says it is read whole ("Every worker reads this file whole") nor out of a hard-stop or safety
 // section: a pointer there is a rule a worker may skip (solve-shack RUN-180 declined both moves, rightly). Such a block is trimmed in place.
 const READ_WHOLE = /\bread(?:s|ing)?\s+(?:this\s+(?:file|document)\s+|it\s+)?(?:whole|in\s+full|end\s+to\s+end)\b|\bmust\s+be\s+read\s+(?:whole|in\s+full)\b/i;

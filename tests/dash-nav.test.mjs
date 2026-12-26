@@ -283,9 +283,9 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
 });
 
 // remote-header S1 (PLAN section 2): the phone-access icon right before the cog. The design is wrong if at 390 px the pair cannot stay on
-// the first header row beside a three-digit needs count, or the 1440 px status loses "check-ins on". The strip, /api/remote and the guard's
-// header part are rewritten in flight (123 need you; a reach of the ok state - the sampler is off in a test; cw-looks B8: the orc's 577 in
-// its mood colour, Norn's count that cut the wordmark to NORI). A 304 ends with no body (a quiet strip repeats by etag): it passes as is,
+// the first header row beside a three-digit needs count, or the 1440 px status loses "check-ins on". The strip, /api/remote and Slop's
+// header part are rewritten in flight (123 need you; a reach of the ok state - the sampler is off in a test; cw-looks B8: the orc's 577 % of the
+// weekly limit in its mood colour, as wide as the count that once cut the wordmark to NORI). A 304 ends with no body (a quiet strip repeats by etag): it passes as is,
 // and the page keeps the rewritten answer it holds
 function rewrite(f, re, fn) {
   const srv = f.app.server, hs = srv.listeners('request');
@@ -294,7 +294,7 @@ function rewrite(f, re, fn) {
 }
 test('the browser: the phone-access icon and the cog share the first header row at 1440 and 390 px with 123 need you; no sideways scroll; the status keeps check-ins on; the panel opens inside the viewport, light and dark', { skip: skipWhy, timeout: 300000 }, async () => {
   const f = await fixture(), reach = reachOf({ remote: { enabled: true, trust: 'cloudflare-access', hosts: ['norn.example.com'] }, probe: { ok: true, ms: 9 }, paired: 0 });
-  rewrite(f, /^\/api\/(strip\b|remote\b|guard\?.*\bpart=header\b)/, (d, url) => (url.startsWith('/api/guard') ? { ...d, total: 577, voice: { ...d.voice, mood_colour: true } } : 'on' in d ? { ...d, reach } : { ...d, needs_you: 123, reach: { state: reach.state, tone: reach.tone, words: reach.words, at: reach.at } }));
+  rewrite(f, /^\/api\/(strip\b|remote\b|slop\?.*\bpart=header\b)/, (d, url) => (url.startsWith('/api/slop') ? { ...d, growth: { net: 17310, limit: 3000 }, voice: { ...d.voice, mood_colour: true } } : 'on' in d ? { ...d, reach } : { ...d, needs_you: 123, reach: { state: reach.state, tone: reach.tone, words: reach.words, at: reach.at } }));
   const mid = el => `(r => r.top + r.height / 2)(document.querySelector('${el}').getBoundingClientRect())`;
   try {
     for (const theme of ['light', 'dark']) for (const size of [[1440, 900], [390, 844]]) {
@@ -307,9 +307,9 @@ test('the browser: the phone-access icon and the cog share the first header row 
         assert.ok(await pg.ev(`Math.abs(${mid('#reach')} - ${mid('#tab-settings')}) < 4 && document.querySelector('#tab-settings').getBoundingClientRect().left - document.querySelector('#reach').getBoundingClientRect().right <= 6`), `${at}: the pair on one row, 4 px apart`);
         if (size[0] === 390) {
           assert.ok(await pg.until(`(b => !b.hidden && b.getAttribute('aria-label') === '123 need you' && b.textContent === '123')(document.querySelector('#needs-btn'))`), `${at}: the bell + 123, named 123 need you`);
-          assert.ok(await pg.until(`document.querySelector('#orc .obadge')?.textContent === '577'`), `${at}: the orc's 577`);
+          assert.ok(await pg.until(`document.querySelector('#orc .obadge')?.textContent === '577%'`), `${at}: the orc's 577%`);
           assert.ok(await pg.ev(`Math.abs(${mid('#reach')} - ${mid('#needs-btn')}) < 4 && Math.abs(${mid('#reach')} - ${mid('#orc')}) < 4 && Math.abs(${mid('#reach')} - ${mid('header h1')}) < 4`), `${at}: the icon, the cog, the needs count and the orc on the first header row`);
-          assert.ok(await pg.ev(`document.querySelector('header img.h1-norn').getBoundingClientRect().right <= document.querySelector('header h1').getBoundingClientRect().right + 0.5`), `${at}: the wordmark whole beside 123 and 577 (cw-looks B8)`);
+          assert.ok(await pg.ev(`document.querySelector('header img.h1-norn').getBoundingClientRect().right <= document.querySelector('header h1').getBoundingClientRect().right + 0.5`), `${at}: the wordmark whole beside 123 and 577% (cw-looks B8)`);
           assert.ok(await pg.ev(`(r => r.width >= 44 && r.height >= 44)(document.querySelector('#reach').getBoundingClientRect())`), `${at}: a 44 px target`);
         } else assert.ok(await pg.ev(`(s => s.textContent.includes('check-ins on') && s.scrollWidth <= s.clientWidth + 1)(document.querySelector('#status'))`), `${at}: the status shows whole, check-ins on in it`);
         assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth && (innerWidth > 400 || document.documentElement.scrollWidth === 390)`), `${at}: no sideways scroll`);

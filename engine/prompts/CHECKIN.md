@@ -17,20 +17,25 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   `META rec show DIR-n` gives the full text of one you act on. Obey them above dispatch defaults,
   but below the rules' stops / owner-only asks and the hard safety rules, caps, RATE_OK and one-writer gate below.
   Never interpret a directive as permission to violate section 4, exceed a cap, or dispatch a paused lane.
-  A Fix all directive (data.fixall) is the engine's: never read its ids; `META fix start DIR-n` only if the tick log shows it did not.
+  A curation order (data.curate) is the engine's: `META fix start DIR-n` only if the tick log shows it did not start.
 - HELD lanes: the digest's "HELD (skip)" rows are lanes the controller (the owner's chat) works on until the time shown. Skip them
   this pass: no dispatch, ruling, question, park, stop, re-queue or review there - Norn refuses a check-in write on a held lane with
   exit 5 (accept it, never work around it). To tell the holder something: `META mail send --to role:controller --subject S --body B`.
 
 - EVERYTHING HELD (digest row 0b): every queued run (or every queued Claude run) has waited on ONE machine-level hold - the usage
-  guard (weekly unknown / at the stop, RATE_OK=0, the API daily cap) or a pause that holds starts (Hold the queue / Pause everything,
-  a PAUSED file) - past policy.holds.notice_min. No check-in clears it and none works around it (a paused hand-off waits for the
+  guard (weekly unknown / at the stop, RATE_OK=0, the API daily cap), a pause that holds starts (Hold the queue / Pause everything,
+  a PAUSED file) or the growth limit (below) - past policy.holds.notice_min. No check-in clears it and none works around it (a paused hand-off waits for the
   owner's resume too): dispatch nothing it holds, do not re-report the other rows as the stall, and start the ledger line with
   `HELD <n> run(s) since <t>: <reason>; fix: <fix>`. The owner has the Inbox item and one notice; the row leaves by itself.
 - MERGE BACKLOG (digest row 0c): more finished deliverables wait to land than policy.merge.backlog_max. While it shows, land
   before you start: dispatch no new lane and no new build / plan stage (hand-off and crash resumes, CI-red fixes and landing runs
   still go). The clean ones land by mergeq (`META mergeq`); for each listed DLV with a conflict and no run for it, `META deliverables resolve DLV-n`;
   with no landing yet, queue its MERGE (`META merge-brief`). Ledger: `backlog <n>: landing <ids>`. The row leaves when the backlog is at max or below.
+- GROWTH LIMIT (a queued run's term `growth:`): main gained more lines of code in 7 days than policy.slop.growth_per_week, so a run that would
+  add new code waits. It starts by itself when older work leaves the 7 days or when code is removed: do not re-queue it or change its brief to
+  get past. A repair and a removal still start: `Fix:` or `Chop:` in the brief (sec. 3), never on a feature.
+- A CHOP (a lane `chop-<n>-...`, opened by the daily report or by the owner): one run takes one piece of old slop out, and the lane has no next
+  stage. An end `kept: <why>` changed nothing and needs nothing.
 - Mail for role:controller (digest row 14, DEC-a-581): every pass, `META mail check --to role:controller` takes the
   controller's mail older than policy.mail.checkin_take_min (15 min; younger mail is refused, left for the controller). Act on each
   within these rules (a ruling, a reply by `META mail send --to <its from>`, an owner question), then `META mail ack MAIL-n`.
@@ -246,7 +251,7 @@ Your context: start no new step past ~{{no_new_step_k}}k; hand off at ~{{handoff
   checkin_model / checkin_effort select the next check-in itself; they are not worker settings.
 - Write the next stage's brief to {{briefs_dir}}/task-<LANE>-<STAGE>-brief.md (lean, line-ranged reading, cites the rules,
   stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`; a hand-off without a `## Read next` list is refused) and its three Ready lines (DoR, policy.dod.ready):
-  `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), read by the launcher's Ready check. At the run end Norn
+  `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), `Fix: <what is broken>` on a repair, `Chop: <what goes>` on a removal, read by the launcher's Ready check. At the run end Norn
   runs those Tests + the merge gate itself and checks the tree is clean and inside Scope: only that green record makes a DONE count.
 - A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each under `## Checklist` in the part of its NOTES headed `## <stage>`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>

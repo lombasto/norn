@@ -1,7 +1,7 @@
 // The Docs page's routes (PLAN-W9 3.4, stage D6): the one reader (GET /api/docs: the list, one file, Docs > Rules, Docs > Guarantors),
 // cut from the Context module's instruction scan (cx.use('context'): never scanned in a request) and the project's docs. The project's
-// doc list (docsList) and the path key both the Guard and the Inbox match files by (fwdLow) are written here; the Guard's Curate reads
-// a file through docFile. H6c: POST /api/docs/propose, Docs > Rules' "Propose a guarantor" (one read-only run through the CLI), and each row's
+// doc list (docsList) and the path key the Inbox matches files by (fwdLow) are written here. S5: POST /api/curate, the open file's "Curate
+// this file" (one read-only run, its result one card in the Inbox). H6c: POST /api/docs/propose, Docs > Rules' "Propose a guarantor" (one read-only run through the CLI), and each row's
 // proposal on the Rules part. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import path from 'node:path';
 import { existsS, readText, readJsonS, readdirA, statS, prime } from '../../lib/fsnap.mjs';
@@ -9,17 +9,18 @@ import { HOOK_RULES, hookRules } from '../../lib/scope.mjs';
 import { slopLogs, breakChecks } from '../../lib/slop/host.mjs';
 import { logRows } from '../../lib/slop/store.mjs';
 import { firedOf } from '../../lib/slop/homes.mjs';
-import { registerDraftCard, registerDraftFile, draftFiles, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
+import { registerDraftCard, registerDraftFile, draftFiles, proposalCards, proposalsDir, jobFile, curationOf, curateGuard, writeCuration, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
+import { ordersInForce } from '../../lib/inforce.mjs';
 import { duplicateIn } from '../../lib/runs.mjs';
 import { loadRegister } from '../../lib/slop/register.mjs';
-import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
+import { paragraphs, sectionsOf, keepSection } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
 import { realPathA } from '../../lib/config.mjs';
 import { docsList as docsListOf, filesAbove, findingsPerFile, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
-  const { o, fail, one, read, refusedOf, st, runsOf, metaCli, cliFail, machineFile } = cx;
+  const { o, fail, one, read, refusedOf, st, runsOf, rec, policyOf, metaCli, cliFail, machineFile } = cx;
   const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
   function insFile(p, id) {
     const c = cx.use('context').insCache(p);   // the kept view: the GET that shows it asked (docsAt)
@@ -50,7 +51,7 @@ export default cx => {
   // counts them (breakChecks: without what came to main as it was): one rule had 97 here and 11 on Docs > Rules
   const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
   async function guarantorsAt(p, v) {
-    const [refusals, [rows]] = await Promise.all([refusedOf(p), logRows(slopLogs(p.state).slice(0, 1))]), checks = breakChecks(p.state, { checks: rows, facts: cx.use('lanes').worldOf(p) });
+    const [refusals, [rows]] = await Promise.all([refusedOf(p), logRows([slopLogs(p.state).checks])]), checks = breakChecks(p.state, { checks: rows, facts: cx.use('lanes').worldOf(p) });
     return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, fired: firedOf({ refusals, checks }), fixed: HOOK_FIXED }).guarantors;
   }
   async function docsAt(p, url) {
@@ -102,6 +103,29 @@ export default cx => {
       return { ok: true, row: id, run: j.run, queued: !!j.queued, kind: j.kind ?? null };
     } finally { asking.delete(p.name); }
   }
+  // doc-findings-view S5: "Curate this file" (the reader's head) = ONE decision + ONE directive; the tick starts the directive's one read-only run (lib/fixer.mjs), whose
+  // result is one card in the Inbox. A file that is being curated answers with the order it has
+  async function curate(p, data) {
+    const f = await docFile(p, cx.use('context').insCache(p), String(data.file ?? ''));
+    if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
+    const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on their own tap
+    if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);
+    const cur = curationOf(f, { keep: (s, text) => keepSection(text, s) }), was = ordersInForce(st(p).items, Date.now()).find(i => i.data.curate === cur.file);
+    if (was) return { ok: true, id: was.data.fixall, directive: was.id, again: true };
+    const usage = await curateUsage(p), has = `${cur.sections.length} section(s), ${cur.findings.length} finding(s)`;
+    const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: FIX_LANE, question: `Curate ${cur.file} on ${p.name}: ${has}`, choice: `draft its change${own ? ` (${own}: tapped)` : ''}`,
+      why: `The owner's tap on "Curate this file" approves ONE read-only run (${usage}). It drafts the file's whole change by the rulings (DEC-b-226 Q1 A, Q-b-111 Q2 A+C, Q3 A) and edits nothing; it lands only on Apply on its result card.`, curate: cur.file, usage, ...(own ? { tap: own } : {}) } });
+    const d = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { via: 'dashboard', curate: cur.file, fixall: r.id,
+      text: `Curate ${cur.file} (${r.id}): the engine starts ONE read-only run by code (${usage}); it drafts the file's whole change (${has}, the owner's rulings) and edits nothing; the owner applies it on its one result card. A check-in does nothing for it.` } });
+    await writeCuration(p.state, d.id, cur);
+    return { ok: true, id: r.id, directive: d.id, again: false };
+  }
+  // what a tap approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
+  async function curateUsage(p) {
+    const { primeCost, classesFor } = cx.use('spend'); await primeCost([p]);
+    const e = policyOf(p).policy.executors?.docs ?? {}, c = classesFor(p, Date.now()).byClass.filter(x => x.project === p.name && x.class === 'docs').sort((a, b) => b.measured - a.measured)[0];
+    return `docs work${e.executor ? `: ${[e.executor, e.model, e.effort].filter(Boolean).join(' ')}` : ''}; ${c?.measured ? `the median docs run is ~${(c.cache_read.median / 1e6).toFixed(1)} M cache reads, ${c.measured} runs in 7 days` : 'no measured docs run in 7 days'}`;
+  }
   // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - judged as GET /api/file judges it (show-roots
   // R1: the controller's pathOk on the fold's roots, rootsOf; its refusals in PIC_FAIL's words: a secret place below a root is refused too);
   // a source file is shown as one code block
@@ -132,6 +156,7 @@ export default cx => {
   }
   return {
     routes: {
+      'POST /api/curate': ({ data }) => curate(cx.projectOf(data), data),   // S5
       'POST /api/docs/propose': Object.assign(({ data }) => propose(cx.projectOf(data), data), { free: true }),   // H6c
       'GET /api/docs': async ({ url }) => { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return docsAt(p, url); },   // META-UX-BUILD S3
     },

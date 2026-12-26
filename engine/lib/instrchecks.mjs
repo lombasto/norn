@@ -21,23 +21,22 @@ const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { retur
 const isFile = f => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
 
-/** id -> { family, title, fix, info? } (REPORT sec. 3.2). META-UX-BUILD S5: fix = the kind of fix the check's findings need (advisory.mjs
- * FIX_KINDS: none of these carries a patch, so drafts or your call with its two ways); info = the kind of its count-level rows */
+/** id -> title (REPORT sec. 3.2) */
 export const CHECKS = {
-  1: { family: 'memory', title: 'MEMORY.md over 200 lines or 25 KB', fix: { kind: 'drafts' } }, 2: { family: 'encoding', title: 'encoding damage (mojibake)', fix: { kind: 'drafts' } },
-  3: { family: 'memory', title: 'index entry over one line / ~150 chars', fix: { kind: 'drafts' } }, 4: { family: 'memory', title: 'index pointers and names', fix: { kind: 'call', ways: ['Fix the link or name', 'Delete the entry'] } },
-  5: { family: 'memory', title: 'topic frontmatter', fix: { kind: 'drafts' }, info: 'count' }, 6: { family: 'memory', title: 'memory restates a repo rule', fix: { kind: 'drafts' } },
-  7: { family: 'local', title: 'CLAUDE.local.md', fix: { kind: 'drafts' } }, 8: { family: 'rules', title: '.claude/rules frontmatter and paths', fix: { kind: 'call', ways: ['Fix the paths', 'Delete the rule'] }, info: 'count' },
-  9: { family: 'imports', title: '@imports', fix: { kind: 'call', ways: ['Fix the import', 'Delete the line'] }, info: 'count' }, 10: { family: 'codex', title: 'Codex AGENTS.md chain over 32 KiB', fix: { kind: 'drafts' } },
-  11: { family: 'parity', title: 'twin AGENTS.md / CLAUDE.md', fix: { kind: 'drafts' } }, 12: { family: 'parity', title: 'Claude-only root, no AGENTS.md', fix: { kind: 'drafts' } },
-  13: { family: 'pointers', title: 'pointer to a Moved: stub or a renamed file', fix: { kind: 'drafts' } }, 14: { family: 'prose', title: 'emphasis density', fix: { kind: 'drafts' } },
-  15: { family: 'prose', title: 'dated-model phrases', fix: { kind: 'drafts' } }, 16: { family: 'prose', title: 'reads like history, in an always-loaded file', fix: { kind: 'drafts' } },
-  17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ["Take the lane's name out", 'Move it: it is only about that lane'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
-  19: { family: 'prose', title: '"never" with no named enforcement (a count)', fix: { kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } }, 21: { family: 'agents', title: 'agent model / effort vs policy; descriptions size', fix: { kind: 'call', ways: ['Let policy pick', 'Align the agent file'] } },
-  22: { family: 'hooks', title: 'hooks: events, scripts, deterministic', fix: { kind: 'call', ways: ['Fix the hook', 'Delete the hook'] }, info: 'count' }, 23: { family: 'harness', title: 'harness rules carry a version', fix: { kind: 'drafts' } },
-  24: { family: 'homes', title: 'rule-in-note: a must / never sentence in a note', fix: { kind: 'drafts' } }, 25: { family: 'homes', title: 'note-no-index: a note no index line names', fix: { kind: 'drafts' } },
-  26: { family: 'homes', title: 'note-imported: a note pulled in by @', fix: { kind: 'drafts' } }, 27: { family: 'homes', title: 'nested-misplaced: a nested rule naming only paths outside its folder', fix: { kind: 'drafts' } },
-  28: { family: 'homes', title: 'nested-not-delivered: runs in a folder its CLAUDE.md did not reach', fix: { kind: 'drafts' }, info: 'count' },
+  1: 'MEMORY.md over 200 lines or 25 KB', 2: 'encoding damage (mojibake)',
+  3: 'index entry over one line / ~150 chars', 4: 'index pointers and names',
+  5: 'topic frontmatter', 6: 'memory restates a repo rule',
+  7: 'CLAUDE.local.md', 8: '.claude/rules frontmatter and paths',
+  9: '@imports', 10: 'Codex AGENTS.md chain over 32 KiB',
+  11: 'twin AGENTS.md / CLAUDE.md', 12: 'Claude-only root, no AGENTS.md',
+  13: 'pointer to a Moved: stub or a renamed file', 14: 'emphasis density',
+  15: 'dated-model phrases', 16: 'reads like history, in an always-loaded file',
+  17: 'names a closed lane', 18: 'retired or non-policy model name',
+  19: '"never" with no named enforcement (a count)', 21: 'agent model / effort vs policy; descriptions size',
+  22: 'hooks: events, scripts, deterministic', 23: 'harness rules carry a version',
+  24: 'rule-in-note: a must / never sentence in a note', 25: 'note-no-index: a note no index line names',
+  26: 'note-imported: a note pulled in by @', 27: 'nested-misplaced: a nested rule naming only paths outside its folder',
+  28: 'nested-not-delivered: runs in a folder its CLAUDE.md did not reach',
 };
 
 // ---------- the auto-memory folder (Claude Code: <config>/projects/<the repo's main root, non-alphanumerics -> '-'>/memory) ----------
@@ -193,8 +192,8 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   const add = (check, severity, r, line, msg, fix, o = {}) => { const file = fwd(r?.path ?? r), lines = o.lines?.length ? o.lines : [Math.max(1, line || 1)];
     const places = [...lines.map(n => placeOf(file, n)), ...(o.also || []).map(x => (typeof x === 'string' ? placeOf(fwd(x)) : { ...x, file: fwd(x.file) }))];
     const f = advisory({ phase: 'P1', check, key: `instr-c${check}`, severity: severity === 'info' ? 'count' : severity,
-    surface: CHECKS[check].title, places, why: msg.length > 300 ? `${msg.slice(0, 297)}...` : msg, source: `REPORT meta-practice s.3.2, check ${check}`,
-    subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix, kind: severity === 'info' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }); out.push(f); return f; };
+    surface: CHECKS[check], places, why: msg.length > 300 ? `${msg.slice(0, 297)}...` : msg, source: `REPORT meta-practice s.3.2, check ${check}`,
+    subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix } }); out.push(f); return f; };
   const hand = rows.filter(r => r.exists !== false && !r.generated && T(r) != null);
   const byPath = new Map(rows.map(r => [lc(r.path), r]));
   const ignored = rel => spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status === 0;

@@ -11,10 +11,11 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { quietFlag } from '../engine/lib/tick.mjs';
 
-// every request the page sends from now on: { u, t0, t1 } (page clock; t1 once its body is in); a URL matching slow waits `ms` before it goes out
+// every request the page sends from now on: { u, t0, s, t1 } (page clock; s the answer's status, set before the page gets it; t1 once its body
+// is in, which for a 304 is after the page painted it); a URL matching slow waits `ms` before it goes out
 const wrap = (slow, ms) => `(() => { window.__req = []; const of = window.__of ??= window.fetch, re = new RegExp(${JSON.stringify(slow)});
   window.fetch = async (u, ...a) => { const x = { u: String(u), t0: performance.now() }; window.__req.push(x); if (re.test(String(u))) await new Promise(r => setTimeout(r, ${ms}));
-    const res = await of(u, ...a); res.clone().text().finally(() => { x.t1 = performance.now(); }); return res; }; return true; })()`;
+    const res = await of(u, ...a); x.s = res.status; res.clone().text().finally(() => { x.t1 = performance.now(); }); return res; }; return true; })()`;
 // every state-stream event the server sends (a second EventSource on the page's own /api/stream: pulse and derived go to every client):
 // { e, t0, d } on the page clock, so a strip request no tap asked for names the event behind it (CI-45087248853 R2)
 const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventSource('/api/stream?project=kestrel');
@@ -24,10 +25,10 @@ const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventS
 const tap = (...sels) => `(() => { document.body.dataset.ready = ''; for (const s of ${JSON.stringify(sels.map(s => /^[a-z]+$/.test(s) ? `#tab-${s}` : s))}) { const e = document.querySelector(s);
   if (!e) return 'tap: no element on the page is ' + s; e.click(); } return true; })()`;
 const did = (v, what) => assert.equal(v, true, typeof v === 'string' ? v : what);
-// once every strip read the page sent has its body (t1; the wrap is on from the page's first script), `then` runs in the same task, so no
-// read starts between: a tap joins a strip read still out (index.html shared), and one begun before a fresh wrap is not in its list
+// once every read of `url` the page sent has its body (t1; the wrap is on from the page's first script), `then` runs in the same task, so no
+// read starts between: a tap joins a read still out (index.html shared), and one begun before a fresh wrap is not in its list
 // (CI-47609002839: the Lanes render's or a stream poke's strip read was out at the Inbox tap, which sent none of its own). false: 30 s out
-const settled = then => `new Promise(r => { const t = performance.now(), f = () => window.__req.filter(x => x.u.startsWith('/api/strip?')).every(x => x.t1) ? r(${then}) : performance.now() - t > 30000 ? r(false) : setTimeout(f, 50); f(); })`;
+const settled = (then, url = '/api/strip?') => `new Promise(r => { const t = performance.now(), f = () => window.__req.filter(x => x.u.startsWith('${url}')).every(x => x.t1) ? r(${then}) : performance.now() - t > 30000 ? r(false) : setTimeout(f, 50); f(); })`;
 
 // the server's own timing log: Server-Timing on every answer; a slow request and a loop stall (with the requests in its window) in
 // GET /api/timing and <norn>/local/dash-timing-<port>.jsonl (A-21: one file per port, so a second dashboard never mixes into the live one's)
@@ -101,31 +102,30 @@ stream events: ${JSON.stringify(evs)}`);
 });
 
 // CI-47602361825: a stream-poked render still waiting on the header when a tab is tapped (on a slow Windows runner the first instruction
-// scan's derived event re-rendered the Inbox 41 ms before the tap; X2e: the poked page is Runs) - the tap's render joins those reads, never a second strip / Guard
-// (S11d: a state-poked render reads no Guard header, so the one /api/guard is the tap's own)
-test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/guard', { skip: skipWhy, timeout: 180000 }, async () => {
+// scan's derived event re-rendered the Inbox 41 ms before the tap; X2e: the poked page is Runs) - the tap's render joins those reads, never a second one
+// (S11d: a state-poked render reads no Slop header part, so the one /api/slop is the tap's own)
+test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/slop', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 90000), 'Runs painted');
     // the first instruction scan has ended and its derived event has gone out (the stream polls each second): no event of its own lands between
-    // the poked render's reads and the tap (an event there makes them stale: a new read is right). The header starts no scan, a page that shows it
-    // does (68ebb317): asked for by the header alone it never ended, and this wait took its full minute
-    const scanned = async part => (await f.get(`/api/guard?project=kestrel&part=${part}`)).data.pending === false;
-    let over = await scanned('summary'); for (let t = Date.now(); !over && Date.now() - t < 60000; over = await scanned('header')) await new Promise(r => setTimeout(r, 200));
+    // the poked render's reads and the tap (an event there makes them stale: a new read is right). Runs starts no scan: Context's route does
+    const scanned = async () => (await f.get('/api/instructions?project=kestrel')).data.pending !== true;
+    let over = await scanned(); for (let t = Date.now(); !over && Date.now() - t < 60000; over = await scanned()) await new Promise(r => setTimeout(r, 200));
     assert.ok(over, 'the first instruction scan ended');
     await new Promise(r => setTimeout(r, 2000));
     // the header's reads are held 3 s; a flag flips (QUIET): the stream's state event pokes Runs (keysOf: a state event holds 'strip')
-    await pg.ev(wrap('/api/(strip|guard)\\?', 3000));
+    await pg.ev(wrap('/api/(strip|slop)\\?', 3000));
     const q = quietFlag(f.pa); fs.mkdirSync(path.dirname(q), { recursive: true }); fs.writeFileSync(q, '');
     assert.ok(await pg.until(`window.__req.some(x => x.u.startsWith('/api/strip?'))`, 30000), 'a poked render sent its strip read');
     const k = await pg.ev('window.__req.length'); did(await pg.ev(tap('lanes')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted');
-    // the tap's render sends its page read, a strip read if it joined none, then its Guard read, all in one task: the reads up to that one count, a later stream
+    // the tap's render sends its page read, a strip read if it joined none, then its Slop read, all in one task: the reads up to that one count, a later stream
     // refresh is another render. A limit of 50 ms after the page read stood here: that task took 56 ms on a slow runner
-    const o = await pg.ev('window.__req'), own = o.slice(k), end = own.findIndex(x => x.u.startsWith('/api/guard?')), n = re => o.slice(0, end < 0 ? o.length : k + end + 1).filter(x => re.test(x.u)).length;
+    const o = await pg.ev('window.__req'), own = o.slice(k), end = own.findIndex(x => x.u.startsWith('/api/slop?')), n = re => o.slice(0, end < 0 ? o.length : k + end + 1).filter(x => re.test(x.u)).length;
     assert.ok(own.some(x => x.u.startsWith('/api/lanes?')), JSON.stringify(o));
-    assert.deepEqual({ strip: n(/^\/api\/strip\?/), guard: n(/^\/api\/guard\?/) }, { strip: 1, guard: 1 }, JSON.stringify(o));
+    assert.deepEqual({ strip: n(/^\/api\/strip\?/), slop: n(/^\/api\/slop\?/) }, { strip: 1, slop: 1 }, JSON.stringify(o));
   } finally { await pg.close(); await f.done(); }
 });
 
@@ -197,7 +197,7 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
     f.app.streams.reset('kestrel');
     assert.ok(await pg.until(`window.__nm.some(x => x.u.startsWith('/api/lanes?'))`, 30000), 'the reset re-read Lanes');
     await new Promise(r => setTimeout(r, 1500));
-    const reads = await pg.ev('window.__nm'), page = reads.filter(x => !/^\/api\/(strip|guard)\?/.test(x.u));
+    const reads = await pg.ev('window.__nm'), page = reads.filter(x => !/^\/api\/(strip|slop)\?/.test(x.u));
     assert.ok(page.length && page.every(x => x.s === 304 && x.inm), JSON.stringify(reads));
     assert.deepEqual(await pg.ev(`JSON.stringify({ y: scrollY, mark: document.querySelector('#main').firstElementChild?.dataset.mark ?? null, ready: document.body.dataset.ready })`), JSON.stringify({ y: y0, mark: 'kept', ready: 'lanes' }));
   } finally { await pg.close(); await f.done(); }
@@ -212,12 +212,14 @@ test('the browser: a stream render whose reads were all 304 keeps the scroll pos
 test('the browser: a tap on a held tab paints its last rows at once under data-stale, buttons off, until its GET answers; 390 px', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
+    await pg.send('Page.addScriptToEvaluateOnNewDocument', { source: wrap('^$', 0) });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 90000), 'Lanes painted');
     const ms = []; for (let round = 0; round < 3; round++) {   // a round: Runs, then a held Lanes tap, timed and checked, then its fresh answer
     did(await pg.ev(tap('runs')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
-    await pg.ev(wrap('/api/lanes\\?', 3000));   // the Lanes GET is held back 3 s
+    // the Lanes GET is held back 3 s. The keys of the links come after the first paint and read Lanes again: a tap joins that read while it is out
+    did(await pg.ev(settled(wrap('/api/lanes\\?', 3000), '/api/lanes?')), 'the older Lanes reads answered');
     // render runs up to its first await in the click's task: the held paint is in by the time click() returns
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
       const ctl = [...m.querySelectorAll('button, input, select, textarea')];
@@ -228,8 +230,10 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide, bar: held.bar },
       { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true, bar: true }, JSON.stringify(held));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted fresh');
-    const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.t1), wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
-    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify(fresh));
+    // `lanes` asks for the answer (s), not for its body's end: a 304 is painted at its headers, and this look came before its t1 (CI-51869136405)
+    const { req, ...fresh } = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.s), wide: document.documentElement.scrollWidth <= innerWidth + 1,
+      req: window.__req.map(x => [x.u.split('?')[0], x.s ?? 0, Math.round(x.t0), Math.round(x.t1 ?? 0)]) })`));
+    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify({ ...fresh, req }));
     }
     assert.ok(Math.min(...ms) < 100, `kill: held paint ${ms.join(', ')} ms (the smallest of three counts)`);
   } finally { await pg.close(); await f.done(); }

@@ -217,6 +217,9 @@ export const acts = {
   'hold-resume': ({ dataset: d }, { act, post }) => act(() => post('/api/pause', { project: d.project, resume: 'all' })),
   'audit-accept': ({ dataset: d }, { act, post }) => { if (confirmAct({ does: 'Accept this change: Norn records a decision and a directive that ask the next check-in to make it. Norn edits no file itself.', undo: 'Revoke the directive on the Records page' })) return act(() => post('/api/audit', { project: d.project, id: d.id, verdict: 'accept' })); },
   'audit-decline': ({ dataset: d }, { act, post }) => act(() => post('/api/audit', { project: d.project, id: d.id, verdict: 'decline' })),
+  // a curated file's card (inbox.mjs curationCard): the files left out live in S.fxSkip (index.html fxPaint draws them), Apply all n counts the rest
+  'fx-skip': ({ dataset: d }, { S, fxPaint }) => { const k = (S.fxSkip ??= {})[d.run] ??= new Set(); if (k.has(d.file)) k.delete(d.file); else k.add(d.file); fxPaint(); },
+  'fixresult': ({ dataset: d }, { S, act, post }) => { if (d.declined === '1' || confirmAct({ does: d.choice === 'discard' ? `Discard the draft of ${d.run}: its changes are thrown away and nothing is applied.` : 'Apply these changes: Norn records a decision and a directive that ask the next check-in to make them. Norn edits no file itself.', undo: d.choice === 'discard' ? null : 'Revoke the directive on the Records page' })) return act(() => post('/api/fixresult', { project: d.project, run: d.run, choice: d.choice, skip: [...(S.fxSkip?.[d.run] || [])] })); },
   'adv-approve': ({ dataset: d }, { dirSend }) => { dirSend({ project: d.project, text: d.text, card: d.id }); },
   // a question's one Answer (B3; the thread's question draws the same card and Answer since cw-looks B5, home.mjs qOpts / answerBtn; the Tests page's buttons carry their choice). With a
   // card selected it answers with it - I1 (PLAN 3.6): words in the question's box go with it exactly as he typed them (no trim, no
