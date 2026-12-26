@@ -11,10 +11,11 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { quietFlag } from '../engine/lib/tick.mjs';
 
-// every request the page sends from now on: { u, t0, t1 } (page clock; t1 once its body is in); a URL matching slow waits `ms` before it goes out
+// every request the page sends from now on: { u, t0, s, t1 } (page clock; s the answer's status, set before the page gets it; t1 once its body
+// is in, which for a 304 is after the page painted it); a URL matching slow waits `ms` before it goes out
 const wrap = (slow, ms) => `(() => { window.__req = []; const of = window.__of ??= window.fetch, re = new RegExp(${JSON.stringify(slow)});
   window.fetch = async (u, ...a) => { const x = { u: String(u), t0: performance.now() }; window.__req.push(x); if (re.test(String(u))) await new Promise(r => setTimeout(r, ${ms}));
-    const res = await of(u, ...a); res.clone().text().finally(() => { x.t1 = performance.now(); }); return res; }; return true; })()`;
+    const res = await of(u, ...a); x.s = res.status; res.clone().text().finally(() => { x.t1 = performance.now(); }); return res; }; return true; })()`;
 // every state-stream event the server sends (a second EventSource on the page's own /api/stream: pulse and derived go to every client):
 // { e, t0, d } on the page clock, so a strip request no tap asked for names the event behind it (CI-45087248853 R2)
 const listen = `(() => { window.__ev = []; const es = window.__es ??= new EventSource('/api/stream?project=kestrel');
@@ -217,7 +218,7 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     const ms = []; for (let round = 0; round < 3; round++) {   // a round: Runs, then a held Lanes tap, timed and checked, then its fresh answer
     did(await pg.ev(tap('runs')));
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs'`, 30000), 'Runs painted');
-    // the Lanes GET is held back 3 s. The keys of the links come after the first paint and read Lanes again: on a slow runner that read was still out at the tap, which joined it (51866651993)
+    // the Lanes GET is held back 3 s. The keys of the links come after the first paint and read Lanes again: a tap joins that read while it is out
     did(await pg.ev(settled(wrap('/api/lanes\\?', 3000), '/api/lanes?')), 'the older Lanes reads answered');
     // render runs up to its first await in the click's task: the held paint is in by the time click() returns
     const held = JSON.parse(await pg.ev(`(() => { document.body.dataset.ready = ''; const t = performance.now(); document.querySelector('#tab-lanes').click(); const ms = performance.now() - t, m = document.querySelector('#main');
@@ -229,8 +230,10 @@ test('the browser: a tap on a held tab paints its last rows at once under data-s
     assert.deepEqual({ stale: held.stale, rows: held.rows > 0, ctl: held.ctl > 0, on: held.on, hidden: held.hidden, ready: held.ready, step: held.step, wide: held.wide, bar: held.bar },
       { stale: true, rows: true, ctl: true, on: [], hidden: 0, ready: '', step: 'render:loadTab lanes', wide: true, bar: true }, JSON.stringify(held));
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes'`, 30000), 'Lanes painted fresh');
-    const fresh = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.t1), wide: document.documentElement.scrollWidth <= innerWidth + 1 })`));
-    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify(fresh));
+    // `lanes` asks for the answer (s), not for its body's end: a 304 is painted at its headers, and this look came before its t1 (CI-51869136405)
+    const { req, ...fresh } = JSON.parse(await pg.ev(`JSON.stringify({ stale: document.querySelector('#main').hasAttribute('data-stale'), on: [...document.querySelectorAll('#main button')].filter(x => !x.disabled).length, lanes: window.__req.some(x => x.u.startsWith('/api/lanes?') && x.s), wide: document.documentElement.scrollWidth <= innerWidth + 1,
+      req: window.__req.map(x => [x.u.split('?')[0], x.s ?? 0, Math.round(x.t0), Math.round(x.t1 ?? 0)]) })`));
+    assert.deepEqual({ ...fresh, on: fresh.on > 0 }, { stale: false, on: true, lanes: true, wide: true }, JSON.stringify({ ...fresh, req }));
     }
     assert.ok(Math.min(...ms) < 100, `kill: held paint ${ms.join(', ')} ms (the smallest of three counts)`);
   } finally { await pg.close(); await f.done(); }
