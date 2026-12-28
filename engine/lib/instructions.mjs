@@ -14,10 +14,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { atomicWrite } from './atomic.mjs';
+import { gitOut } from './gitfacts.mjs';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates } from './setup.mjs';
 import { loadState } from './records.mjs';
@@ -65,9 +65,8 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.
 /** repo-relative paths of the instruction files under root: git ls-files (tracked + untracked, not ignored), else a bounded walk */
 function repoFiles(root, names) {
   const want = f => names.includes(path.posix.basename(f)) || /^\.claude\/agents\/[^/]+\.md$/.test(f) || /^\.(?:claude|agents)\/skills\/[^/]+\/SKILL\.md$/.test(f) || /^\.(?:claude|agents)\/rules\/.+\.md$/.test(f);
-  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md', '.agents/skills/*/SKILL.md', '.agents/rules/*.md'],
-    { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 });
-  if (r.status === 0) return [...new Set(r.stdout.split('\0').filter(Boolean).map(fwd).filter(want))].sort();
+  const ls = gitOut(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md', '.agents/skills/*/SKILL.md', '.agents/rules/*.md'], { timeout: 20000, trim: false });
+  if (ls !== null) return [...new Set(ls.split('\0').filter(Boolean).map(fwd).filter(want))].sort();
   const out = [];
   let seen = 0;
   const walk = (d, rel, depth) => {
@@ -88,9 +87,7 @@ function repoFiles(root, names) {
 export function projectFiles(p) {
   if (!p?.root) return [];
   const sub = subdirOf(p);
-  const r = spawnSync('git', ['-C', p.root, 'ls-files', '--cached', '--others', '--exclude-standard', ...(sub ? ['--', sub, '.github'] : [])],
-    { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 });
-  return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [];
+  return (gitOut(p.root, ['ls-files', '--cached', '--others', '--exclude-standard', ...(sub ? ['--', sub, '.github'] : [])], { timeout: 20000, trim: false }) ?? '').split('\n').filter(Boolean);
 }
 
 /** the last change of each file: the git commit time (one `git log` per repository), else the file's mtime (changed_by says which).
@@ -101,8 +98,7 @@ function changedOf(files, git) {
     const hit = tops.find(t => under(d, t));
     if (hit) return hit;
     if (noRepo.has(key(d))) return null;
-    const r = spawnSync('git', ['-C', d, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
-    const t = r.status === 0 ? r.stdout.trim() : '';
+    const t = gitOut(d, ['rev-parse', '--show-toplevel'], { timeout: 10000 });
     if (!t) { noRepo.add(key(d)); return null; }
     tops.push(t); return t;
   };
@@ -110,9 +106,8 @@ function changedOf(files, git) {
   for (const [t, fs2] of byTop) {
     const lc = x => (process.platform === 'win32' ? x.toLowerCase() : x), rel = new Map(fs2.map(f => [fwd(path.relative(t, f)), f]));
     const look = new Map([...rel].map(([r2, f]) => [lc(r2), f]));
-    const r = spawnSync('git', ['-C', t, 'log', '--format=@%cI', '--name-only', '--no-renames', '--', ...rel.keys()], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
     let when = null;
-    for (const l of r.status === 0 ? r.stdout.split('\n') : []) {
+    for (const l of gitOut(t, ['log', '--format=@%cI', '--name-only', '--no-renames', '--', ...rel.keys()], { timeout: 30000, trim: false })?.split('\n') ?? []) {
       if (l.startsWith('@')) { when = l.slice(1).trim(); continue; }
       const f = look.get(lc(l.trim()));
       if (f && when && !out.has(key(f))) out.set(key(f), { changed: new Date(when).toISOString(), changed_by: 'git' });
@@ -609,10 +604,9 @@ export function formatInstructions(v) {
 const DAY_MS = 86400000;
 const CITES = new RegExp(`\\b(${NID('(?:DIR|DEC)')})\\b`, 'g');   // a cited directive / decision, DIR-a-12 too (NID); matchAll only (it copies the regex)
 const sha = s => createHash('sha1').update(s).digest('hex');
-const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
 /** git blame of one file -> [iso per line] (an uncommitted line: now), or null (not in a repo / not tracked) */
 function blame(file, nowIso) {
-  const out = gitOut(path.dirname(file), ['blame', '--line-porcelain', '--', path.basename(file)]);
+  const out = gitOut(path.dirname(file), ['blame', '--line-porcelain', '--', path.basename(file)], { timeout: 30000, trim: false });
   if (out == null) return null;
   const dates = [];
   let sha0 = null, when = null;
@@ -789,7 +783,7 @@ function mainChanged(p, since) {
   if (!p.root) return null;
   const main = p.deliverables?.main || 'main', remote = p.deliverables?.remote || 'origin', iso = new Date(since).toISOString();
   for (const ref of [`${remote}/${main}`, main]) {
-    const out = gitOut(p.root, ['log', ref, `--since=${iso}`, '--name-only', '--format=', '--']);
+    const out = gitOut(p.root, ['log', ref, `--since=${iso}`, '--name-only', '--format=', '--'], { timeout: 30000, trim: false });
     if (out !== null) return new Set(out.split('\n').map(s => s.trim().toLowerCase()).filter(Boolean));
   }
   return null;

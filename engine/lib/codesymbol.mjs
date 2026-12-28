@@ -7,12 +7,11 @@
 // Thresholds (the one place): SYMBOL_LIMITS.lines, the most source lines one definition prints (the rest counted as +N more lines).
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { symbols } from './codegraph.mjs';
 import { ageOf } from './codecard.mjs';
+import { gitOut } from './gitfacts.mjs';
 
 export const SYMBOL_LIMITS = { lines: 400 };
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const norm = f => f.replace(/\\/g, '/').replace(/^\.\//, '');
 
 /** 'file::name' -> { file, name } (the first '::' splits: a Rust name keeps its own) */
@@ -26,17 +25,15 @@ const brief = d => ({ name: d.name, qual: d.qual, kind: d.kind, line: d.line, en
 // the worktree file's state against the indexed commit: 'same' | 'changed' | 'deleted'
 function fileState(root, file, commit) {
   if (!fs.existsSync(path.join(root, file))) return 'deleted';
-  let was = null;
-  try { was = git(root, 'rev-parse', `${commit}:${file}`); } catch { /* not in the commit: changed */ }
-  return was && git(root, 'hash-object', '--', file) === was ? 'same' : 'changed';
+  const was = gitOut(root, ['rev-parse', `${commit}:${file}`]);   // null: not in the commit, changed
+  return was && gitOut(root, ['hash-object', '--', file]) === was ? 'same' : 'changed';
 }
 
 /** { state, repo, specs: ['file::name'] } -> { ok: true, results: [{ file, name, status, why?, stamp, defs: [Def + source], indexed?, symbols? }] }
  *  status: current | relocated (the file changed; bounds from the worktree file) | moved (in the index, not in the file now) | unknown | n/a */
 export function readSymbols({ state = null, repo, specs }) {
   const asked = specs.map(parseSpec), byFile = new Map();
-  let root = null;
-  try { root = git(repo, 'rev-parse', '--show-toplevel'); } catch { /* the reader's n/a says why */ }
+  const root = gitOut(repo, ['rev-parse', '--show-toplevel']);   // null: the reader's n/a says why
   const results = asked.map(({ file, name }) => {
     if (!byFile.has(file)) byFile.set(file, fileOf(state, repo, root, file));
     const f = byFile.get(file), base = { file, name, stamp: f.stamp ?? null };

@@ -14,9 +14,9 @@
 // scripts of the project's .html files reach.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync, execFile } from 'node:child_process';
 import { FAN_KINDS, LANGS, reachableFiles } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { gitOut, gitOutA } from './gitfacts.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { sha } from './views.mjs';
 import { renderMap } from './codemappage.mjs';
@@ -56,15 +56,12 @@ export function areaTable(text, at = '') {
   }
   return { ok: true, rows };
 }
-const tableArgs = g => ['-C', g.root, 'cat-file', 'blob', `${g.stamp.commit}:${g.prefix || ''}${AREA_TABLE}`];
+const tableArgs = g => ['cat-file', 'blob', `${g.stamp.commit}:${g.prefix || ''}${AREA_TABLE}`];
 const tableAt = g => `${String(g.stamp.commit).slice(0, 12)}`;
 /** the area table of graph g, read from the blob at its commit (a table edited but not committed does not move the map) -> areaTable's answer */
-export function areaTableAt(g) {
-  const r = spawnSync('git', tableArgs(g), { encoding: 'utf8', maxBuffer: 1 << 24, windowsHide: true, timeout: 60000 });
-  return areaTable(r.status === 0 ? r.stdout : null, tableAt(g));
-}
+export const areaTableAt = g => areaTable(gitOut(g.root, tableArgs(g), { trim: false }), tableAt(g));
 /** the same without a sync process start (the drawer's request path) */
-export const areaTableAtA = g => new Promise(res => execFile('git', tableArgs(g), { encoding: 'utf8', maxBuffer: 1 << 24, windowsHide: true, timeout: 60000 }, (e, out) => res(areaTable(e ? null : out, tableAt(g)))));
+export const areaTableAtA = g => gitOutA(g.root, tableArgs(g), { trim: false }).then(out => areaTable(out, tableAt(g)));
 
 /** g (graphAt's Graph), table (areaTable's rows) -> the drawing's model: { commit, indexed_at, files, areas: [{ id, files, x, y, w, h, cols }], bands: [{ from, to, n, w, d }],
  *  dependents: [[file index]] (the direct importers of each file), rows: [[area id]] (the layers, top to bottom, in drawn order), W, H } */

@@ -1,7 +1,6 @@
 // `norn rec` command handlers (records ledger CLI).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { qShown } from '../../lib/qshown.mjs';
 import { record, refreshViews, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, pickRefusal, laneId, laneHere, homeOf, SEEN_MIN, isoSec } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
@@ -10,6 +9,7 @@ import { writeQueueView } from '../../lib/runs.mjs';
 import { RunError } from '../../lib/runerrors.mjs';
 import { order, OWNER_WROTE, title } from '../../lib/mcp.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
+import { gitOut } from '../../lib/gitfacts.mjs';
 import { renderCv, writeCvView } from '../../lib/cv.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { pathsWarning } from '../../lib/declinks.mjs';
@@ -109,7 +109,7 @@ function publishWaiver(state, project, id, err) {
   const lane = Object.values(slopHolds(state)).find(h => h.blocks.some(b => b.fp === fp))?.lane ?? slopChecks(state).findLast(c => c.findings.some(f => f.fp === fp))?.lane;
   const wt = lane && loadState(state).items[laneId(lane, state)]?.data?.worktree, dir = wt || (project?.root ? projectHome(project) : null);
   if (!dir || !fs.existsSync(dir)) { err(`${id}: no checkout to write ${WAIVER_FILE} into (no lane holds the finding, no project): CI does not see this waiver`); return; }
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', windowsHide: true, timeout: 60000 }).stdout.trim();
+  const top = gitOut(dir, ['rev-parse', '--show-toplevel']);
   if (!top) { err(`${id}: ${dir} is not a git checkout: ${WAIVER_FILE} not written`); return; }
   const r = writeWaiverFile(state, top, { add: w.state === 'active' ? id : null });
   if (r.changed) err(`${id}: ${r.file} rewritten; commit it with the branch (CI honours it once it is on the merge base)`);

@@ -9,9 +9,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { USE, useDir } from './codeuse.mjs';
 import { atomicWrite } from './atomic.mjs';
+import { gitOut } from './gitfacts.mjs';
 import { readJsonS, readdirS, readText, readTextA, readdirA } from './fsnap.mjs';
 import { withLock, HOME_RE } from './records.mjs';
 import { graphAt, reach, symbols, LOAD_KINDS } from './codegraph.mjs';
@@ -143,8 +143,7 @@ function foldLocked(o, { state, repo, now }) {
   // the definitions of each content first seen now, when the graph's commit holds that very content (one norn-code run for all)
   const want = Object.entries(meta.paths).filter(([p, m]) => m.sha && m.contents[m.sha]?.defs === null && disk.get(p)?.sha === m.sha).map(([p]) => p);
   if (want.length && g().ok) {
-    const gr = g(); let changed = null;
-    try { changed = new Set(execFileSync('git', ['-C', repo, 'diff', '--name-only', gr.stamp.commit], { encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean)); } catch { /* no git: no defs */ }
+    const gr = g(), diff = gitOut(repo, ['diff', '--name-only', gr.stamp.commit]), changed = diff == null ? null : new Set(diff.split('\n').filter(Boolean));   // no git: no defs
     const ask = changed ? want.filter(p => gr.files.has(p) && !changed.has(p)) : [];
     const r = ask.length ? symbols({ state, repo, files: ask, at: gr.stamp.commit }) : null;
     for (const p of ask) { const x = r?.files?.[p]; if (x?.defs) meta.paths[p].contents[meta.paths[p].sha].defs = x.defs.filter(d => FN_KINDS.includes(d.kind)).map(d => [d.name, d.line, d.end_line]); }

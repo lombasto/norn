@@ -2,10 +2,10 @@
 // against main (the merge base; RM-44 D1: stopped, Done-red and hand-off too); a DONE's open BLOCK findings and the second voice's go
 // back to the SAME lane as one resume with the list (the supervisor). The merge doors (door.mjs) check the head they merge.
 // slop-rules-ui S4: a check with no project folder (the PR job) runs the project's published copy, slop-rules.json at its merge base.
-import { execFile } from 'node:child_process';
 import { gitRun, slopCheck, effectiveRules, fingerprint, rulesHash, matchAny } from './check.mjs';
 import { loadState, loadShared } from '../records.mjs';
 import { readText } from '../fsnap.mjs';
+import { gitOutA } from '../gitfacts.mjs';
 import { parseReady } from '../ready.mjs';
 import { isWork } from '../gate.mjs';
 import { isLandingStage } from '../usageguard.mjs';
@@ -42,9 +42,8 @@ export function branchBase(repo, o = {}) {
 // merge base holds. copyAtMainA: the same for a dashboard GET, on an async git (no sync process on the loop)
 export const copyAt = (repo, rev) => gitRun(repo, ['show', `${rev}:${RULES_FILE}`], { ok: [0, 128] }) || null;
 export function copyAtMain(repo, o) { const tip = mainTip(repo, o); return tip ? copyAt(repo, tip) : null; }
-const gitA = (repo, args) => new Promise(res => execFile('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 16 << 20 }, (e, out) => res(e ? null : out)));
 export async function copyAtMainA(repo, { main = 'main', remote = 'origin' } = {}) {
-  for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if ((await gitA(repo, ['rev-parse', '--verify', '--quiet', ref]))?.trim()) return (await gitA(repo, ['show', `${ref}:${RULES_FILE}`])) || null;
+  for (const ref of [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`]) if (await gitOutA(repo, ['rev-parse', '--verify', '--quiet', ref])) return (await gitOutA(repo, ['show', `${ref}:${RULES_FILE}`], { trim: false })) || null;
   return null;
 }
 

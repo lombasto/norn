@@ -4,8 +4,8 @@
 // now, async (the dashboard compares it once a minute and marks "update"). No git, or no VERSION: null fields, never a throw.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitOut, gitOutA } from './gitfacts.mjs';
 
 export const NORN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cache = new Map();
@@ -16,13 +16,12 @@ export function nornVersion(root = NORN_ROOT) {
   if (cache.has(root)) return cache.get(root);
   let version, sha, date;
   try { version = fs.readFileSync(path.join(root, 'engine', 'VERSION'), 'utf8').trim() || null; } catch { version = null; /* no VERSION file: the version reads unknown */ }
-  try { [sha, date] = execFileSync('git', ['-C', root, ...LOG], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10000 }).trim().split(' '); } catch { sha = date = null; /* no git or no commit: the line says "no git" */ }
+  [sha, date] = gitOut(root, LOG, { timeout: 10000 })?.split(' ') ?? [];   // no git or no commit: the line says "no git"
   const v = { version, sha: sha || null, date: date || null }; cache.set(root, v); return v;
 }
 
 /** the short HEAD sha on disk now (async, never cached); null without git */
-export const diskSha = (root = NORN_ROOT) => new Promise(r => execFile('git', ['-C', root, 'log', '-1', '--format=%h'], { encoding: 'utf8', windowsHide: true, timeout: 10000 },
-  (e, out) => r(e ? null : String(out).trim() || null)));
+export const diskSha = (root = NORN_ROOT) => gitOutA(root, ['log', '-1', '--format=%h'], { timeout: 10000 }).then(s => s || null);
 
 /** two short shas of one commit: git may print a longer abbreviation as the object count grows */
 export const sameSha = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));

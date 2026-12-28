@@ -6,11 +6,10 @@
 // Hooks and settings: event names, types and whether a script exists - never a value (settings can hold secrets).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { BUILT_IN, modelInfo } from './models.mjs';
 import { advisory, placeOf } from './advisory.mjs';
 import { realPath } from './config.mjs';
-import { worktreeList } from './gitfacts.mjs';
+import { worktreeList, gitOut } from './gitfacts.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf } from './tokens.mjs';
 
@@ -19,7 +18,6 @@ const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
 const under = (p, dir) => !!dir && (lc(path.resolve(p)) + '/').startsWith(lc(path.resolve(dir)).replace(/\/+$/, '') + '/');
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const isFile = f => { try { return fs.statSync(f).isFile(); } catch { return false; } };
-const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
 
 /** id -> title (REPORT sec. 3.2) */
 export const CHECKS = {
@@ -45,7 +43,7 @@ export function memoryDir(root, claudeConfig) {
   if (!root || !claudeConfig) return null;
   // the common dir relative to root, resolved against root: the main root in the caller's spelling (an 8.3 short name stays short,
   // as Claude Code saw it as its cwd); its canonical spelling (git's absolute answer) is the second candidate (CI-RED-7E52345)
-  const common = gitOut(root, ['rev-parse', '--path-format=relative', '--git-common-dir'])?.trim();
+  const common = gitOut(root, ['rev-parse', '--path-format=relative', '--git-common-dir'], { timeout: 20000 });
   const abs = common && path.resolve(root, common);
   const main = abs && /\/\.git\/?$/.test(fwd(abs)) ? path.dirname(abs) : root;
   const slugOf = p => fwd(path.resolve(p)).replace(/[^A-Za-z0-9]/g, '-'), slug = slugOf(main), base = path.join(claudeConfig, 'projects');
@@ -145,7 +143,7 @@ export function looseIn({ root, project_dir: own, state } = {}) {
   let held = null;
   return f => {
     if (!root || !path.isAbsolute(f) || !under(f, root) || under(f, own) || under(f, state)) return false;
-    held ??= new Set((gitOut(root, ['ls-files', '--cached', '-z']) || '').split('\0').filter(Boolean).map(x => lc(path.join(root, x))));
+    held ??= new Set((gitOut(root, ['ls-files', '--cached', '-z'], { timeout: 20000, trim: false }) || '').split('\0').filter(Boolean).map(x => lc(path.join(root, x))));
     return held.size > 0 && !held.has(lc(f));
   };
 }
@@ -196,7 +194,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix } }); out.push(f); return f; };
   const hand = rows.filter(r => r.exists !== false && !r.generated && T(r) != null);
   const byPath = new Map(rows.map(r => [lc(r.path), r]));
-  const ignored = rel => spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status === 0;
+  const ignored = rel => gitOut(root, ['check-ignore', '-q', '--', rel], { timeout: 10000 }) !== null;
 
   // ---- memory: 1-6 ----
   const idx = hand.find(r => r.kind === 'memory'), topics = hand.filter(r => r.kind === 'memory-topic');
@@ -251,13 +249,13 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (!ignored(rel)) add(7, 'medium', r, 1, 'CLAUDE.local.md is not git-ignored: a private file can be committed', 'add CLAUDE.local.md to .gitignore');
     const agents = path.join(path.dirname(r.path), 'AGENTS.md');
     if (isFile(agents)) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', `move shared lines into ${loose(agents) ? 'a file that git holds (it does not hold AGENTS.md)' : 'AGENTS.md'}; keep only personal ones here`, { also: [agents] });
-    const wts = worktreeList(gitOut(root, ['worktree', 'list', '--porcelain'])).map(w => w.path);
+    const wts = worktreeList(gitOut(root, ['worktree', 'list', '--porcelain'], { timeout: 20000 })).map(w => w.path);
     const have = wts.filter(d => isFile(path.join(d, rel))).length;
     if (wts.length > 1 && have < wts.length) add(7, 'medium', r, 1, `present in ${have} of ${wts.length} worktrees: sessions differ by checkout`, 'keep personal rules in ~/.claude/CLAUDE.md, or the same CLAUDE.local.md in every worktree');
   }
   // ---- 8: .claude/rules ----
   let tracked = null;
-  const files = () => (tracked ??= (root ? (gitOut(root, ['ls-files', '--cached', '--others', '--exclude-standard']) || '').split('\n').filter(Boolean) : []));
+  const files = () => (tracked ??= (root ? (gitOut(root, ['ls-files', '--cached', '--others', '--exclude-standard'], { timeout: 20000, trim: false }) || '').split('\n').filter(Boolean) : []));
   for (const r of hand.filter(x => x.kind === 'rule')) {
     const f = frontOf(T(r));
     if (!f.ok) { add(8, 'medium', r, 1, 'frontmatter does not parse: the rule loads in every session', 'fix the frontmatter (`paths:` as a list of quoted globs)'); continue; }
@@ -298,7 +296,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   }
   // ---- 13-19: prose (13-15 + 18 on every hand-written file but memory topics; 16, 17, 19 on always-loaded files) ----
   let renames = null;
-  const renamed = rel => { renames ??= new Map(root ? (gitOut(root, ['log', '--diff-filter=R', '-M', '--name-status', '--format=']) || '').split('\n').map(l => l.split('\t')).filter(x => x.length === 3).map(x => [x[1], x[2]]) : []); return renames.get(rel); };
+  const renamed = rel => { renames ??= new Map(root ? (gitOut(root, ['log', '--diff-filter=R', '-M', '--name-status', '--format='], { timeout: 20000 }) || '').split('\n').map(l => l.split('\t')).filter(x => x.length === 3).map(x => [x[1], x[2]]) : []); return renames.get(rel); };
   const lanes = Object.values(items).filter(i => i.kind === 'lane' && ['done', 'archived'].includes(i.state)).map(i => String(i.data?.name || '')).filter(n => n.length >= 4 && /[-_\d]/.test(n));
   const policyModels = new Set([...Object.values(BUILT_IN.aliases).flatMap(Object.keys), ...BUILT_IN.models.map(m => m.id), ...Object.values(p.policy?.executors || {}).map(e => e?.model), ...Object.values(p.executors || {}).map(e => e?.model)].filter(Boolean).map(m => m.toLowerCase()));
   const enforce = enforcementText(root, home, subdirOf(p));

@@ -6,7 +6,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix, homeOf } from './records.mjs';
 import { plainRead } from './livestate.mjs';
@@ -17,7 +16,7 @@ import { writeBudget, writeBudgetAsync, withDefaults } from './policy.mjs';
 import { startRun } from './runs.mjs';
 import { normSubdir, subdirOf } from './monorepo.mjs';
 import { githubRepo } from './overlap.mjs';
-import { slugOf, repoFacts } from './gitfacts.mjs';
+import { slugOf, repoFacts, gitOut } from './gitfacts.mjs';
 import { profileCaps } from './setup.mjs';
 import { loadProfiles, getProfile, profileLine } from './profiles.mjs';
 import { lineAt } from './slop/scan.mjs';
@@ -32,10 +31,7 @@ const SYNC_IO = { ...LANE_IO.sync, write: (f, t) => fs.writeFileSync(f, t), road
 const ASYNC_IO = { ...LANE_IO.async, write: (f, t) => fs.promises.writeFile(f, t), roadmapView: (s, tree, f) => writeRoadmapViewAsync(s, tree, f), budget: writeBudgetAsync };
 
 const fwd = p => String(p).replace(/\\/g, '/');
-const sh = (cwd, args) => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 64 << 20 });
-  return r.status === 0 ? r.stdout.replace(/\r\n/g, '\n').trimEnd() : null;
-};
+const sh = (cwd, args) => gitOut(cwd, args, { timeout: 120000, trim: false })?.replace(/\r\n/g, '\n').trimEnd() ?? null;
 
 export const AGENT_FILES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules', '.clinerules', '.github/copilot-instructions.md', 'CONVENTIONS.md'];
 const PLAN_RE = /^(?:docs\/)?(?:ROADMAP|TODO|BACKLOG|PLAN|MILESTONES)[^/]*\.(?:md|txt)$|^TODO$/i;
