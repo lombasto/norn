@@ -107,7 +107,7 @@ function changedOf(files, git) {
     const lc = x => (process.platform === 'win32' ? x.toLowerCase() : x), rel = new Map(fs2.map(f => [fwd(path.relative(t, f)), f]));
     const look = new Map([...rel].map(([r2, f]) => [lc(r2), f]));
     let when = null;
-    for (const l of gitOut(t, ['log', '--format=@%cI', '--name-only', '--no-renames', '--', ...rel.keys()], { timeout: 30000, trim: false })?.split('\n') ?? []) {
+    for (const l of gitOut(t, ['log', '--format=@%cI', '--name-only', '--no-renames', '--', ...rel.keys()], GIT_LOG)?.split('\n') ?? []) {
       if (l.startsWith('@')) { when = l.slice(1).trim(); continue; }
       const f = look.get(lc(l.trim()));
       if (f && when && !out.has(key(f))) out.set(key(f), { changed: new Date(when).toISOString(), changed_by: 'git' });
@@ -604,9 +604,10 @@ export function formatInstructions(v) {
 const DAY_MS = 86400000;
 const CITES = new RegExp(`\\b(${NID('(?:DIR|DEC)')})\\b`, 'g');   // a cited directive / decision, DIR-a-12 too (NID); matchAll only (it copies the regex)
 const sha = s => createHash('sha1').update(s).digest('hex');
+const GIT_LOG = { timeout: 30000, trim: false };   // the history reads (blame, log): 30 s, the raw lines
 /** git blame of one file -> [iso per line] (an uncommitted line: now), or null (not in a repo / not tracked) */
 function blame(file, nowIso) {
-  const out = gitOut(path.dirname(file), ['blame', '--line-porcelain', '--', path.basename(file)], { timeout: 30000, trim: false });
+  const out = gitOut(path.dirname(file), ['blame', '--line-porcelain', '--', path.basename(file)], GIT_LOG);
   if (out == null) return null;
   const dates = [];
   let sha0 = null, when = null;
@@ -783,7 +784,7 @@ function mainChanged(p, since) {
   if (!p.root) return null;
   const main = p.deliverables?.main || 'main', remote = p.deliverables?.remote || 'origin', iso = new Date(since).toISOString();
   for (const ref of [`${remote}/${main}`, main]) {
-    const out = gitOut(p.root, ['log', ref, `--since=${iso}`, '--name-only', '--format=', '--'], { timeout: 30000, trim: false });
+    const out = gitOut(p.root, ['log', ref, `--since=${iso}`, '--name-only', '--format=', '--'], GIT_LOG);
     if (out !== null) return new Set(out.split('\n').map(s => s.trim().toLowerCase()).filter(Boolean));
   }
   return null;

@@ -8,7 +8,7 @@
 // - the merge queue's scratch worktree is per project (<repo>-mq-<project>).
 // A leaf module: git and path only.
 import path from 'node:path';
-import { gitOut } from './gitfacts.mjs';
+import { spawnSync } from 'node:child_process';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 
@@ -33,9 +33,9 @@ export const subdirOf = p => normSubdir(p?.subdir);
  */
 export function splitRepo(dir) {
   const abs = path.resolve(dir);
-  const prefix = gitOut(abs, ['rev-parse', '--show-prefix'], { timeout: 120000 });
-  if (prefix === null) return null;
-  const subdir = normSubdir(prefix);
+  const r = spawnSync('git', ['-C', abs, 'rev-parse', '--show-prefix'], { encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  if (r.status !== 0) return null;
+  const subdir = normSubdir((r.stdout || '').replace(/\r\n/g, '\n').split('\n')[0]);
   const up = subdir ? subdir.split('/').length : 0;
   let root = abs;
   for (let i = 0; i < up; i++) root = path.dirname(root);
