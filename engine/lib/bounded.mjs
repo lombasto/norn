@@ -96,12 +96,14 @@ export function runExe({ platform = process.platform, rs, compile = true } = {})
 }
 const PATHEXT = ['.exe', '.com'];
 // the program's full path from PATH (CreateProcess would search the cwd first: a worktree's git.exe must never run); else as given
+// found once per program and PATH: the lookup stats files, a sync call a dashboard GET (boundedAsync) must not make each time
+const FOUND = new Map();
 function resolveExe(file, env = process.env) {
   if (/[\\/]/.test(file)) return file;
-  const p = env.PATH ?? env.Path ?? Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '';
-  const names = path.extname(file) ? [file] : PATHEXT.map(e => file + e);
-  for (const d of p.split(';').filter(Boolean)) for (const n of names) { const f = path.join(d.replace(/"/g, ''), n); if (fs.existsSync(f)) return f; }
-  return file;
+  const p = env.PATH ?? env.Path ?? Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '', key = file + '\0' + p;
+  const names = path.extname(file) ? [file] : PATHEXT.map(e => file + e), hit = () => { for (const d of p.split(';').filter(Boolean)) for (const n of names) { const f = path.join(d.replace(/"/g, ''), n); if (fs.existsSync(f)) return f; } return file; };
+  if (!FOUND.has(key)) FOUND.set(key, hit());
+  return FOUND.get(key);
 }
 // The child can itself exit 124 or 127. Only translate a helper diagnostic, and never blame a missing executable for a failed wait.
 function runResult(r, op, file) {
@@ -139,9 +141,10 @@ export function noHousekeeping(env) {
 
 /** boundedSync off the event loop (the async git of branches.mjs and the sync loop): resolves the same shape, never rejects. Never
  * compiles the C# helper (that blocks): no built helper = execFile's own timeout, direct child only */
+let exeA = '';
 export function boundedAsync(file, args, { timeout, cwd, env, encoding = 'utf8', maxBuffer = 64 << 20, exe } = {}) {
   if (!(timeout > 0)) throw new Error('boundedAsync needs a timeout');
-  if (exe === undefined) exe = runExe({ compile: false });
+  if (exe === undefined) exe = exeA ||= runExe({ compile: false });   // found once: naming the helper hashes sources, stats its file (sync); none yet = asked again
   const base = { cwd, env, encoding, maxBuffer, windowsHide: true };
   return new Promise(ok => {
     const done = (e, out, err) => {
