@@ -208,6 +208,13 @@ export function deathProcs({ ps, under, last, now }) {
   return last ? `the process listing failed too; the last pulse listing, ${Math.round((now - last.at) / 1000)} s old: ${last.n} process(es) on the machine (most: ${last.top})`
     : 'the process listing failed too, and no pulse listing had finished';
 }
+// CI-52329968397: the third death could not say whether a headless Edge was up (its own listing cannot start, the last pulse's is up to
+// a minute old), so the line also names the files in flight from the suite's own start times: no process is needed. It names, not blames.
+/** { running: [[file, startMs]] (the others in flight), browser (file -> isBrowserTest), now } -> 'in flight: a (browser, 4.2 s), b' */
+export function deathFlight({ running, browser, now }) {
+  const rs = [...running].sort((a, b) => a[1] - b[1]);
+  return `in flight: ${rs.length ? rs.map(([f, s]) => browser(f) ? `${f} (browser, ${((now - s) / 1000).toFixed(1)} s)` : f).join(', ') : 'no other file'}`;
+}
 // CI 48447160960 / 48367075740: shard 2/4 lost its runner twice (47, 48 min) and GitHub kept no step log, so the pulse lines went too.
 // A lost job keeps its check run's annotations (the server's own "lost communication" one is there): the runner sends a workflow
 // command's annotation as it reads it. So a pulse that sees trouble also prints a `::warning`, the pulse line in it: a file past the

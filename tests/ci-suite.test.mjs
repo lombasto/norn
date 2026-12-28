@@ -306,7 +306,7 @@ test('ci-suite: a file that wrote no result stops the suite starting more; one l
   const r = spawnSync(process.execPath, [CI, '--concurrency', '1', '--json', out, `${g(d)}/*.test.mjs`], { cwd: REPO, encoding: 'utf8', env, timeout: 90000, windowsHide: true });
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.equal((r.stdout.match(/ci-suite: start /g) ?? []).length, 1, `one file started, then none:\n${r.stdout}`);
-  assert.match(r.stderr, new RegExp(`ci-suite: ${g(d)}/a\\.test\\.mjs wrote no result \\(exit 3, signal null\\): no more files started, 3 left unrun; \\d+ process\\(es\\) on the machine`));
+  assert.match(r.stderr, new RegExp(`ci-suite: ${g(d)}/a\\.test\\.mjs wrote no result \\(exit 3, signal null\\): no more files started, 3 left unrun; in flight: no other file; \\d+ process\\(es\\) on the machine`));
   const j = JSON.parse(fs.readFileSync(out, 'utf8'));
   assert.equal(j.exit, 2);
   assert.deepEqual(j.broken, { file: `${g(d)}/a.test.mjs`, status: 3, signal: null });

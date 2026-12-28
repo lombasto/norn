@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseProgress, pulseAlarm, suiteWarning, machineProcs, endSurvivors, deathProcs, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, nameStatusOf, isBrowserTest, timeRow, pulseLine, pulseProgress, pulseAlarm, suiteWarning, machineProcs, endSurvivors, deathProcs, deathFlight, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
 import { treeOf } from '../lib/kills.mjs';
@@ -328,11 +328,11 @@ const phase = async (name, c, files) => {
   // on a runner that can start no process every later file fails the same way in ms: the first one stops the starts, the rest is unrun
   const t0 = Date.now(), res = [], todo = files.map((f, i) => [f, i]);
   let none = null;
-  const worker = async () => { while (todo.length && !none) { const [f, i] = todo.shift(), r = await runFile(name, f, i); res.push(r); if (!r.fails) none ??= r; } };
+  const worker = async () => { while (todo.length && !none) { const [f, i] = todo.shift(), r = await runFile(name, f, i); res.push(r); if (!r.fails) none ??= { ...r, flight: deathFlight({ running: [...running], browser: f => browserSet.has(f), now: Date.now() }) }; } };
   await Promise.all(Array.from({ length: Math.max(1, Number(c) || 1) }, worker));
   const status = Math.max(0, ...res.map(r => r.status ?? 1));
   console.log(`ci-suite: ${name} phase took ${((Date.now() - t0) / 1000).toFixed(2)} s (exit ${status})`);
-  if (none) return { name, rows: res.map(r => r.row), broken: { at: { file: none.f, status: none.status, signal: none.signal }, unrun: todo.map(([f]) => f) } };
+  if (none) return { name, rows: res.map(r => r.row), broken: { at: { file: none.f, status: none.status, signal: none.signal }, unrun: todo.map(([f]) => f), flight: none.flight } };
   const quiet = res.filter(r => r.status !== 0 && !r.fails.length && !r.hang).map(r => r.f);
   return { name, status, quiet, rows: res.map(r => r.row), fails: res.flatMap(r => r.fails), leaks: res.map(r => r.leak).filter(Boolean), hangs: res.map(r => r.hang).filter(Boolean) };
 };
@@ -342,7 +342,7 @@ const phase = async (name, c, files) => {
 // came up). Twice failed, the runner has no browser: CI 48252200659 (main, branches.test red) and 48333516819 (PR #823, three reds in
 // files it did not touch, one to the 600 s cap) each cost a rerun by hand and a reader. So no browser file starts, every other file runs
 // and is judged, and ONE BROWSER RED line names the cause and fails the suite; the report's nobrowser lets the join count them as unrun.
-const browserFiles = files.filter(f => isBrowserTest(fs.readFileSync(f, 'utf8')));
+const browserFiles = files.filter(f => isBrowserTest(fs.readFileSync(f, 'utf8'))), browserSet = new Set(browserFiles);
 if (browserFiles.length) {
   const { findBrowser, warmBrowser } = await import('../lib/shot.mjs'), browser = findBrowser();
   for (let n = 1; browser && n <= 2; n++) {
@@ -386,7 +386,7 @@ if (broke) {
   // (one image by the hundred) from a runner fault
   const ps = await listProcsAsync();
   const unrun = [...broke.unrun, ...(runs.length === 1 && parFiles.length ? serFiles : [])], { file, status, signal } = broke.at;
-  console.error(`ci-suite: ${file} wrote no result (exit ${exitName(status)}, signal ${signal}): no more files started, ${unrun.length} left unrun; ${deathProcs({ ps, under: procsNaming([tmp], ps).length, last: machine, now: Date.now() })}`);
+  console.error(`ci-suite: ${file} wrote no result (exit ${exitName(status)}, signal ${signal}): no more files started, ${unrun.length} left unrun; ${broke.flight}; ${deathProcs({ ps, under: procsNaming([tmp], ps).length, last: machine, now: Date.now() })}`);
   report({ picked, rows: runs.flatMap(r => r.rows), exit: 2, wallMs: process.uptime() * 1000, broken: { at: broke.at, unrun } });
   process.exit(2);
 }
