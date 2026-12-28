@@ -19,7 +19,6 @@
 // --after / --inputs are parsed by after.mjs (a parse error is a usage error) and their records checked by queueRun (checkRefs).
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { BUILTIN, isTyped } from './executors.mjs';
 import { harnessOf } from './harness/index.mjs';
 import { EFFORT_ORDER, claudeRank } from './floor.mjs';
@@ -28,7 +27,7 @@ import { POLICY_DEFAULTS } from './policy.mjs';
 import { LANE_RE } from './lanenew.mjs';
 import { loadState } from './records.mjs';
 import { expandLate } from './config.mjs';
-import { worktreeList } from './gitfacts.mjs';
+import { worktreeList, gitOut } from './gitfacts.mjs';
 
 export const STAGE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 // the budget keys that name a Claude model (Settings: policy.mjs)
@@ -108,8 +107,7 @@ function templateRoot(tpl, root) {
 export function launchRoots(project, state) {
   const items = (() => { try { return Object.values(loadState(state).items); } catch { return []; } })();
   const recs = items.filter(i => i.kind === 'lane' || i.kind === 'run');
-  const git = project?.root ? spawnSync('git', ['-C', project.root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true, timeout: 10000 }) : null;
-  const wts = git?.status === 0 ? worktreeList(git.stdout).map(w => w.path) : [];
+  const wts = project?.root ? worktreeList(gitOut(project.root, ['worktree', 'list', '--porcelain'], { timeout: 10000 })).map(w => w.path) : [];
   return uniq([project?.root, state, project?.state, project?.briefs_dir, templateRoot(project?.lane_defaults?.worktree, project?.root), templateRoot(project?.lane_defaults?.notes, project?.root),
     ...recs.flatMap(i => [i.data.worktree, i.data.notes && path.dirname(String(i.data.notes))]), ...wts]).map(r => path.resolve(r));
 }

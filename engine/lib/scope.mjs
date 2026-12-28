@@ -23,7 +23,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readText } from './fsnap.mjs';
-import { spawnSync } from 'node:child_process';
 import { parseReady, inScope } from './ready.mjs';
 import { feedFiles, oneLine } from './harness/common.mjs';
 import { hookEntry } from './rustbin.mjs';
@@ -32,6 +31,7 @@ import { testsPolicy, testsFree, testsCheck, readTestRun, testFilesOf } from './
 import { specPolicy } from './ctxlimit.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { realPath } from './config.mjs';
+import { gitOut } from './gitfacts.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { runTemp } from './scratch.mjs';
 import { PATTERN, asRead, base, expand, folders, native, noValues, plain, runs, shell } from './shelltext.mjs';
@@ -232,7 +232,7 @@ function checkGit(given, sh, c) {
       const dst = pos.map(r => r.split(':').pop().replace(/^refs\/heads\//, ''));
       if (dst.some(b => b === 'main' || b === 'master')) return no('H-push-main', `a push to ${dst.find(b => b === 'main' || b === 'master')} is the merge's job: push your feat/* branch`);
       for (const dir of pos.every(r => /^(HEAD|@|\$[^]*)$/.test(r)) ? dirs ?? [] : []) {   // no refspec, HEAD, or one that nobody can tell: the branch the folder is on
-        const b = spawnSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).stdout?.trim();
+        const b = gitOut(dir, ['symbolic-ref', '--short', '-q', 'HEAD'], { timeout: 20000 });
         if (b === 'main' || b === 'master') return no('H-push-main', `this checkout is on ${b}, and a push from it pushes ${b}, the merge's job: push your feat/* branch`);
       }
     }

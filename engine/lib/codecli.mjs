@@ -20,7 +20,8 @@
 // with policy.code.summary on, the tick writes one missing or week-old stale area at a time (tickSummary); part `map` carries the areas' cards.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFile, execFileSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
+import { gitOut } from './gitfacts.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './atomic.mjs';
 import { withDefaults } from './policy.mjs';
@@ -322,7 +323,7 @@ function graphCmd(argv, { out, err, where }) {
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
   let head;
-  try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 60000, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo, or git gave no answer in a minute: nothing to index */ }
+  if (!(head = gitOut(projectHome(p), ['rev-parse', '--short=12', 'HEAD']))) return null;   // no git repo, or git gave no answer in a minute: nothing to index
   const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickRust(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }

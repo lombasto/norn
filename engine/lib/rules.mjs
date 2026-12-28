@@ -18,11 +18,11 @@
 // last run (slop/homes.mjs joinBreaks over the scope refusals and the stored slop checks), hard (its home line sits in a hard-stop / safety
 // section: it never moves), and the ledger's folders (the files tracked under each folder a rule's paths share) for homes.mjs recommend.
 import fs from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { advisory, placeOf } from './advisory.mjs';
 import { atomicWrite } from './atomic.mjs';
+import { gitOut } from './gitfacts.mjs';
 import { frontOf, proseLines, pointsTo, looseIn } from './instrchecks.mjs';
 import { generatedLines, merged, policyMark } from './policy.mjs';
 import { executorExtra } from './executors.mjs';
@@ -233,8 +233,7 @@ export function onceTracked(abs) {
   if (trackedSeen.has(f)) return trackedSeen.get(f);
   let d = path.dirname(f);
   while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
-  const r = spawnSync('git', ['-C', d, 'log', '--all', '--full-history', '-1', '--format=%H', '--', f], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
-  const yes = r.status === 0 && !!r.stdout.trim();
+  const yes = !!gitOut(d, ['log', '--all', '--full-history', '-1', '--format=%H', '--', f], { timeout: 20000 });
   trackedSeen.set(f, yes);
   return yes;
 }

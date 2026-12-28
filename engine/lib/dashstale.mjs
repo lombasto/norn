@@ -3,18 +3,16 @@
 // project = `norn dash restart` detached (dashlive.mjs dashRestart stops this pid, starts the new code; open pages reload on the new
 // start mark). Once per HEAD: a new code that fails to start is not retried in a loop. A chat turn running = the next minute tries again.
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { gitOut } from './gitfacts.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const NORN_DIR = path.join(ENGINE, '..');
 const META_BIN = path.join(ENGINE, 'bin', 'norn.mjs');
 
 /** git in dir: its trimmed stdout, null on a failure (no git, not a checkout, a slow disk past 20 s) */
-export const gitIn = dir => args => {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
-  return r.status === 0 ? r.stdout.trim() : null;
-};
+export const gitIn = dir => args => gitOut(dir, args, { timeout: 20000 });
 
 /** One check. o: { startHead, git(args) -> stdout | null, busy() -> bool, restart(), seen (Set of HEADs settled) }. */
 export function staleCheck({ startHead, git, busy, restart, seen }) {

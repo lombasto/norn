@@ -14,7 +14,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { atomicWrite } from './atomic.mjs';
 import { mkScratch } from './scratch.mjs';
-import { boundedSync } from './bounded.mjs';
+import { boundedSync, boundedAsync } from './bounded.mjs';
 import { pathKey, fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
 
@@ -62,11 +62,11 @@ export function worktreeList(raw) {
   return out;
 }
 
+const outOf = (r, trim) => (r.status === 0 ? (s => (trim ? s.trim() : s))(String(r.stdout ?? '')) : null);
 /** git in cwd, bounded: stdout (trimmed; trim: false keeps a status's leading ` M`) | null (a non-zero exit, a timeout, no git) */
-export function gitOut(cwd, args, { timeout = GIT_MS, input, trim = true } = {}) {
-  const r = boundedSync('git', ['-C', cwd, ...args], { timeout, input, maxBuffer: 64 << 20 });
-  return r.status === 0 ? (s => (trim ? s.trim() : s))(String(r.stdout ?? '')) : null;
-}
+export const gitOut = (cwd, args, { timeout = GIT_MS, input, trim = true } = {}) => outOf(boundedSync('git', ['-C', cwd, ...args], { timeout, input }), trim);
+/** gitOut off the event loop (a dashboard GET): resolves the same answer, never rejects */
+export const gitOutA = (cwd, args, { timeout = GIT_MS, trim = true } = {}) => boundedAsync('git', ['-C', cwd, ...args], { timeout }).then(r => outOf(r, trim));
 
 /**
  * scratchObjects(repo) -> { env, done() }: for the git calls whose objects nobody keeps - a trial merge stores its tree and every file with its conflict

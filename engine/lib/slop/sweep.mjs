@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gitRun } from './check.mjs';
-import { scratchObjects, worktreeList } from '../gitfacts.mjs';
+import { scratchObjects, worktreeList, gitOut } from '../gitfacts.mjs';
 import { mainRef } from './loc.mjs';
 import { loadState, homeOf } from '../records.mjs';
 import { LIVE } from '../runchain.mjs';
@@ -27,7 +27,7 @@ export function classify(repo, main, mainTree, tip) {
   if (r.status === 1) return { kind: 'real', conflicts: true };
   return { kind: r.stdout.trim() === mainTree ? 'empty' : 'real', conflicts: false };
 }
-const related = (repo, a, b) => spawnSync('git', ['merge-base', a, b], { cwd: repo, windowsHide: true, timeout: 120000 }).status === 0;
+const related = (repo, a, b) => gitOut(repo, ['merge-base', a, b], { timeout: 120000 }) !== null;
 const isAncestor = (repo, a, b) => { try { gitRun(repo, ['merge-base', '--is-ancestor', a, b]); return true; } catch { return false; } };
 
 // by pathKey: a run's record and git's list spell one folder in two ways (8.3 short name, link, case; CI-RED-7E52345)

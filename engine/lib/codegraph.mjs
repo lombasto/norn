@@ -6,9 +6,10 @@
 // relative to the REPO root (git ls-tree --full-tree); a project in a subfolder of a monorepo maps its own paths with Graph.prefix.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync, spawn, execFile } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { gitOut, gitOutA } from './gitfacts.mjs';
 import { globToRe } from './dlvgit.mjs';
 import { binOf, covOf, buildOf, ensurePart, partProblem, CODE_STORE_SCHEMA as STORE_SCHEMA } from './rustbin.mjs';
 import { rustUse } from './codeuse.mjs';
@@ -58,7 +59,7 @@ export function codeExe({ store, ...o } = {}) {
 // a driver runs it: drive on the sync calls (the CLI, the slop check, the code index), driveA on fs.promises / async child processes
 // (graphAtA, symbolsA: the dashboard's GET, through codemeaning.mjs, blocks no event loop). One body, so the two forms cannot drift
 const IO = {
-  git: (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); return r.status === 0 ? r.stdout.trim() : null; },
+  git: gitOut,
   code: (args, lines) => { const { exe, env } = codeExe(); return codeOut(args, spawnSync(exe, args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, env, ...(lines ? { input: lines.join('\n') } : {}) })); },
   exists: f => fs.existsSync(f),
   json: f => readJsonS(f),
@@ -67,7 +68,7 @@ const IO = {
   drop: f => { try { fs.rmSync(f, { force: true }); } catch { /* a reader holds it: the ask that follows says what is wrong */ } },
 };
 const IO_A = {
-  git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : out.trim()))),
+  git: gitOutA,
   code: (args, lines) => new Promise(ok => {   // spawn, not execFile: the batch verbs read their files / hashes on stdin
     const { exe, env } = codeExe(), c = spawn(exe, args, { windowsHide: true, timeout: LIMITS.index_ms, env }), out = [], err = [];
     let error = null;
