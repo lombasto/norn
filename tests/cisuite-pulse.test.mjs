@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs, endSurvivors } from '../engine/lib/cisuite.mjs';
+import { pulseLine, pulseAlarm, suiteEnv, machineProcs, deathProcs, deathFlight, endSurvivors } from '../engine/lib/cisuite.mjs';
 import './helpers/tmp.mjs';   // the test owner: the ci-suite this file starts takes no machine gate lock and no calling run's identity
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,6 +83,15 @@ test('deathProcs: its own listing names the machine and the suite; a failed one 
   assert.equal(deathProcs({ ps: [], under: 0, last: { n: 412, top: 'conhost.exe 230, msedge.exe 11', at: now - 53_000 }, now }),
     'the process listing failed too; the last pulse listing, 53 s old: 412 process(es) on the machine (most: conhost.exe 230, msedge.exe 11)');
   assert.equal(deathProcs({ ps: [], under: 0, last: null, now }), 'the process listing failed too, and no pulse listing had finished');
+});
+
+// CI-52329968397: the third 0xC0000142 death could not say whether a headless Edge was up (the listing at the death cannot start, the
+// last pulse's is up to a minute old), so the death line names the files in flight from the suite's own start times, no process needed
+test('deathFlight: names the other files in flight, oldest first, each browser file marked with its run time; none in flight says so', () => {
+  const now = 1_000_000_000, browser = f => f === 'tests/context-tab.test.mjs';
+  assert.equal(deathFlight({ running: [['tests/collide-remedy.test.mjs', now - 1500], ['tests/context-tab.test.mjs', now - 4200]], browser, now }),
+    'in flight: tests/context-tab.test.mjs (browser, 4.2 s), tests/collide-remedy.test.mjs');
+  assert.equal(deathFlight({ running: [], browser, now }), 'in flight: no other file');
 });
 
 // CI 48447160960 / 48367075740: shard 2/4 lost its runner twice and GitHub kept no step log at all (the live pulse lines went with it).
